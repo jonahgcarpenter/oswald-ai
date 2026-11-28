@@ -75,7 +75,7 @@ In Discord servers and iMessage groups, slash commands must start with a mention
 | Command    | Usage             | Description                                                                                            |
 | ---------- | ----------------- | ------------------------------------------------------------------------------------------------------ |
 | `/help`    | `/help [command]` | List available commands or show usage for one command.                                                 |
-| `/new`     | `/new`            | Start a fresh session with the latest memory files; past conversations remain searchable until expiry. |
+| `/new`     | `/new`            | Start a fresh session; replies with the conversation's model (with context window). |
 | `/stop`    | `/stop`           | Stop the currently running response in this conversation without removing queued prompts.              |
 | `/approve` | `/approve`        | Approve the pending terminal command awaiting review.                                                  |
 | `/deny`    | `/deny`           | Deny the pending terminal command awaiting review.                                                     |

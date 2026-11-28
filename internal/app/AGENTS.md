@@ -82,6 +82,8 @@ fires twice, so rapid successive writes coalesce.
 - `/new` ends the open session (`end_reason='new_session'`), bumps generation, denies pending
   approvals, and interrupts live delegated children (their partial results are
   dropped, never delivered) — history stays searchable under the old generation.
+  It replies `Started a new session.` plus the fresh turn's `Current: <provider>/<model>`
+  line (`(context N)` suffix only when the window was harvested from a live listing).
 - `/stop` cancels active agent work in the conversation and its live delegated children
   (their partial results are dropped, never delivered), and preserves queued prompts; `/stop all`
   is rejected. Steered follow-ups survive `/stop` as queued next turns; commands outlive transport cancellation.
