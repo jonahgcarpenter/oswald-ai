@@ -114,7 +114,11 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 	_ = output
 	if err != nil {
 		if log != nil {
-			log.Server("plugin.node").Warn("plugin.node.install_failed", "plugin node install failed", config.F("plugin", key))
+			reason := "install_failed"
+			if runCtx.Err() == context.DeadlineExceeded {
+				reason = "install_timed_out"
+			}
+			log.Server("plugin.node").Warn("plugin.node.install_failed", "plugin node install failed", config.F("plugin", key), config.F("reason_code", reason), config.ErrorField(err))
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("plugin node install timed out")
@@ -132,7 +136,7 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 	}
 	if isLive {
 		if err := RegenerateShims(profileRoot); err != nil && log != nil {
-			log.Server("plugin.node").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", key))
+			log.Server("plugin.node").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", key), config.ErrorField(err))
 		}
 	}
 	return nil
@@ -175,7 +179,11 @@ func InstallNodeLockfile(ctx context.Context, profileRoot, key, dir string, log 
 	_ = output
 	if err != nil {
 		if log != nil {
-			log.Server("plugin.node").Warn("plugin.node.install_failed", "plugin node install failed", config.F("plugin", key))
+			reason := "install_failed"
+			if runCtx.Err() == context.DeadlineExceeded {
+				reason = "install_timed_out"
+			}
+			log.Server("plugin.node").Warn("plugin.node.install_failed", "plugin node install failed", config.F("plugin", key), config.F("reason_code", reason), config.ErrorField(err))
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
 			return fmt.Errorf("plugin node install timed out")
@@ -187,7 +195,7 @@ func InstallNodeLockfile(ctx context.Context, profileRoot, key, dir string, log 
 	}
 	if key != "" && strings.TrimSpace(profileRoot) != "" && isLive {
 		if err := RegenerateShims(profileRoot); err != nil && log != nil {
-			log.Server("plugin.node").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", key))
+			log.Server("plugin.node").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", key), config.ErrorField(err))
 		}
 	}
 	return nil

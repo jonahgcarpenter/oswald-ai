@@ -437,6 +437,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			if len(dropIDs) > 0 {
 				if markErr := a.userMemory.MarkSessionTurnsCompacted(ctx, senderID, sessionKey, sessionGeneration, dropIDs); markErr != nil {
 					reqLog.Warn("agent.context.trim_mark_failed", "failed to mark trimmed turns",
+						config.F("turn_count", len(dropIDs)),
 						config.F("status", "degraded"), config.ErrorField(markErr))
 				}
 			}
@@ -809,7 +810,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 						}
 						req.Messages = messages
 						reqLog.Warn("agent.context.provider_overflow_recovery", "retrying model call after provider context overflow",
-							config.F("iteration", iteration), config.F("status", "retry"))
+							config.F("iteration", iteration), config.F("status", "retry"), config.ErrorField(err))
 						modelIterations++
 						resp, err, imageRetriesExhausted = a.chatWithImageRetries(ctx, target.Client, req, chatCallback, reqLog)
 					}
@@ -845,6 +846,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 					config.F("iteration", iteration),
 					config.F("retry_attempt", 1),
 					config.F("status", "retry"),
+					config.ErrorField(err),
 				)
 				modelIterations++
 				resp, err = target.Client.Chat(ctx, req, chatCallback)

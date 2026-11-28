@@ -59,7 +59,7 @@ func (m *Manager) LoadFromProfile(profileRoot string) {
 	}
 	ordered, err := ResolveLoadOrder(winners, keys)
 	if err != nil {
-		m.log.Warn("plugin.manager.order_failed", "plugin dependency order failed", config.F("profile", m.profile))
+		m.log.Warn("plugin.manager.order_failed", "plugin dependency order failed", config.F("profile", m.profile), config.ErrorField(err))
 		return
 	}
 	for _, key := range ordered {
@@ -67,20 +67,20 @@ func (m *Manager) LoadFromProfile(profileRoot string) {
 		if !ok {
 			continue
 		}
-		missing := false
+		missing := ""
 		for _, variable := range loaded.Manifest.RequiresEnv {
 			if _, ok := os.LookupEnv(variable); !ok {
-				missing = true
+				missing = variable
 				break
 			}
 		}
-		if missing {
+		if missing != "" {
 			m.mu.Lock()
 			loaded.Enabled = false
 			loaded.Error = "missing required environment"
 			m.plugins[key] = loaded
 			m.mu.Unlock()
-			m.log.Warn("plugin.manager.missing_env", "plugin missing required environment", config.F("plugin", loaded.Manifest.Name), config.F("profile", m.profile))
+			m.log.Warn("plugin.manager.missing_env", "plugin missing required environment", config.F("plugin", loaded.Manifest.Name), config.F("profile", m.profile), config.F("config_variable", missing))
 			continue
 		}
 		m.mu.Lock()

@@ -126,7 +126,7 @@ func (m *Manager) deliverDue(ctx context.Context) {
 			_ = m.store.NoteDeliveryAttempt(ctx, row.ID, row.DeliveryAttempts+1, nowUnix())
 			if row.DeliveryAttempts+1 >= maxDeliveryAttempts {
 				_ = m.store.FailDelivery(ctx, row.ID, row.DeliveryAttempts+1, nowUnix())
-				m.log.Warn("delegate.delivery.abandoned", "delegation handoff failed too many times", config.F("delegation_id", row.ID), config.F("status", "degraded"))
+				m.log.Warn("delegate.delivery.abandoned", "delegation handoff failed too many times", config.F("delegation_id", row.ID), config.F("attempt_count", row.DeliveryAttempts+1), config.F("status", "degraded"))
 			}
 			continue
 		}

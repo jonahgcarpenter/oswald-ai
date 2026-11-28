@@ -120,6 +120,9 @@ func TestManagerReportsConnectListAndCloseFailuresWithoutPrivateDetails(t *testi
 	if _, err := manager.ensureConnected(ctx, ServerConfig{Scope: ScopeGlobal, Name: "private_schema_label!", URL: "https://user:private_prose@example.com/private_prose"}); err == nil {
 		t.Fatal("expected rejection")
 	}
+	if _, err := manager.ensureConnected(ctx, ServerConfig{Scope: ScopeGlobal, Name: "synthetic_server", URL: "http://127.0.0.1:1/"}); err == nil {
+		t.Fatal("expected connection failure")
+	}
 	manager.sessions["test"] = &server{close: func() error { return errors.New("private_prose") }}
 	if err := manager.Close(); err == nil {
 		t.Fatal("expected close error")
@@ -131,6 +134,14 @@ func TestManagerReportsConnectListAndCloseFailuresWithoutPrivateDetails(t *testi
 		if !strings.Contains(output.String(), `"event":"`+event+`"`) {
 			t.Errorf("missing %s: %s", event, output.String())
 		}
+	}
+	// Valid names ride a fixed message plus a server_name field; invalid
+	// names never appear, and the message never interpolates the name.
+	if !strings.Contains(output.String(), `"msg":"MCP server unavailable"`) {
+		t.Errorf("connect failure lacks fixed message: %s", output.String())
+	}
+	if !strings.Contains(output.String(), `"server_name":"synthetic_server"`) {
+		t.Errorf("connect failure lacks server_name: %s", output.String())
 	}
 	if strings.Contains(output.String(), "private_prose") || strings.Contains(output.String(), "private_schema_label") {
 		t.Fatalf("private data logged: %s", output.String())

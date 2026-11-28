@@ -232,11 +232,11 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 		}
 		connectionLog.Debug("mcp.server.connect.complete", "MCP connection completed", fields...)
 		if err != nil && !errors.Is(err, context.Canceled) {
-			msg := "MCP server unavailable"
+			connectFields := []config.Field{config.F("status", "degraded"), config.ErrorField(err)}
 			if validateServerName(cfg.Name) == nil {
-				msg = cfg.Name + " MCP server unavailable"
+				connectFields = append(connectFields, config.F("server_name", cfg.Name))
 			}
-			connectionLog.Warn("mcp.server.connect_failed", msg, config.F("status", "degraded"), config.ErrorField(err))
+			connectionLog.Warn("mcp.server.connect_failed", "MCP server unavailable", connectFields...)
 		}
 	}()
 	if cfg.Scope == ScopeUser {
