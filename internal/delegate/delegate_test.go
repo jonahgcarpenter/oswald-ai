@@ -1,6 +1,7 @@
 package delegate
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -765,5 +766,70 @@ func TestParentModelConcurrentDispatches(t *testing.T) {
 	}
 	if got := len(altChat.captured()) + len(keylessChat.captured()); got != len(errs) {
 		t.Fatalf("parent-transport child calls = %d, want %d", got, len(errs))
+	}
+}
+
+func TestDeliveryAbandonedLogsAttemptCount(t *testing.T) {
+	chat := &fakeChatter{}
+	br := &fakeBroker{fail: true}
+	var output bytes.Buffer
+	log := config.NewLogger(config.LevelDebug)
+	log.SetOutput(&output)
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "SOUL.md"), []byte("synthetic soul"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := memory.NewProfileStore(context.Background(), root, "alice", log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	cfg := &config.Config{
+		LLMGatewayModel:    "fake/model",
+		LLMGatewayProvider: "fake",
+		LLMGatewayURL:      "http://localhost:9999/v1",
+		LLMGatewayAPIKey:   "synthetic-key",
+	}
+	m := NewManager(Deps{
+		Profile: "alice", ProfileRoot: root, Log: log, Store: store, Broker: br,
+		Processes: fakeProcs{}, Parent: chat,
+		NewClient: func(string, config.ProviderEndpoint, string, *config.Logger) llm.Chatter { return chat },
+		Registry:  registry.New(log),
+		Soul:      soul.NewProfileStore(root, "alice", ""),
+		Window:    32768, Config: cfg,
+	})
+	m.pool = make(chan struct{}, 10)
+	ctx := context.Background()
+	const delegationID = "abandon-1"
+	if err := store.InsertDelegation(ctx, memory.DelegationRow{ID: delegationID, OriginSession: "discord:dm:6", OriginSessionID: "discord:dm:6", TaskJSON: `{"goal":"synthetic","unit_id":"unit-9"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := store.ClaimDelegation(ctx, delegationID, 4242, 1700000000); err != nil || !claimed {
+		t.Fatalf("lifecycle claim = %v %v", claimed, err)
+	}
+	if err := store.FinishDelegation(ctx, delegationID, 4242, memory.DelegationCompleted, `{"status":"completed","summary":"synthetic"}`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < maxDeliveryAttempts-1; i++ {
+		if err := store.NoteDeliveryAttempt(ctx, delegationID, i+1, nowUnix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output.Reset()
+	m.deliverDue(ctx)
+	found := false
+	for _, line := range strings.Split(output.String(), "\n") {
+		if strings.Contains(line, `"event":"delegate.delivery.abandoned"`) {
+			found = true
+			if !strings.Contains(line, `"attempt_count":20`) {
+				t.Fatalf("abandoned line lacks attempt count: %s", line)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("no abandoned log line: %s", output.String())
 	}
 }

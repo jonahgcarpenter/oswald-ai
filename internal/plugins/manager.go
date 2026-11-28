@@ -276,7 +276,7 @@ func (m *Manager) InvokeHook(ctx context.Context, name string, event map[string]
 			if name == HookPreToolCall {
 				return err
 			}
-			m.log.Warn("plugin.manager.hook_failed", "plugin hook failed", config.F("hook", name), config.F("profile", m.profile))
+			m.log.Warn("plugin.manager.hook_failed", "plugin hook failed", config.F("hook", name), config.F("profile", m.profile), config.ErrorField(err))
 			continue
 		}
 		if ctx.Err() != nil {

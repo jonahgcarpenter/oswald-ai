@@ -72,7 +72,7 @@ func (a *Agent) chatWithImageRetries(ctx context.Context, client llm.Chatter, re
 		log.Warn("agent.model.image_retry", "retrying model call with smaller images",
 			config.F("attempt", attempt+1), config.F("image_count", imageCount),
 			config.F("scale_percent", int(math.Pow(imageRetryScale, float64(attempt+1))*100)),
-			config.F("status", "retry"))
+			config.F("status", "retry"), config.ErrorField(err))
 	}
 	return nil, firstErr, false
 }

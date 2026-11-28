@@ -88,7 +88,7 @@ func TestInfoActivityOmitsDevelopmentTelemetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	details := detailsOf(t, record)
-	for _, key := range []string{"image_count", "prompt_tokens", "iteration", "model", "prompt"} {
+	for _, key := range []string{"image_count", "prompt_tokens", "iteration", "prompt"} {
 		if _, exists := details[key]; exists {
 			t.Fatalf("development/private field %q in activity", key)
 		}
@@ -98,7 +98,7 @@ func TestInfoActivityOmitsDevelopmentTelemetry(t *testing.T) {
 			t.Fatalf("%s=%v want=%v", key, record[key], want)
 		}
 	}
-	for key, want := range map[string]any{"profile": "alice", "gateway": "discord", "request_id": "req", "tool_name": "memory", "outcome": "productive", "duration_ms": float64(7)} {
+	for key, want := range map[string]any{"profile": "alice", "gateway": "discord", "request_id": "req", "model": "model", "tool_name": "memory", "outcome": "productive", "duration_ms": float64(7)} {
 		if details[key] != want {
 			t.Fatalf("%s=%v want=%v", key, details[key], want)
 		}

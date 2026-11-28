@@ -413,7 +413,7 @@ func (g *Gateway) sendCommandAttachment(chatGUID, selectedMessageGUID string, at
 		if guid, err := g.postCommandAttachment(chatGUID, threadGUID, attachment); err == nil {
 			return guid, nil
 		} else {
-			g.log().Warn("gateway.send.retry", "retrying imessage attachment send without private reply fields", config.F("default_method", defaultSendMethod), config.F("status", "retry"), config.ErrorField(err))
+			g.log().Debug("gateway.send.retry", "retrying imessage attachment send without private reply fields", config.F("default_method", defaultSendMethod), config.F("status", "retry"), config.ErrorField(err))
 		}
 	}
 	return g.postCommandAttachment(chatGUID, "", attachment)

@@ -371,7 +371,7 @@ func InstallFromURL(ctx context.Context, profileRoot, raw string, opts InstallOp
 					result.DepsInstalled = true
 				}
 				if err := RegenerateShims(profileRoot); err != nil && log != nil {
-					log.Server("plugin.install").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", manifest.Name))
+					log.Server("plugin.install").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", manifest.Name), config.ErrorField(err))
 				}
 				return result, nil
 			}

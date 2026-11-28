@@ -16,7 +16,7 @@ func NewProfileService(store sessioncommands.Starter, canceler stopcommands.Canc
 	help := &helpHandler{}
 	cmds := []commands.Command{
 		{Handler: help},
-		{Handler: sessioncommands.New(store)},
+		{Handler: sessioncommands.New(store, modelRouter)},
 		{Handler: stopcommands.New(canceler)},
 		{Handler: approvecommands.NewApprove(approvalRoot)},
 		{Handler: approvecommands.NewDeny()},

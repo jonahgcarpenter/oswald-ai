@@ -154,7 +154,13 @@ func (s *ProfileStore) FinishDelegation(ctx context.Context, id string, ownerPID
 // dispatchers leave the claim behind; recovery clears stale claims.
 func (s *ProfileStore) ClaimDelivery(ctx context.Context, id, token string, now float64) (claimed bool, resultErr error) {
 	started := time.Now()
-	defer s.measure("memory.profile.delegation.delivery", started, &resultErr)
+	// The delivery sweep calls this on every tick in every profile: stay
+	// silent on a lost race so Loki only sees real handoff claims.
+	defer func() {
+		if claimed || resultErr != nil {
+			s.measure("memory.profile.delegation.delivery", started, &resultErr)
+		}
+	}()
 	if s == nil || s.db == nil || token == "" {
 		return false, errors.New("profile store is unavailable")
 	}
@@ -207,7 +213,13 @@ func (s *ProfileStore) FailDelivery(ctx context.Context, id string, attempts int
 // first and bounded for one dispatcher pass.
 func (s *ProfileStore) ListDueDeliveries(ctx context.Context, limit int) (rows []DelegationRow, resultErr error) {
 	started := time.Now()
-	defer s.measure("memory.profile.delegation.delivery", started, &resultErr)
+	// Same sweep-tick rule as ClaimDelivery: an empty scan is the steady
+	// state, not a handoff, so only errors and non-empty scans emit.
+	defer func() {
+		if len(rows) > 0 || resultErr != nil {
+			s.measure("memory.profile.delegation.delivery", started, &resultErr)
+		}
+	}()
 	if s == nil || s.db == nil {
 		return nil, errors.New("profile store is unavailable")
 	}
@@ -234,7 +246,12 @@ func (s *ProfileStore) ListDueDeliveries(ctx context.Context, limit int) (rows [
 // first. Live and pending rows are never touched.
 func (s *ProfileStore) PruneDelegations(ctx context.Context, olderThanUnix int64, maxRows int) (deleted int64, resultErr error) {
 	started := time.Now()
-	defer s.measure("memory.profile.delegation.delivery", started, &resultErr)
+	// Prune runs on a schedule: a zero-delete pass is the steady state.
+	defer func() {
+		if deleted > 0 || resultErr != nil {
+			s.measure("memory.profile.delegation.delivery", started, &resultErr)
+		}
+	}()
 	if s == nil || s.db == nil {
 		return 0, errors.New("profile store is unavailable")
 	}
