@@ -4,8 +4,10 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
+	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
 )
 
@@ -17,6 +19,40 @@ type fakeStarter struct {
 func (s *fakeStarter) NewSessionContext(_ context.Context, userID, sessionID string) error {
 	s.userID, s.sessionID = userID, sessionID
 	return nil
+}
+
+type fakeRouter struct {
+	target    agent.Target
+	window    int
+	hasWin    bool
+	harvest   []llm.ModelEntry
+	harvested map[string]int
+	listCalls int
+}
+
+func (r *fakeRouter) Resolve(context.Context, string, string, string, string) (agent.Target, []agent.LinkDegradation) {
+	return r.target, nil
+}
+
+func (r *fakeRouter) KnownWindow(_, model string) (int, bool) {
+	if r.hasWin {
+		return r.window, true
+	}
+	window, ok := r.harvested[model]
+	return window, ok
+}
+
+func (r *fakeRouter) ListModels(context.Context, string) ([]llm.ModelEntry, error) {
+	r.listCalls++
+	if r.harvested == nil {
+		r.harvested = map[string]int{}
+	}
+	for _, m := range r.harvest {
+		if m.Window > 0 {
+			r.harvested[m.ID] = m.Window
+		}
+	}
+	return r.harvest, nil
 }
 
 func TestNewSessionCommandStartsFreshSession(t *testing.T) {
@@ -33,11 +69,68 @@ func TestNewSessionCommandStartsFreshSession(t *testing.T) {
 	if starter.userID != "user" || starter.sessionID != "session" {
 		t.Fatalf("new scope user=%q session=%q", starter.userID, starter.sessionID)
 	}
-	if result.Text != "Started a new session. Past conversations remain searchable." {
+	if result.Text != "Started a new session." {
 		t.Fatalf("unexpected text: %q", result.Text)
 	}
 	if result.Outcome.Operation != "session.new" {
 		t.Fatalf("unexpected operation: %q", result.Outcome.Operation)
+	}
+}
+
+func TestNewSessionCommandReportsModelAndContext(t *testing.T) {
+	starter := &fakeStarter{}
+	router := &fakeRouter{target: agent.Target{Provider: "test", Model: "model"}, window: 128000, hasWin: true}
+	service, err := commands.NewServiceWithCommands(commands.Command{Handler: New(starter, router)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := identity.Principal{CanonicalUserID: "user", Gateway: "discord", ExternalID: "user", Assurance: identity.AssuranceDiscordGateway}
+	result, err := service.Execute(context.Background(), commands.Request{Principal: principal, SessionKey: "session", Raw: "/new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Started a new session.\nCurrent: test/model (context 128000)"; result.Text != want {
+		t.Fatalf("unexpected text: %q", result.Text)
+	}
+}
+
+func TestNewSessionCommandOmitsUnknownWindow(t *testing.T) {
+	starter := &fakeStarter{}
+	router := &fakeRouter{target: agent.Target{Provider: "test", Model: "model"}}
+	service, err := commands.NewServiceWithCommands(commands.Command{Handler: New(starter, router)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := identity.Principal{CanonicalUserID: "user", Gateway: "discord", ExternalID: "user", Assurance: identity.AssuranceDiscordGateway}
+	result, err := service.Execute(context.Background(), commands.Request{Principal: principal, SessionKey: "session", Raw: "/new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Started a new session.\nCurrent: test/model"; result.Text != want {
+		t.Fatalf("unexpected text: %q", result.Text)
+	}
+	if router.listCalls != 1 {
+		t.Fatalf("live listing not attempted on window miss: calls=%d", router.listCalls)
+	}
+}
+
+func TestNewSessionCommandHarvestsWindowOnMiss(t *testing.T) {
+	starter := &fakeStarter{}
+	router := &fakeRouter{
+		target:  agent.Target{Provider: "test", Model: "model"},
+		harvest: []llm.ModelEntry{{ID: "model", Window: 64000}},
+	}
+	service, err := commands.NewServiceWithCommands(commands.Command{Handler: New(starter, router)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	principal := identity.Principal{CanonicalUserID: "user", Gateway: "discord", ExternalID: "user", Assurance: identity.AssuranceDiscordGateway}
+	result, err := service.Execute(context.Background(), commands.Request{Principal: principal, SessionKey: "session", Raw: "/new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "Started a new session.\nCurrent: test/model (context 64000)"; result.Text != want {
+		t.Fatalf("unexpected text: %q", result.Text)
 	}
 }
 

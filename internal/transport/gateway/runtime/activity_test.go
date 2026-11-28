@@ -7,8 +7,8 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
-	"github.com/jonahgcarpenter/oswald-ai/internal/transport/gateway/routing"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
+	"github.com/jonahgcarpenter/oswald-ai/internal/transport/gateway/routing"
 )
 
 func TestInfoChatActivityClassificationAndExclusions(t *testing.T) {
@@ -62,7 +62,7 @@ func TestInfoChatActivityClassificationAndExclusions(t *testing.T) {
 				if d["input_type"] != tc.inputType || d["request_id"] != "req" || d["profile"] != "alice" || d["gateway"] != "imessage" {
 					t.Fatalf("correlation/classification=%v", record)
 				}
-				for _, key := range []string{"image_count", "model_image_count", "request_total_tokens", "model", "request_kind"} {
+				for _, key := range []string{"image_count", "model_image_count", "request_total_tokens", "request_kind"} {
 					if _, exists := d[key]; exists {
 						t.Fatalf("noisy activity field %s", key)
 					}

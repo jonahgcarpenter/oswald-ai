@@ -247,6 +247,9 @@ func Execute(req Request, deps Dependencies, responder Responder) (outcome Outco
 					config.F("tool_count", toolExecutionCount),
 					config.F("input_tokens", s.PromptTokens),
 					config.F("output_tokens", s.CompletionTokens))
+				if strings.TrimSpace(model) != "" {
+					completion = append(completion, config.F("model", strings.TrimSpace(model)))
+				}
 				log.Info("chat.completed", "completed chat turn", completion...)
 			} else if kind == "command" {
 				completion = append(completion, config.F("command_name", commandName))

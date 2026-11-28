@@ -147,6 +147,12 @@ func (h *handler) show(ctx context.Context, req commands.Request) commands.Resul
 	target, _ := h.router.Resolve(ctx, owner, req.SessionKey, req.Principal.Gateway, req.ChatID)
 	statuses := h.router.ListProviders(ctx)
 	window, ok := h.router.KnownWindow(target.Provider, target.Model)
+	if !ok && target.Provider != "" && target.Model != "" {
+		// Same harvest-on-miss as /new so both commands agree.
+		if _, err := h.router.ListModels(ctx, target.Provider); err == nil {
+			window, ok = h.router.KnownWindow(target.Provider, target.Model)
+		}
+	}
 
 	var text strings.Builder
 	if ok && window > 0 {
