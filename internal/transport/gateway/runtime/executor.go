@@ -208,7 +208,6 @@ func Execute(req Request, deps Dependencies, responder Responder) (outcome Outco
 		if model != "" {
 			f = append(f, config.F("model", model))
 		}
-		log.Debug("gateway.request.complete", "completed addressed gateway request", f...)
 		if terminalErr == nil {
 			terminalErr = outcome.Err
 		}
@@ -219,11 +218,18 @@ func Execute(req Request, deps Dependencies, responder Responder) (outcome Outco
 				completionError = config.F("error_code", terminalErrorCode)
 			}
 		}
+		if completionError.Key != "" {
+			f = append(f, completionError)
+		}
+		log.Debug("gateway.request.complete", "completed addressed gateway request", f...)
 		if isAdmitted {
 			// Success is implicit: ok outcomes and completed execution are
 			// omitted so a present field always means something.
+			// Latency splits ride the INFO completion for long-term Loki
+			// metrics; per-model counts stay DEBUG-only.
 			completion := append(activityFields(),
-				config.F("duration_ms", max(int64(0), time.Since(req.ReceivedAt).Milliseconds())))
+				config.F("duration_ms", max(int64(0), time.Since(req.ReceivedAt).Milliseconds())),
+				config.F("queue_wait_ms", queueWaitMS), config.F("agent_duration_ms", agentDurationMS), config.F("delivery_duration_ms", measured.durationMS))
 			if executionStatus != "ok" {
 				completion = append(completion, config.F("execution_outcome", executionStatus))
 			}

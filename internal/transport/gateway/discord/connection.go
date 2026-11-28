@@ -181,7 +181,7 @@ func (dg *Gateway) listenLoop(conn *gorilla.Conn) error {
 					var ready ReadyEvent
 					if err := json.Unmarshal(p.D, &ready); err == nil {
 						if ready.User.ID == "" || ready.SessionID == "" {
-							dg.log().Warn("gateway.event.decode_failed", "invalid discord READY event", config.F("event_type", "READY"), config.F("reason_code", "missing_required_fields"), config.F("status", "rejected"))
+							dg.log().Debug("gateway.event.decode_failed", "invalid discord READY event", config.F("event_type", "READY"), config.F("reason_code", "missing_required_fields"), config.F("status", "rejected"))
 							continue
 						}
 						dg.BotID = ready.User.ID
@@ -189,7 +189,7 @@ func (dg *Gateway) listenLoop(conn *gorilla.Conn) error {
 						dg.setHeartbeatAcked(true)
 						dg.log().Info("gateway.connected", "discord gateway ready", config.F("gateway", "discord"), config.F("bot_id", ready.User.ID), config.F("bot_name", ready.User.Username))
 					} else {
-						dg.log().Warn("gateway.event.decode_failed", "invalid discord READY event", config.F("event_type", "READY"), config.F("status", "rejected"), config.ErrorField(err))
+						dg.log().Debug("gateway.event.decode_failed", "invalid discord READY event", config.F("event_type", "READY"), config.F("status", "rejected"), config.ErrorField(err))
 					}
 				case "RESUMED":
 					dg.setHeartbeatAcked(true)
@@ -201,12 +201,12 @@ func (dg *Gateway) listenLoop(conn *gorilla.Conn) error {
 					var msg MessageCreate
 					if err := json.Unmarshal(p.D, &msg); err == nil {
 						if msg.ID == "" || msg.ChannelID == "" || msg.Author.ID == "" {
-							log.Warn("gateway.event.decode_failed", "invalid discord MESSAGE_CREATE event", config.F("event_type", "MESSAGE_CREATE"), config.F("reason_code", "missing_required_fields"), config.F("status", "rejected"))
+							log.Debug("gateway.event.decode_failed", "invalid discord MESSAGE_CREATE event", config.F("event_type", "MESSAGE_CREATE"), config.F("reason_code", "missing_required_fields"), config.F("status", "rejected"))
 							continue
 						}
 						go dg.handleReceivedMessage(msg, requestID, receivedAt)
 					} else {
-						log.Warn("gateway.event.decode_failed", "invalid discord MESSAGE_CREATE event", config.F("event_type", "MESSAGE_CREATE"), config.F("status", "rejected"), config.ErrorField(err))
+						log.Debug("gateway.event.decode_failed", "invalid discord MESSAGE_CREATE event", config.F("event_type", "MESSAGE_CREATE"), config.F("status", "rejected"), config.ErrorField(err))
 					}
 				}
 			}

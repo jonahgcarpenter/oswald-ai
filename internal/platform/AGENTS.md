@@ -124,11 +124,27 @@ filtering is not a secret detector, so source-value review stays mandatory.
 
 INFO is exactly eight lifecycle events (`app.started/stopped`, `gateway.connected`,
 `chat.requested/completed`, `command.completed`, `tool.completed/blocked`); everything else is DEBUG telemetry, WARN for recoverable
-degradation, ERROR for startup failures and stopped gateways. Correlate by `request_id`; never add
+degradation, ERROR for startup failures and stopped gateways. `chat.completed`/`command.completed`
+carry `duration_ms` plus the `queue_wait_ms`/`agent_duration_ms`/`delivery_duration_ms` latency split
+and `input_tokens`/`output_tokens` for long-term metrics; per-model counts stay DEBUG-only
+(`gateway.request.complete`). Failures at any level carry a classified `error_code` via `ErrorField`
+(never raw error text), plus `outcome`/`status` and correlation. Correlate by `request_id`; never add
 requested/completed or chat/tool/diagnostic counts together — a missing completion may mean still
 running. `app.started` means composition finished, not listener readiness. Use
 `log.Server(component)` for infrastructure and `log.Agent(...)` for request work, and propagate
 `requestctx.LogFields` for correlation.
+
+## Loki (labels vs fields)
+
+Ship stderr JSON to Loki with bounded labels only: `level`, `event`, `component`, `profile`,
+`gateway`. Never label `user_id` (untrusted), `request_id`/`operation_id`, `tool_name`/`command_name`
+(MCP names unbounded), `model`, durations, or tokens — query those with `| json`. Suggested
+retention: INFO+WARN 30d (the metric feed), DEBUG 48h. Example queries: request rate
+`sum by (profile)(rate({event="chat.completed"}[5m]))`, error share
+`{event="chat.completed"} | json | execution_outcome="error"`, p95 latency
+`quantile_over_time(0.95, {event="chat.completed"} | json | unwrap duration_ms [5m])`,
+token throughput `sum by (profile)(rate({event="chat.completed"} | json | unwrap output_tokens [5m]))`.
+Recording rules must not group by `tool_name` (MCP names unbounded); ad-hoc grouping only.
 
 ## Tests
 

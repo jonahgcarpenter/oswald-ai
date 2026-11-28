@@ -174,7 +174,7 @@ func (g *Gateway) sendTextReply(chatGUID, text, selectedMessageGUID string, part
 	if err == nil {
 		return messageGUID, nil
 	}
-	log.Warn("gateway.send.retry", "retrying imessage send without private reply fields", config.F("default_method", defaultSendMethod), config.F("status", "retry"), config.ErrorField(err))
+	log.Debug("gateway.send.retry", "retrying imessage send without private reply fields", config.F("default_method", defaultSendMethod), config.F("status", "retry"), config.ErrorField(err))
 	return g.sendText(chatGUID, text, "", 0, "", log)
 }
 
