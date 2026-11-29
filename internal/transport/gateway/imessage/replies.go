@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,23 +21,16 @@ var errInvalidReplyResponse = errors.New("invalid reply response")
 
 // Select the newest conversational message in the anchored thread that is
 // strictly older than the incoming reply, then let the caller check authorship.
-// Raw SQLite dates preserve nanoseconds; ROWID breaks ties without API sort
-// support. Thread part matching tolerates an omitted part on either side, since
-// BlueBubbles and macOS can disagree about part metadata for the same thread.
-// The root belongs to its thread even though its own thread origin is NULL.
-const threadPredecessorSQL = `message.ROWID = (
- SELECT p.ROWID FROM message AS p JOIN message AS a ON a.guid = :anchor
- WHERE a.ROWID = :anchor_row AND a.date > 0
- AND a.thread_originator_guid = :root
- AND COALESCE(a.thread_originator_part, '') = :part
- AND EXISTS (SELECT 1 FROM chat_message_join aj JOIN chat ac ON ac.ROWID = aj.chat_id WHERE aj.message_id = a.ROWID AND ac.guid = :chat)
- AND EXISTS (SELECT 1 FROM chat_message_join pj JOIN chat pc ON pc.ROWID = pj.chat_id WHERE pj.message_id = p.ROWID AND pc.guid = :chat)
- AND (p.guid = :root OR (p.thread_originator_guid = :root AND (COALESCE(p.thread_originator_part, '') = '' OR :part = '' OR COALESCE(p.thread_originator_part, '') = :part)))
- AND p.date > 0 AND (p.date < a.date OR (p.date = a.date AND p.ROWID < a.ROWID))
- AND COALESCE(p.associated_message_type, 0) = 0
- AND p.is_system_message = 0 AND p.is_service_message = 0 AND COALESCE(p.item_type, 0) = 0
- ORDER BY p.date DESC, p.ROWID DESC LIMIT 1
-)`
+// BlueBubbles 1.9.11+ validates /api/v1/message/query where-clauses to
+// simple field comparisons (no COALESCE, EXISTS, or subselects), so the
+// predecessor is fetched with a safelist thread filter and selected locally.
+// Server-side Sort DESC preserves raw-date order; local DateCreated (ms) plus
+// ROWID only enforces the strictly-older-than-anchor bound. Thread part
+// matching tolerates an omitted part on either side, since BlueBubbles and
+// macOS can disagree about part metadata for the same thread. The root
+// belongs to its thread even though its own thread origin is NULL.
+const threadCandidateLimit = 100
+const threadCandidateMaxPages = 3
 
 // resolveReply resolves both admission and enrichment, with one bounded lookup
 // lifetime. Cache entries establish direct references only, never thread order.
@@ -180,29 +172,21 @@ func (g *Gateway) resolveReply(parent context.Context, msg webhookMessage, allow
 		return
 	}
 	phase = "predecessor"
-	remoteCount++
-	rows, err := g.queryReplyMessages(ctx, messageQueryRequest{
-		ChatGUID: chatGUID, Limit: 2, Sort: "DESC", With: []string{"chat", "attachment", "handle"},
-		Where: []messageQueryClause{{Statement: threadPredecessorSQL, Args: map[string]string{
-			"anchor": msg.GUID, "anchor_row": strconv.FormatInt(anchor.OriginalROWID, 10),
-			"root": target, "part": anchor.ThreadOriginatorPart, "chat": chatGUID,
-		}}},
-	})
+	candidates, queryCount, err := g.fetchThreadCandidates(ctx, chatGUID, target)
+	remoteCount += queryCount
 	if err != nil {
 		status, errorCount = "error", errorCount+1
 		reasonCode = "lookup_failed"
 		return
 	}
-	if len(rows) == 0 {
+	// The root belongs to its thread even though its own thread origin is
+	// NULL, so it trails the server-ordered candidates as the oldest member.
+	p, ok := selectThreadPredecessor(candidates, data, anchor, chatGUID, target)
+	if !ok {
 		notFoundCount++
 		reasonCode = "predecessor_not_found"
 		return
 	}
-	if len(rows) != 1 {
-		reject("predecessor_ambiguous")
-		return
-	}
-	p := rows[0]
 	switch {
 	case !p.matches(p.GUID, chatGUID):
 		reject("predecessor_scope_mismatch")
@@ -216,14 +200,15 @@ func (g *Gateway) resolveReply(parent context.Context, msg webhookMessage, allow
 	case p.DateCreated == nil || *p.DateCreated <= 0:
 		reject("predecessor_date_missing")
 		return
-	case p.GUID == anchor.GUID || p.OriginalROWID == anchor.OriginalROWID || *p.DateCreated > *anchor.DateCreated:
+	case p.GUID == anchor.GUID || p.OriginalROWID == anchor.OriginalROWID || *p.DateCreated > *anchor.DateCreated || (*p.DateCreated == *anchor.DateCreated && p.OriginalROWID > anchor.OriginalROWID):
 		reject("predecessor_order_mismatch")
 		return
 	case p.GUID != target && (p.ThreadOriginatorGUID != target || (p.ThreadOriginatorPart != "" && anchor.ThreadOriginatorPart != "" && p.ThreadOriginatorPart != anchor.ThreadOriginatorPart)):
 		reject("predecessor_thread_mismatch")
 		return
 	}
-	// Millisecond equality cannot verify raw ordering locally; SQL owns that check.
+	// Server Sort DESC already yields raw-date order; candidates arrive
+	// newest-first so the first eligible entry is the predecessor.
 	result, found = g.replyContextFromMessage(p, chatGUID), true
 	result.IsPredecessor = true
 	predecessorCount = 1
@@ -285,6 +270,90 @@ func (g *Gateway) fetchReplyMessage(ctx context.Context, guid, chatGUID string) 
 		return messageLookupData{}, errors.New("reply lookup provider error")
 	}
 	return response.Data, nil
+}
+
+func (g *Gateway) fetchThreadCandidates(ctx context.Context, chatGUID, rootGUID string) ([]messageLookupData, int, error) {
+	var out []messageLookupData
+	queries := 0
+	for page := 0; page < threadCandidateMaxPages; page++ {
+		rows, err := g.queryReplyMessages(ctx, messageQueryRequest{
+			ChatGUID: chatGUID, Limit: threadCandidateLimit, Offset: page * threadCandidateLimit,
+			Sort: "DESC", With: []string{"chat", "attachment", "handle"},
+			Where: []messageQueryClause{{Statement: "message.thread_originator_guid = :root", Args: map[string]string{"root": rootGUID}}},
+		})
+		queries++
+		if err != nil {
+			return nil, queries, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		out = append(out, rows...)
+		if len(rows) < threadCandidateLimit {
+			break
+		}
+		if ctx.Err() != nil {
+			return nil, queries, ctx.Err()
+		}
+	}
+	return out, queries, nil
+}
+
+// selectThreadPredecessor returns the first eligible candidate in
+// server-newest-first order: the Chronological thread predecessor strictly
+// older than the anchor. Server Sort DESC yields raw-date order, so the
+// anchor's own position splits newer from older without needing raw dates
+// locally; when the anchor is absent from the page set, millisecond plus
+// ROWID bounds apply instead. The root qualifies by GUID even though its
+// own thread origin is empty, and trails as the oldest member.
+func selectThreadPredecessor(candidates []messageLookupData, root, anchor messageLookupData, chatGUID, rootGUID string) (messageLookupData, bool) {
+	ordered := make([]messageLookupData, 0, len(candidates)+1)
+	anchorIdx := -1
+	for i, p := range candidates {
+		if p.GUID != "" && p.GUID == anchor.GUID {
+			anchorIdx = i
+			break
+		}
+	}
+	if anchorIdx >= 0 {
+		ordered = append(ordered, candidates[anchorIdx+1:]...)
+	} else {
+		ordered = append(ordered, candidates...)
+	}
+	ordered = append(ordered, root)
+	for _, p := range ordered {
+		if p.GUID == anchor.GUID || p.GUID == "" {
+			continue
+		}
+		if p.GUID != rootGUID {
+			if p.ThreadOriginatorGUID != rootGUID {
+				continue
+			}
+			if p.ThreadOriginatorPart != "" && anchor.ThreadOriginatorPart != "" && p.ThreadOriginatorPart != anchor.ThreadOriginatorPart {
+				continue
+			}
+		}
+		if !p.matches(p.GUID, chatGUID) {
+			continue
+		}
+		if !p.conversational() {
+			continue
+		}
+		if p.OriginalROWID <= 0 {
+			continue
+		}
+		if p.DateCreated == nil || *p.DateCreated <= 0 {
+			continue
+		}
+		if anchor.DateCreated == nil || *p.DateCreated > *anchor.DateCreated {
+			continue
+		}
+		if *p.DateCreated == *anchor.DateCreated && p.OriginalROWID >= anchor.OriginalROWID {
+			continue
+		}
+		return p, true
+	}
+	return messageLookupData{}, false
 }
 
 func (g *Gateway) queryReplyMessages(ctx context.Context, payload messageQueryRequest) ([]messageLookupData, error) {

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,8 +38,10 @@ func threadIncoming() webhookMessage {
 	}
 }
 
-// This fake executes the shipped predicate against raw SQLite dates. It also
-// models BlueBubbles' independently bound chatGuid parameter and response shape.
+// This fake emulates the BlueBubbles 1.9.12 query validator: only simple
+// field comparisons are accepted, and thread candidates arrive in raw-date
+// order. It also models BlueBubbles' independently bound chatGuid parameter
+// and response shape.
 func sqliteReplyLookup(t *testing.T, messages []messageLookupData, dates map[string]int64) http.HandlerFunc {
 	t.Helper()
 	db, err := sql.Open("sqlite3", ":memory:")
@@ -91,9 +94,55 @@ CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);`)
 			w.WriteHeader(400)
 			return
 		}
-		if q.Limit != 2 || q.Offset != 0 || len(q.Where) != 1 || q.ChatGUID == "" {
+		if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 || len(q.Where) != 1 || q.ChatGUID == "" {
 			t.Errorf("unbounded or unscoped query: %+v", q)
 			w.WriteHeader(400)
+			return
+		}
+		stmt := q.Where[0].Statement
+		if stmt != "message.guid = :reply_guid" && stmt != "message.thread_originator_guid = :root" {
+			// BlueBubbles 1.9.12 rejects functions, subselects, and EXISTS.
+			w.WriteHeader(400)
+			_ = json.NewEncoder(w).Encode(messageQueryResponse{Error: &struct {
+				Error string `json:"error"`
+			}{Error: "where[0]: unexpected"}})
+			return
+		}
+		if stmt == "message.thread_originator_guid = :root" {
+			root := q.Where[0].Args["root"]
+			var matched []messageLookupData
+			for _, m := range messages {
+				if m.ThreadOriginatorGUID != root {
+					continue
+				}
+				ok := false
+				for _, chat := range m.Chats {
+					if chat.GUID == q.ChatGUID {
+						ok = true
+						break
+					}
+				}
+				if !ok {
+					continue
+				}
+				matched = append(matched, byGUID[m.GUID])
+			}
+			sort.Slice(matched, func(i, j int) bool {
+				di, dj := dates[matched[i].GUID], dates[matched[j].GUID]
+				if di != dj {
+					return di > dj
+				}
+				return matched[i].OriginalROWID > matched[j].OriginalROWID
+			})
+			start := q.Offset
+			if start > len(matched) {
+				start = len(matched)
+			}
+			end := start + q.Limit
+			if end > len(matched) {
+				end = len(matched)
+			}
+			_ = json.NewEncoder(w).Encode(messageQueryResponse{Data: matched[start:end]})
 			return
 		}
 		args := []any{sql.Named("guid", q.ChatGUID)}
@@ -375,10 +424,13 @@ func TestThreadIgnoresSelectedBubbleAssociation(t *testing.T) {
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
-					if q.ChatGUID != root.Chats[0].GUID || q.Limit != 2 || q.Offset != 0 {
+					if q.ChatGUID != root.Chats[0].GUID || q.Offset != 0 || (q.Where[0].Statement == "message.guid = :reply_guid" && q.Limit != 2) {
 						t.Error("lookup lost exact chat or bounds")
 					}
 					if q.Where[0].Statement != "message.guid = :reply_guid" {
+						if q.Where[0].Statement != "message.thread_originator_guid = :root" || q.Where[0].Args["root"] != root.GUID {
+							t.Error("predecessor query lost thread scope")
+						}
 						predecessors.Add(1)
 						if mode == "lookup failure" {
 							w.WriteHeader(http.StatusServiceUnavailable)
@@ -549,7 +601,7 @@ func TestReplyResolverAnchorRejectionMeasurements(t *testing.T) {
 }
 
 func TestReplyResolverRejectsUnvalidatedMetadata(t *testing.T) {
-	for _, name := range []string{"wrong root guid", "wrong root chat", "missing root chat", "wrong anchor guid", "wrong anchor chat", "missing anchor chat", "anchor absent", "anchor row zero", "anchor row negative", "anchor date absent", "anchor thread", "anchor part", "candidate chat", "candidate missing chat", "candidate thread", "candidate part", "candidate date absent", "candidate row zero", "candidate future", "candidate ambiguous", "candidate anchor", "candidate reaction", "candidate corrupt", "candidate retracted", "no thread"} {
+	for _, name := range []string{"wrong root guid", "wrong root chat", "missing root chat", "wrong anchor guid", "wrong anchor chat", "missing anchor chat", "anchor absent", "anchor row zero", "anchor row negative", "anchor date absent", "anchor thread", "anchor part", "candidate chat", "candidate missing chat", "candidate thread", "candidate part", "candidate date absent", "candidate row zero", "candidate future", "candidate anchor", "candidate reaction", "candidate corrupt", "candidate retracted", "no thread"} {
 		t.Run(name, func(t *testing.T) {
 			root, anchor, bot := replyFixture("root", 1, false), replyFixture("incoming", 10, false), replyFixture("bot", 2, true)
 			anchor.ThreadOriginatorGUID, bot.ThreadOriginatorGUID = "root", "root"
@@ -628,9 +680,6 @@ func TestReplyResolverRejectsUnvalidatedMetadata(t *testing.T) {
 					result = []messageLookupData{human}
 				default:
 					result = []messageLookupData{bot}
-					if name == "candidate ambiguous" {
-						result = append(result, bot)
-					}
 				}
 				_ = json.NewEncoder(w).Encode(messageQueryResponse{Data: result})
 			}))
@@ -899,6 +948,10 @@ func TestReplyResolverTerminalMeasurements(t *testing.T) {
 						root.Chats = nil
 						rows = []messageLookupData{root}
 					case "predecessor":
+						if q.Where[0].Statement == "message.thread_originator_guid = :root" {
+							rows = []messageLookupData{bot}
+							break
+						}
 						switch q.Where[0].Args["reply_guid"] {
 						case "root":
 							rows = []messageLookupData{root}
