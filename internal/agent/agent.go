@@ -43,6 +43,10 @@ const (
 	// maxEmptyRetriesPerTurn backstops the per-occurrence budget so a
 	// blank-work-blank cycle still terminates at the hardcoded fallback.
 	maxEmptyRetriesPerTurn = 4
+	// providerErrorMarkerPrefix marks persisted provider failures as an
+	// explicit error stub (OpenCode-style) so the next turn sees the failed
+	// user prompt plus partial tool history instead of a silent gap.
+	providerErrorMarkerPrefix = "[Provider error] "
 	// toolBudgetExhaustedNotice tells the model the safety-valve limit is
 	// spent so it answers from gathered results instead of planning calls.
 	toolBudgetExhaustedNotice = "The tool budget for this request is exhausted: no further tool calls are available. Review the results gathered so far and give your final answer now."
@@ -590,6 +594,9 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	// show what tools were called without ballooning history size.
 	var toolAnnotations []string
 	toolHistory := memory.EmptyToolHistory()
+	// providerErrorText records a hard provider failure persisted as an
+	// annotated error turn so retries retain context. Empty on success.
+	var providerErrorText string
 	// oswaldTimeline records server-side tool calls/results for API UIs.
 	// It is populated whether or not a stream callback exists so stateless
 	// non-streaming responses carry the same details timeline.
@@ -888,6 +895,11 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 						}
 					} else {
 						errorText := config.SafeErrorText(fmt.Errorf("model failed: %w", err))
+						if !request.Stateless && a.userMemory != nil && sessionGeneration > 0 {
+							providerErrorText = errorText
+							useFallback(providerErrorMarkerPrefix + errorText)
+							goto finalize
+						}
 						return &Response{Model: target.Model, Response: errorText, Error: errorText}, nil
 					}
 				}
@@ -903,6 +915,11 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				goto finalize
 			} else {
 				errorText := config.SafeErrorText(fmt.Errorf("model failed: %w", err))
+				if !request.Stateless && a.userMemory != nil && sessionGeneration > 0 {
+					providerErrorText = errorText
+					useFallback(providerErrorMarkerPrefix + errorText)
+					goto finalize
+				}
 				return &Response{Model: target.Model, Response: errorText, Error: errorText}, nil
 			}
 		}
@@ -1377,6 +1394,11 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 					}
 				} else {
 					errorText := config.SafeErrorText(fmt.Errorf("model failed: %w", err))
+					if !request.Stateless && a.userMemory != nil && sessionGeneration > 0 {
+						providerErrorText = errorText
+						useFallback(providerErrorMarkerPrefix + errorText)
+						goto finalize
+					}
 					return &Response{Model: target.Model, Response: errorText, Error: errorText}, nil
 				}
 			}
@@ -1503,6 +1525,9 @@ finalize:
 	if finalContent == generatedImagePartialResponse {
 		responseKind = "image_partial"
 	}
+	if providerErrorText != "" {
+		responseKind = "provider_error"
+	}
 	// Attachments-only turns (MEDIA/FILE tokens stripped all visible text) still
 	// persist so delivery gating and history stay consistent.
 	if (finalContent != "" || len(outputAttachments) > 0) && a.userMemory != nil && sessionGeneration > 0 && !request.Stateless {
@@ -1511,6 +1536,9 @@ finalize:
 		completedPressure := tokenbudget.EstimateCompletedRequest(promptContext.EstimatedBefore, storedReplay.UserText, memory.SessionTurnMessages(storedReplay))
 		finishReason := "stop"
 		completionTokens := 0
+		if providerErrorText != "" {
+			finishReason = "error"
+		}
 		if lastResp != nil {
 			if strings.TrimSpace(lastResp.DoneReason) != "" {
 				finishReason = strings.TrimSpace(lastResp.DoneReason)
@@ -1537,7 +1565,7 @@ finalize:
 	}
 
 	responseStatus := "ok"
-	if temporaryParserFallback || imageSizeFallbackUsed || toolGovernanceStopReason != "" || finalContent == contextCompactionFallback || finalContent == generatedImagePartialResponse {
+	if temporaryParserFallback || imageSizeFallbackUsed || toolGovernanceStopReason != "" || finalContent == contextCompactionFallback || finalContent == generatedImagePartialResponse || providerErrorText != "" {
 		responseStatus = "degraded"
 	}
 	reqLog.Debug("agent.response.detail", "completed agent response",
@@ -1552,6 +1580,7 @@ finalize:
 		Kind:              responseKind,
 		Model:             target.Model,
 		Response:          finalContent,
+		Error:             providerErrorText,
 		Thinking:          finalThinking,
 		OswaldTools:       oswaldTimeline,
 		Metrics:           mapMetrics(lastResp),

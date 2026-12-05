@@ -342,8 +342,19 @@ func TestModelFailureAfterImagesFinalizesSelectedOutputs(t *testing.T) {
 								if response.Response != emptyResponseFallback || response.Error != "" {
 									t.Fatal("changed existing empty/parser fallback")
 								}
-							} else if response.Error == "" || response.SourceTurnID != 0 {
-								t.Fatal("changed no-image provider-error semantics")
+							} else if response.Error == "" || response.SourceTurnID == 0 || response.PersistenceStatus != "pending" || response.Kind != "provider_error" {
+								t.Fatalf("provider-error turn not persisted: %+v", response)
+							} else {
+								if !strings.HasPrefix(response.Response, providerErrorMarkerPrefix) {
+									t.Fatal("provider-error turn missing marker")
+								}
+								if err := a.userMemory.MarkSessionTurnDelivered(context.Background(), "user-1", response.SourceTurnID); err != nil {
+									t.Fatal(err)
+								}
+								turns, err := store.RecentSessionTurns("user-1", "session", response.SessionGeneration, 10)
+								if err != nil || len(turns) != 1 || turns[0].AssistantText != response.Response {
+									t.Fatal("provider-error turn not retrievable after delivery")
+								}
 							}
 							return
 						}
