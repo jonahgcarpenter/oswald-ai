@@ -64,6 +64,10 @@ func (g *Gateway) processReceivedMessage(msg webhookMessage, requestID string, r
 	// Group-thread admission and enrichment share the newest prior message,
 	// including when a mention independently permits invocation.
 	allowPredecessor := isGroup
+	// The session key is needed before admission: the live-turn in-flight
+	// check is scoped to the replier's own session so one user's running
+	// invocation cannot admit another user's reply as a bot reply.
+	admissionSessionKey := g.sessionKey(chat, principal.ExternalID)
 	replyLookupAttempted := false
 	currentIsReplyToBot := false
 	var resolvedReply messageContext
@@ -76,8 +80,10 @@ func (g *Gateway) processReceivedMessage(msg webhookMessage, requestID string, r
 		// messages, else the explicit target) matches a platform message ID
 		// the broker currently holds for this chat. Only admitted messages
 		// enter that set, so an ignored image can never be steered, and no
-		// extra BlueBubbles lookup is needed on this path.
-		if !currentIsReplyToBot && g.Broker != nil && g.Broker.IsInflight(chat.GUID, replyGUID) {
+		// extra BlueBubbles lookup is needed on this path. Scoped to the
+		// replier's own session: a live turn on another session (another
+		// user in a group) must not admit this reply.
+		if !currentIsReplyToBot && g.Broker != nil && g.Broker.IsInflight(chat.GUID, admissionSessionKey, replyGUID) {
 			currentIsReplyToBot = true
 		}
 	}
