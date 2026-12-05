@@ -219,7 +219,7 @@ func TestProcessReturnsBeforeProviderCallWhenCanceled(t *testing.T) {
 	}
 }
 
-func TestProcessPropagatesCancellationDuringProviderCallWithoutPersistence(t *testing.T) {
+func TestProcessPropagatesCancellationDuringProviderCallWithInterruptedPersistence(t *testing.T) {
 	chat := &cancelingChatter{started: make(chan struct{})}
 	agent, store := newTestAgent(t, chat, nil, nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -247,8 +247,8 @@ func TestProcessPropagatesCancellationDuringProviderCallWithoutPersistence(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(turns) != 0 {
-		t.Fatalf("persisted canceled turns: %+v", turns)
+	if len(turns) != 1 || turns[0].AssistantText != interruptedByUserFallback {
+		t.Fatalf("interrupted turn not persisted: %+v", turns)
 	}
 }
 

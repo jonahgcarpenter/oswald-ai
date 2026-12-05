@@ -47,6 +47,10 @@ const (
 	// explicit error stub (OpenCode-style) so the next turn sees the failed
 	// user prompt plus partial tool history instead of a silent gap.
 	providerErrorMarkerPrefix = "[Provider error] "
+	// interruptedByUserFallback marks turns canceled by the user (/stop,
+	// shutdown, transport cancellation) so retries see the prompt plus the
+	// tool results that completed before the stop instead of a silent gap.
+	interruptedByUserFallback = "[Interrupted by user — partial results above are complete, work after this point never ran.]"
 	// toolBudgetExhaustedNotice tells the model the safety-valve limit is
 	// spent so it answers from gathered results instead of planning calls.
 	toolBudgetExhaustedNotice = "The tool budget for this request is exhausted: no further tool calls are available. Review the results gathered so far and give your final answer now."
@@ -597,6 +601,9 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	// providerErrorText records a hard provider failure persisted as an
 	// annotated error turn so retries retain context. Empty on success.
 	var providerErrorText string
+	// storedTurn is hoisted so the cancellation handler below can persist
+	// an interrupted stub when the turn never reaches finalize.
+	var storedTurn memory.StoredSessionTurn
 	// oswaldTimeline records server-side tool calls/results for API UIs.
 	// It is populated whether or not a stream callback exists so stateless
 	// non-streaming responses carry the same details timeline.
@@ -699,6 +706,73 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			streamCallback(StreamChunk{Type: ChunkContent, Text: content})
 		}
 	}
+
+	// Cancellation persists an interrupted stub so the next turn sees the
+	// prompt plus the tool results that completed before the stop instead
+	// of a silent gap (OpenCode-style). The gateway sends no message on
+	// cancel, so the stub is marked delivered inline with a detached
+	// context; send failures keep it pending (invisible, as today) rather
+	// than failing the stop. Runs before the usage snapshot above (LIFO).
+	defer func() {
+		if processErr == nil || storedTurn.ID != 0 {
+			return
+		}
+		if !errors.Is(processErr, context.Canceled) && !errors.Is(processErr, context.DeadlineExceeded) {
+			return
+		}
+		if request.Stateless || a.userMemory == nil || sessionGeneration <= 0 || strings.TrimSpace(userMemoryContent) == "" {
+			return
+		}
+		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		defer cancel()
+		finalThinking := accumulatedThinking.String()
+		storedReplay := memory.SessionTurn{UserText: userMemoryContent, AssistantText: interruptedByUserFallback, ToolNames: uniqueToolNames(toolAnnotations), ToolHistory: toolHistory}
+		completedPressure := tokenbudget.EstimateCompletedRequest(promptContext.EstimatedBefore, storedReplay.UserText, memory.SessionTurnMessages(storedReplay))
+		for i := range generatedImages {
+			generatedImages[i].VersionHighwater = imageHighwater[generatedImages[i].ImageID]
+		}
+		imagesForStorage := make([]requestctx.InputImage, 0, len(generatedImages))
+		for i := len(contextImages) - 1; i >= 0; i-- {
+			for _, selected := range generatedImages {
+				if selected.ID == contextImages[i].ID {
+					imagesForStorage = append(imagesForStorage, selected)
+					break
+				}
+			}
+		}
+		sessionModel := strings.TrimSpace(target.Model)
+		if lastResp != nil && strings.TrimSpace(lastResp.Model) != "" {
+			sessionModel = strings.TrimSpace(lastResp.Model)
+		}
+		modelConfig, _ := json.Marshal(map[string]any{"gateway_runtime": map[string]any{"provider": strings.TrimSpace(target.Provider), "base_url": strings.TrimSpace(target.BillingBaseURL), "api_mode": "chat_completions"}})
+		systemPromptText := ""
+		if len(promptContext.Messages) > 0 && promptContext.Messages[0].Role == "system" {
+			systemPromptText = promptContext.Messages[0].Content
+		}
+		systemPromptHash := ""
+		if systemPromptText != "" {
+			sum := sha256.Sum256([]byte(systemPromptText))
+			systemPromptHash = hex.EncodeToString(sum[:])
+		}
+		chatType := "group"
+		if request.IsDirect {
+			chatType = "dm"
+		}
+		persistenceStatus = "failed"
+		turn, err := a.userMemory.AppendPendingSessionTurn(persistCtx, memory.SessionTurnWrite{SessionID: sessionKey, UserID: senderID, Generation: sessionGeneration, UserText: userMemoryContent, AssistantText: interruptedByUserFallback, GroupGateway: meta.GroupGateway, GroupChatID: meta.GroupChatID, PublicUserText: meta.PublicUserText, ToolNames: toolAnnotations, History: toolHistory, Images: imagesForStorage, TTL: sessionTurnTTL, AssistantFinishReason: "canceled", AssistantReasoning: finalThinking, AssistantReasoningContent: finalThinking, UserPlatformMessageID: request.PlatformMessageID, Model: sessionModel, BillingProvider: strings.TrimSpace(target.Provider), BillingBaseURL: strings.TrimSpace(target.BillingBaseURL), ModelConfig: string(modelConfig), ChatID: strings.TrimSpace(request.ChatID), ChatType: chatType, ChatDisplayName: strings.TrimSpace(request.ChatDisplayName), Platform: strings.TrimSpace(gateway), TransportProfile: strings.TrimSpace(request.TransportProfile), PlatformUserID: strings.TrimSpace(request.Principal.ExternalID), PlatformDisplayName: strings.TrimSpace(displayName), SystemPromptHash: systemPromptHash, SystemPromptText: systemPromptText, ActivityDescription: "canceled", Pressure: memory.SessionPromptPressure{Tokens: completedPressure, Limit: promptContext.InputLimit, Version: promptPressureVersion(target.Model, promptContext.InputLimit)}})
+		if err != nil {
+			reqLog.Warn("agent.session_memory.interrupted_write_failed", "failed to persist interrupted turn", config.F("status", "degraded"), config.ErrorField(err))
+			return
+		}
+		if turn.ID == 0 {
+			return
+		}
+		storedTurn = turn
+		persistenceStatus = "pending"
+		if err := a.userMemory.MarkSessionTurnDelivered(persistCtx, senderID, turn.ID); err != nil {
+			reqLog.Warn("agent.session_memory.interrupted_mark_failed", "failed to mark interrupted turn delivered", config.F("turn_id", turn.ID), config.F("status", "degraded"), config.ErrorField(err))
+		}
+	}()
 
 	// Agentic loop: the model runs, may call tools, receives results, then runs again.
 	// The loop exits when the model stops issuing tool calls, the request context
@@ -1482,7 +1556,6 @@ finalize:
 		persistenceStatus = "failed"
 		return nil, fmt.Errorf("persist generated images: session storage is unavailable")
 	}
-	var storedTurn memory.StoredSessionTurn
 	// Session-row attributes are resolved before persistence. The system
 	// prompt ledger stores the exact rendered system message alongside its
 	// hex SHA-256, matching operator data.
