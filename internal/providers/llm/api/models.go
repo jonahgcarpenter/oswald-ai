@@ -100,8 +100,10 @@ func (c *Client) ListModels(ctx context.Context) ([]llm.ModelEntry, error) {
 
 // contextLengthFromObject reads an optional positive context window. The
 // field may sit directly on the entry, inside a per-entry metadata object
-// that some OpenAI-compatible providers emit, or inside OpenCode's
-// limit object ({limit:{context:N}}); unknown shapes yield 0.
+// that some OpenAI-compatible providers emit, inside OpenCode's
+// limit object ({limit:{context:N}}), or inside llama.cpp's
+// meta object ({meta:{n_ctx:N,n_ctx_train:M}} with the loaded window
+// winning over the train window); unknown shapes yield 0.
 func contextLengthFromObject(object map[string]json.RawMessage) int {
 	if window := positiveInt(object["context_length"]); window > 0 {
 		return window
@@ -109,7 +111,7 @@ func contextLengthFromObject(object map[string]json.RawMessage) int {
 	if window := positiveInt(object["context"]); window > 0 {
 		return window
 	}
-	for _, key := range []string{"top_provider", "limit", "limits", "metadata"} {
+	for _, key := range []string{"top_provider", "limit", "limits", "metadata", "meta"} {
 		raw, ok := object[key]
 		if !ok {
 			continue
@@ -122,6 +124,12 @@ func contextLengthFromObject(object map[string]json.RawMessage) int {
 			return window
 		}
 		if window := positiveInt(nested["context"]); window > 0 {
+			return window
+		}
+		if window := positiveInt(nested["n_ctx"]); window > 0 {
+			return window
+		}
+		if window := positiveInt(nested["n_ctx_train"]); window > 0 {
 			return window
 		}
 	}

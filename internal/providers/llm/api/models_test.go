@@ -77,6 +77,36 @@ func TestListModelsAcceptsNestedContextLength(t *testing.T) {
 	}
 }
 
+func TestListModelsAcceptsLlamaCppMeta(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"object":"list","data":[
+			{"id":"model-ctx","meta":{"n_ctx":262144,"n_ctx_train":1048576}},
+			{"id":"model-train-only","meta":{"n_ctx_train":1048576}},
+			{"id":"model-zero","meta":{"n_ctx":0,"n_ctx_train":-5}}
+		]}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "", "", nil)
+	models, err := client.ListModels(context.Background())
+	if err != nil {
+		t.Fatalf("ListModels: %v", err)
+	}
+	want := []llm.ModelEntry{
+		{ID: "model-ctx", Window: 262144},
+		{ID: "model-train-only", Window: 1048576},
+		{ID: "model-zero"},
+	}
+	if len(models) != len(want) {
+		t.Fatalf("models = %+v, want %+v", models, want)
+	}
+	for i := range want {
+		if models[i] != want[i] {
+			t.Fatalf("models[%d] = %+v, want %+v", i, models[i], want[i])
+		}
+	}
+}
+
 func TestListModelsAcceptsLimitContext(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"object":"list","data":[
