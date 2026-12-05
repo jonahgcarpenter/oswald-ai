@@ -135,6 +135,16 @@ func (f *blockingChatter) count() int {
 	return n
 }
 
+// hostSessionKey mirrors inbound's pre-admission session computation for the
+// live-turn check: the group session key for this chat and sender.
+func hostSessionKey(g *Gateway, chatGUID, address string) string {
+	principal, err := g.Links.Resolve("imessage", address, false)
+	if err != nil {
+		return g.sessionKey(messageChat{GUID: chatGUID, Style: chatStyleGroup}, address)
+	}
+	return g.sessionKey(messageChat{GUID: chatGUID, Style: chatStyleGroup}, principal.ExternalID)
+}
+
 // routingPreflightForTest mirrors the group-thread preflight inputs for an
 // unmentioned follow-up: only a verified reply-to-bot may admit it.
 func routingPreflightForTest(isReplyToBot bool) string {
@@ -209,12 +219,13 @@ func TestIssue258LiveTurnSteerAdmitted(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("live turn never started")
 	}
-	if !b.IsInflight(chatGUID, "live-root") {
+	if !b.IsInflight(chatGUID, hostSessionKey(g, chatGUID, sender.Address), "live-root") {
 		t.Fatal("live turn was not tracked as in-flight")
 	}
 	// Decide admission for the threaded follow-up exactly as inbound does:
-	// resolve the reply, then fall back to the broker in-flight set. The
-	// lookup is forced to fail, so only the live-turn match can admit.
+	// resolve the reply, then fall back to the broker in-flight set scoped
+	// to the replier's own session. The lookup is forced to fail, so only
+	// the live-turn match can admit.
 	followMsg := webhookMessage{
 		GUID:                 "live-follow",
 		Text:                 "actually do it faster",
@@ -224,14 +235,31 @@ func TestIssue258LiveTurnSteerAdmitted(t *testing.T) {
 	}
 	resolved, found := g.resolveReply(context.Background(), followMsg, true, "req-test")
 	isReplyToBot := found && resolved.IsFromBot
-	if !isReplyToBot && b.IsInflight(chatGUID, followMsg.replyTargetGUID()) {
+	if !isReplyToBot && b.IsInflight(chatGUID, hostSessionKey(g, chatGUID, sender.Address), followMsg.replyTargetGUID()) {
 		isReplyToBot = true
 	}
 	if !isReplyToBot {
 		t.Fatal("threaded reply to the live turn was not admitted via the in-flight set")
 	}
+	// A different user's reply to the same live root must not match: the
+	// in-flight set is scoped to the invoking session, so a cross-user
+	// reply stays uninvoked instead of forking a second turn.
+	otherSession := hostSessionKey(g, chatGUID, "+15557654321")
+	if b.IsInflight(chatGUID, otherSession, "live-root") {
+		t.Fatal("in-flight lookup admitted another session's reply")
+	}
+	otherReplyToBot := false
+	if !otherReplyToBot && b.IsInflight(chatGUID, otherSession, followMsg.replyTargetGUID()) {
+		otherReplyToBot = true
+	}
+	if otherReplyToBot {
+		t.Fatal("cross-user reply to the live turn was admitted via the in-flight set")
+	}
+	if decision := routingPreflightForTest(otherReplyToBot); decision != "ignore" {
+		t.Fatal("cross-user reply was not rejected by preflight")
+	}
 	// The same reply with no live turn must stay ignored.
-	if b.IsInflight(chatGUID, "missing-guid") {
+	if b.IsInflight(chatGUID, hostSessionKey(g, chatGUID, sender.Address), "missing-guid") {
 		t.Fatal("in-flight lookup matched an unknown message")
 	}
 	decision := routingPreflightForTest(isReplyToBot)
@@ -253,10 +281,10 @@ func TestIssue258LiveTurnSteerAdmitted(t *testing.T) {
 	}
 	// The live registration must be gone once the turn settles.
 	deadline := time.Now().Add(2 * time.Second)
-	for b.IsInflight(chatGUID, "live-root") && time.Now().Before(deadline) {
+	for b.IsInflight(chatGUID, hostSessionKey(g, chatGUID, sender.Address), "live-root") && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if b.IsInflight(chatGUID, "live-root") {
+	if b.IsInflight(chatGUID, hostSessionKey(g, chatGUID, sender.Address), "live-root") {
 		t.Fatal("live turn was not released after settlement")
 	}
 	if !strings.Contains(sent[0].Message, "live response") {

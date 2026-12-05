@@ -14,6 +14,8 @@ import (
 // TestInflightTracksAdmittedTurns covers the issue-258 contract: the broker
 // holds the platform message ID of each admitted turn from enqueue until the
 // turn settles, so gateways can key reply-to-bot admission to invocation.
+// Entries are scoped to the owning session so one user's live turn never
+// admits another session's reply.
 func TestInflightTracksAdmittedTurns(t *testing.T) {
 	processor := &captureProcessor{requests: make(chan agent.Request, 1)}
 	b := NewBroker(processor, 1, config.NewLogger(config.LevelError))
@@ -36,10 +38,10 @@ func TestInflightTracksAdmittedTurns(t *testing.T) {
 	// Enqueue registers before dispatch; the ID must be visible while the
 	// turn is queued or running.
 	deadline := time.Now().Add(2 * time.Second)
-	for !b.IsInflight("chat;+;group", "invoke-1") && time.Now().Before(deadline) {
+	for !b.IsInflight("chat;+;group", "session", "invoke-1") && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !b.IsInflight("chat;+;group", "invoke-1") {
+	if !b.IsInflight("chat;+;group", "session", "invoke-1") {
 		t.Fatal("admitted turn was not tracked as in-flight")
 	}
 	select {
@@ -52,10 +54,10 @@ func TestInflightTracksAdmittedTurns(t *testing.T) {
 	}
 	// Release happens when the turn completes.
 	deadline = time.Now().Add(2 * time.Second)
-	for b.IsInflight("chat;+;group", "invoke-1") && time.Now().Before(deadline) {
+	for b.IsInflight("chat;+;group", "session", "invoke-1") && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if b.IsInflight("chat;+;group", "invoke-1") {
+	if b.IsInflight("chat;+;group", "session", "invoke-1") {
 		t.Fatal("completed turn was not released from the in-flight set")
 	}
 }
@@ -63,8 +65,8 @@ func TestInflightTracksAdmittedTurns(t *testing.T) {
 func TestInflightEmptyIDsNeverMatch(t *testing.T) {
 	b := NewBroker(nil, 1, config.NewLogger(config.LevelError))
 	defer b.Shutdown()
-	if b.IsInflight("", "invoke-1") || b.IsInflight("chat", "") || b.IsInflight(" ", " ") {
-		t.Fatal("empty chat or message IDs must never match")
+	if b.IsInflight("", "session", "invoke-1") || b.IsInflight("chat", "", "invoke-1") || b.IsInflight("chat", "session", "") || b.IsInflight(" ", " ", " ") {
+		t.Fatal("empty chat, session, or message IDs must never match")
 	}
 }
 
@@ -92,7 +94,7 @@ func TestInflightReleasedOnCancel(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("blocking turn never started")
 	}
-	if !b.IsInflight("chat;+;group", "invoke-cancel") {
+	if !b.IsInflight("chat;+;group", "session", "invoke-cancel") {
 		t.Fatal("running turn was not tracked as in-flight")
 	}
 	b.CancelAllAgentWork()
@@ -107,7 +109,7 @@ func TestInflightReleasedOnCancel(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("canceled turn never settled")
 	}
-	if b.IsInflight("chat;+;group", "invoke-cancel") {
+	if b.IsInflight("chat;+;group", "session", "invoke-cancel") {
 		t.Fatal("canceled turn was not released from the in-flight set")
 	}
 	select {
@@ -142,14 +144,20 @@ func TestInflightIsolatedByChat(t *testing.T) {
 	if err := b.Submit(mkReq("chat-a", "shared-guid", "req-a")); err != nil {
 		t.Fatal(err)
 	}
-	if !b.IsInflight("chat-a", "shared-guid") {
+	if !b.IsInflight("chat-a", "session-chat-a", "shared-guid") {
 		t.Fatal("first turn was not tracked")
 	}
 	// Same platform GUID in another chat must not match.
-	if b.IsInflight("chat-b", "shared-guid") {
+	if b.IsInflight("chat-b", "session-chat-a", "shared-guid") {
 		t.Fatal("in-flight lookup crossed chats")
 	}
-	if b.IsInflight("chat-a", "other-guid") {
+	// Same chat and platform GUID on another session (another user in the
+	// same group) must not match: only the invoking session's own
+	// follow-ups steer.
+	if b.IsInflight("chat-a", "session-other-user", "shared-guid") {
+		t.Fatal("in-flight lookup crossed sessions")
+	}
+	if b.IsInflight("chat-a", "session-chat-a", "other-guid") {
 		t.Fatal("in-flight lookup matched an unknown message")
 	}
 }

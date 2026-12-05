@@ -44,14 +44,17 @@ type LaneKey struct {
 	UserExclusive   bool
 }
 
-// inflightKey identifies one admitted turn by the chat and the transport
-// message that invoked it. The platform message ID rides every gateway
-// request but is otherwise only logged and persisted; the broker indexes it
-// here so group-thread replies can prove they steer a live turn instead of
-// trusting BlueBubbles isFromMe authorship.
+// inflightKey identifies one admitted turn by the chat, the session that
+// owns it, and the transport message that invoked it. The platform message
+// ID rides every gateway request but is otherwise only logged and persisted;
+// the broker indexes it here so group-thread replies can prove they steer a
+// live turn on their own session instead of trusting BlueBubbles isFromMe
+// authorship. Scoping by session keeps one user's live invocation from
+// admitting another user's reply as a bot reply.
 
 type inflightKey struct {
 	chatID            string
+	sessionID         string
 	platformMessageID string
 }
 
@@ -224,20 +227,24 @@ func NewBroker(aiAgent Processor, workerCount int, log *config.Logger) *Broker {
 	}
 }
 
-// IsInflight reports whether the broker currently holds an admitted turn for
-// the given chat that was invoked by the given platform message ID. Empty
-// IDs never match. Gateways use this to admit threaded follow-ups as steers
-// of a live turn without trusting transport authorship flags.
+// IsInflight reports whether the broker currently holds an admitted turn on
+// the given session for the given chat that was invoked by the given
+// platform message ID. Empty IDs never match. Gateways use this to admit
+// threaded follow-ups as steers of a live turn without trusting transport
+// authorship flags. The session scope keeps a live turn from admitting a
+// different session's reply: only the invoking session's own follow-ups
+// match, which is exactly the set that can steer.
 
-func (b *Broker) IsInflight(chatID, platformMessageID string) bool {
+func (b *Broker) IsInflight(chatID, sessionID, platformMessageID string) bool {
 	chatID = strings.TrimSpace(chatID)
+	sessionID = strings.TrimSpace(sessionID)
 	platformMessageID = strings.TrimSpace(platformMessageID)
-	if chatID == "" || platformMessageID == "" {
+	if chatID == "" || sessionID == "" || platformMessageID == "" {
 		return false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.inflight[inflightKey{chatID: chatID, platformMessageID: platformMessageID}] > 0
+	return b.inflight[inflightKey{chatID: chatID, sessionID: sessionID, platformMessageID: platformMessageID}] > 0
 }
 
 // trackInflightLocked registers one admitted request. Callers must hold b.mu
@@ -248,14 +255,15 @@ func (b *Broker) trackInflightLocked(req *Request) {
 		return
 	}
 	chatID := strings.TrimSpace(req.ChatID)
+	sessionID := strings.TrimSpace(req.SessionKey)
 	platformMessageID := strings.TrimSpace(req.PlatformMessageID)
-	if chatID == "" || platformMessageID == "" {
+	if chatID == "" || sessionID == "" || platformMessageID == "" {
 		return
 	}
 	if b.inflight == nil {
 		b.inflight = make(map[inflightKey]int)
 	}
-	b.inflight[inflightKey{chatID: chatID, platformMessageID: platformMessageID}]++
+	b.inflight[inflightKey{chatID: chatID, sessionID: sessionID, platformMessageID: platformMessageID}]++
 }
 
 // untrackInflightLocked releases one admitted request. Callers must hold b.mu.
@@ -265,11 +273,12 @@ func (b *Broker) untrackInflightLocked(req *Request) {
 		return
 	}
 	chatID := strings.TrimSpace(req.ChatID)
+	sessionID := strings.TrimSpace(req.SessionKey)
 	platformMessageID := strings.TrimSpace(req.PlatformMessageID)
-	if chatID == "" || platformMessageID == "" {
+	if chatID == "" || sessionID == "" || platformMessageID == "" {
 		return
 	}
-	key := inflightKey{chatID: chatID, platformMessageID: platformMessageID}
+	key := inflightKey{chatID: chatID, sessionID: sessionID, platformMessageID: platformMessageID}
 	count, ok := b.inflight[key]
 	if !ok {
 		return

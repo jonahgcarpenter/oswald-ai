@@ -454,6 +454,8 @@ func Execute(req Request, deps Dependencies, responder Responder) (outcome Outco
 		config.F("is_group", req.IsGroup),
 		config.F("is_mention", req.IsMention),
 		config.F("is_reply", req.Reply != nil),
+		config.F("is_reply_to_bot", req.IsReplyToBot),
+		config.F("is_reply_to_self", req.IsReplyToSelf),
 		config.F("prompt_chars", len(decision.Prompt)),
 	)
 
