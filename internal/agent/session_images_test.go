@@ -328,9 +328,17 @@ func TestModelFailureAfterImagesFinalizesSelectedOutputs(t *testing.T) {
 							if !errors.Is(err, context.Canceled) || response != nil {
 								t.Fatalf("response=%v err=%v", response, err)
 							}
-							var turns int
-							if err := store.sql.QueryRow(`SELECT COUNT(*) FROM messages WHERE role='assistant'`).Scan(&turns); err != nil || turns != 0 {
-								t.Fatalf("canceled turns=%d err=%v", turns, err)
+							turns, err := store.RecentSessionTurns("user-1", "session", 1, 10)
+							if err != nil || len(turns) != 1 || turns[0].AssistantText != interruptedByUserFallback {
+								t.Fatalf("interrupted turn not persisted: turns=%v err=%v", turns, err)
+							}
+							var active int
+							if err := store.sql.QueryRow(`SELECT active FROM messages WHERE id=?`, turns[0].ID).Scan(&active); err != nil || active != 1 {
+								t.Fatalf("interrupted turn not delivered: active=%d err=%v", active, err)
+							}
+							var delivery string
+							if err := store.sql.QueryRow(`SELECT json_extract(value,'$.delivery') FROM state_meta WHERE key=('oswald:v1:turn:'||(SELECT session_id FROM messages WHERE id=?)||':'||?)`, turns[0].ID, turns[0].ID).Scan(&delivery); err != nil || delivery != "delivered" {
+								t.Fatalf("interrupted turn not marked delivered: delivery=%q err=%v", delivery, err)
 							}
 							return
 						}
