@@ -16,7 +16,9 @@ import (
 // runShell executes one foreground shell command with the sandboxed child
 // environment and a bounded output capture. Callers own timeout selection
 // and retry policy; a negative code with an error means the command never
-// started.
+// started. A deadline kill is reported as code 124 with errShellTimeout so
+// callers can mark it no-progress (issue 313); a real `exit 124` still
+// returns nil error.
 func runShell(ctx context.Context, command, dir, scratch, home string, timeoutSecs int) (string, int, error) {
 	shell, err := shellPath()
 	if err != nil {
@@ -59,16 +61,24 @@ func runShell(ctx context.Context, command, dir, scratch, home string, timeoutSe
 		output = "(no output)"
 	}
 	if err != nil {
+		// A deadline kill commonly surfaces as *ExitError (signal:
+		// killed), so check the timeout first and mark it distinctly
+		// from a real `exit 124` (issue 313).
+		if runCtx.Err() == context.DeadlineExceeded {
+			return output, 124, errShellTimeout
+		}
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return output, exitErr.ExitCode(), nil
-		}
-		if runCtx.Err() == context.DeadlineExceeded {
-			return output, 124, nil
 		}
 		return output, -1, errors.New("command failed to start")
 	}
 	return output, 0, nil
 }
+
+// errShellTimeout marks a foreground deadline kill. It carries code 124 so
+// the envelope matches the execute_code convention; callers must convert it
+// to an unproductive result, not a start failure.
+var errShellTimeout = errors.New("shell command timed out")
 
 func shellPath() (string, error) {
 	for _, candidate := range []string{"/bin/sh", "/usr/bin/sh"} {
