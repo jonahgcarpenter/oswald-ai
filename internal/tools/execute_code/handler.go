@@ -112,17 +112,15 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 			output += "\n[stdout truncated at 50KB]"
 		}
 		if runErr != nil {
-			if exitErr, ok := runErr.(*exec.ExitError); ok {
-				return governance.Result{
-					Content: fmt.Sprintf("exit_code: %d\n%s", exitErr.ExitCode(), output),
-					Outcome: governance.OutcomeProductive,
-				}, nil
-			}
+			// A deadline kill commonly surfaces as *ExitError (signal:
+			// killed), so check the timeout first: a timeout is
+			// no-progress, not a productive result, or the model retries
+			// the same non-terminating code forever (issue 313).
 			if runCtx.Err() == context.DeadlineExceeded {
-				return governance.Result{
-					Content: fmt.Sprintf("exit_code: 124\n%s\n[timed out after 300s]", output),
-					Outcome: governance.OutcomeProductive,
-				}, nil
+				return timeoutResult(output), nil
+			}
+			if exitErr, ok := runErr.(*exec.ExitError); ok {
+				return exitCodeResult(exitErr.ExitCode(), output), nil
 			}
 			return governance.Result{}, errors.New("python execution failed to start")
 		}
@@ -130,6 +128,27 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 			Content: fmt.Sprintf("exit_code: 0\n%s", output),
 			Outcome: governance.OutcomeProductive,
 		}, nil
+	}
+}
+
+// timeoutResult builds the no-progress timeout envelope. Content shape is
+// unchanged (exit_code: 124 plus the timed-out marker); only the outcome
+// flips to unproductive so governance advances the no-progress window
+// instead of resetting it on every retry.
+func timeoutResult(output string) governance.Result {
+	return governance.Result{
+		Content: fmt.Sprintf("exit_code: 124\n%s\n[timed out after 300s]", output),
+		Outcome: governance.OutcomeUnproductive,
+	}
+}
+
+// exitCodeResult builds the productive non-zero-exit envelope. A traceback
+// is useful signal for the model, so it stays productive; only timeouts
+// are no-progress.
+func exitCodeResult(code int, output string) governance.Result {
+	return governance.Result{
+		Content: fmt.Sprintf("exit_code: %d\n%s", code, output),
+		Outcome: governance.OutcomeProductive,
 	}
 }
 

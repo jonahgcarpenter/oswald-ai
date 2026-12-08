@@ -9,6 +9,7 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
+	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
 )
 
@@ -143,5 +144,37 @@ func TestExecuteCodeDeniesScopeOverride(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "OSWALD_*") {
 		t.Fatalf("code allowed scope override: %v", err)
+	}
+}
+
+func TestExecuteCodeTimeoutIsUnproductive(t *testing.T) {
+	res := timeoutResult("(no output)")
+	if res.Outcome != governance.OutcomeUnproductive {
+		t.Fatalf("timeout outcome = %q, want %q", res.Outcome, governance.OutcomeUnproductive)
+	}
+	if !strings.Contains(res.Content, "exit_code: 124") || !strings.Contains(res.Content, "timed out after 300s") {
+		t.Fatalf("timeout content shape changed: %q", res.Content)
+	}
+}
+
+func TestExecuteCodeExitResultsStayProductive(t *testing.T) {
+	for _, code := range []int{0, 1} {
+		res := exitCodeResult(code, "traceback: synthetic failure")
+		if res.Outcome != governance.OutcomeProductive {
+			t.Fatalf("exit %d outcome = %q, want productive", code, res.Outcome)
+		}
+	}
+}
+
+func TestExecuteCodeTimeoutAdvancesNoProgressWindow(t *testing.T) {
+	g := governance.New(governance.DefaultGlobalPolicy())
+	for i := 0; i < governance.NoProgressWindow; i++ {
+		g.AfterCall("execute_code", map[string]interface{}{"code": "synthetic"}, "fp-timeout", timeoutResult("(no output)"), nil)
+	}
+	if g.NonProductiveStreak() != governance.NoProgressWindow {
+		t.Fatalf("streak = %d, want %d", g.NonProductiveStreak(), governance.NoProgressWindow)
+	}
+	if reason := g.GlobalStopReason(); reason != "no_progress_window_halt" {
+		t.Fatalf("stop reason = %q, want no_progress_window_halt", reason)
 	}
 }

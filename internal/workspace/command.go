@@ -147,6 +147,16 @@ func executeTerminalCommand(ctx context.Context, pm *process.Manager, ownerReque
 		}
 	}
 	content := fmt.Sprintf("exit_code: %d\n%s", code, output)
+	if errors.Is(runErr, errShellTimeout) {
+		// Foreground deadline kill is no-progress, not a productive
+		// result, or the model retries the same hanging command forever
+		// (issue 313). Content keeps the exit_code: 124 shape with an
+		// explicit marker; a real `exit 124` stays productive below.
+		return governance.Result{
+			Content: fmt.Sprintf("exit_code: 124\n%s\n[timed out after %ds]", output, timeout),
+			Outcome: governance.OutcomeUnproductive,
+		}, nil
+	}
 	if runErr != nil && code < 0 {
 		return governance.Result{}, runErr
 	}
