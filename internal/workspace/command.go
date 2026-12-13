@@ -41,7 +41,7 @@ type CommandRequest struct {
 // foreground execution.
 func (ws *Workspace) ExecuteCommand(ctx context.Context, pm *process.Manager, req CommandRequest) (governance.Result, error) {
 	if ws == nil || ws.Root() == "" {
-		return governance.Result{}, errors.New("workspace is unavailable")
+		return governance.Result{}, errWorkspaceUnavailable
 	}
 	command, workdir := req.Command, req.Workdir
 	// Security chain: lifecycle first (force cannot bypass), then
@@ -101,7 +101,7 @@ func (ws *Workspace) ExecuteCommand(ctx context.Context, pm *process.Manager, re
 func executeTerminalCommand(ctx context.Context, pm *process.Manager, ownerRequest, command, workdir, scratch, home string, timeout int, background, persist bool, heartbeat int, notifyNote string) (governance.Result, error) {
 	if background {
 		if pm == nil {
-			return governance.Result{}, errors.New("process manager is unavailable")
+			return governance.Result{}, errProcessManager
 		}
 		if timeout > maxTerminalTimeout {
 			// Over-cap background keeps the requested bound; note it.
@@ -126,7 +126,7 @@ func executeTerminalCommand(ctx context.Context, pm *process.Manager, ownerReque
 	if timeout > maxTerminalTimeout {
 		// Over-cap foreground promotes to tracked background.
 		if pm == nil {
-			return governance.Result{}, errors.New("process manager is unavailable")
+			return governance.Result{}, errProcessManager
 		}
 		info, serr := pm.Spawn(ownerRequest, command, workdir, scratch, timeout)
 		if serr != nil {

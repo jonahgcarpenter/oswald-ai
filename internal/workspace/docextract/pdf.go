@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/ascii85"
 	"encoding/binary"
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -119,7 +118,7 @@ func pdftotextExtract(data []byte) (string, error) {
 		return "", err
 	}
 	if out.Len() == 0 || out.Len() > maxDocumentBytes {
-		return "", errors.New("pdftotext produced no usable output")
+		return "", errNoUsableOutput
 	}
 	return out.String(), nil
 }

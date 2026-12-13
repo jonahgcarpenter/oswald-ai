@@ -2,7 +2,7 @@ package workspace
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -190,16 +190,16 @@ func (s StubReviewer) Review(context.Context, string) Verdict {
 func reviewDangerous(ctx context.Context, ws *Workspace, pm *process.Manager, principal identity.Principal, command, workdir, scratch string, timeout int, background, persist bool, heartbeat int, notifyNote, reason string) (governance.Result, error) {
 	reviewer := ReviewerFromContext(ctx)
 	if reviewer == nil {
-		return governance.Result{}, errors.New("security review is unavailable")
+		return governance.Result{}, errReviewUnavailable
 	}
 	switch reviewer.Review(ctx, command) {
 	case VerdictApprove:
 		return executeTerminalCommand(ctx, pm, requestID(ctx), command, workdir, scratch, ws.Root(), timeout, background, persist, heartbeat, notifyNote)
 	case VerdictDeny:
-		return governance.Result{}, errors.New("blocked: dangerous command (" + reason + ") denied by security review")
+		return governance.Result{}, fmt.Errorf("blocked: dangerous command ("+reason+") denied by security review: %w", reason, errReviewDenied)
 	default:
 		if !isInteractiveGateway(principal.Gateway) {
-			return governance.Result{}, errors.New("blocked: dangerous command (" + reason + ") requires interactive approval, unavailable on this transport")
+			return governance.Result{}, fmt.Errorf("blocked: dangerous command ("+reason+") requires interactive approval, unavailable on this transport: %w", reason, errReviewNoTransport)
 		}
 		meta := requestctx.MetadataFromContext(ctx)
 		session := strings.TrimSpace(meta.SessionID)
@@ -214,7 +214,7 @@ func reviewDangerous(ctx context.Context, ws *Workspace, pm *process.Manager, pr
 			Decide: decide,
 		}
 		if !approvals.Request(pending) {
-			return governance.Result{}, errors.New("approval already pending in this conversation; reply /approve or /deny")
+			return governance.Result{}, errApprovalPending
 		}
 		if notify := EscalationNotifyFromContext(ctx); notify != nil {
 			notify(EscalationNotice{Reason: reason, Command: command})

@@ -45,7 +45,7 @@ func Sweep(ctx context.Context, profileRoot string, now time.Time) (Counts, erro
 		return counts, err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return counts, errors.New("scratch directory is unsafe")
+		return counts, errScratchUnsafe
 	}
 
 	type fileEntry struct {
