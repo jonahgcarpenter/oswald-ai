@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
-	"github.com/jonahgcarpenter/oswald-ai/internal/providers/web"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
+	"github.com/jonahgcarpenter/oswald-ai/internal/providers/web"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 )
 
@@ -42,10 +42,10 @@ type webToolResponse struct {
 // DecodeToolResponse decodes the bounded wrapped web_search response for streaming.
 func DecodeToolResponse(raw string) (web.SearchResponse, error) {
 	if len(raw) > maxToolResponseBytes {
-		return web.SearchResponse{}, errors.New("decode web search tool response: response exceeded size limit")
+		return web.SearchResponse{}, errDecodeLimit
 	}
 	if !strings.HasPrefix(raw, toolResultPrefix) || !strings.HasSuffix(raw, toolResultSuffix) {
-		return web.SearchResponse{}, errors.New("decode web search tool response: invalid wrapper")
+		return web.SearchResponse{}, errDecodeWrapper
 	}
 	var envelope struct {
 		Success *bool `json:"success"`
@@ -60,15 +60,15 @@ func DecodeToolResponse(raw string) (web.SearchResponse, error) {
 		return web.SearchResponse{}, fmt.Errorf("decode web search tool response: %w", err)
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return web.SearchResponse{}, errors.New("decode web search tool response: trailing data")
+		return web.SearchResponse{}, errDecodeTrailing
 	}
 	if envelope.Success == nil || !*envelope.Success || envelope.Data == nil || envelope.Data.Web == nil {
-		return web.SearchResponse{}, errors.New("decode web search tool response: incomplete result")
+		return web.SearchResponse{}, errDecodeResult
 	}
 	response := web.SearchResponse{Results: make([]web.SearchResult, 0, len(*envelope.Data.Web))}
 	for i, item := range *envelope.Data.Web {
 		if item.Position != i+1 {
-			return web.SearchResponse{}, errors.New("decode web search tool response: invalid position")
+			return web.SearchResponse{}, errDecodePosition
 		}
 		parsed, err := url.Parse(item.URL)
 		if err != nil {
@@ -105,7 +105,7 @@ func encodeToolResponse(response web.SearchResponse) (string, error) {
 		return "", fmt.Errorf("encode web search tool response: %w", err)
 	}
 	if len(encoded) > maxToolResponseBytes {
-		return "", errors.New("web search metadata exceeded response size limit")
+		return "", errMetaLimit
 	}
 	return encoded, nil
 }
@@ -185,7 +185,7 @@ func NewHandler(searcher web.Searcher, log *config.Logger) func(ctx context.Cont
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return governance.Result{}, fmt.Errorf("search canceled: %w", ctxErr)
 			}
-			return governance.Result{}, errors.New("search failed")
+			return governance.Result{}, errSearchFailed
 		}
 		if len(response.Results) > limit {
 			response.Results = response.Results[:limit]

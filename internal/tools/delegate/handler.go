@@ -2,7 +2,6 @@ package delegate
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -121,21 +120,21 @@ func ParseArgs(args map[string]interface{}) (Call, error) {
 func parseTask(entry map[string]interface{}) (Task, error) {
 	goal, _ := entry["goal"].(string)
 	if strings.TrimSpace(goal) == "" {
-		return Task{}, errors.New("goal is required")
+		return Task{}, errGoalRequired
 	}
 	contextText, _ := entry["context"].(string)
 	task := Task{Goal: strings.TrimSpace(goal), Context: strings.TrimSpace(contextText)}
 	if raw, ok := entry["output_schema"]; ok && raw != nil {
 		spec, ok := raw.(map[string]interface{})
 		if !ok {
-			return Task{}, errors.New("output_schema must be a JSON object")
+			return Task{}, errSchemaShape
 		}
 		task.OutputSchema = spec
 	}
 	if raw, ok := entry["images"]; ok && raw != nil {
 		list, ok := raw.([]interface{})
 		if !ok {
-			return Task{}, errors.New("images must be an array of strings")
+			return Task{}, errImagesShape
 		}
 		if len(list) > MaxImagesPerTask {
 			return Task{}, fmt.Errorf("at most %d images per task", MaxImagesPerTask)
@@ -143,7 +142,7 @@ func parseTask(entry map[string]interface{}) (Task, error) {
 		for _, item := range list {
 			path, ok := item.(string)
 			if !ok || strings.TrimSpace(path) == "" {
-				return Task{}, errors.New("images must be an array of strings")
+				return Task{}, errImagesShape
 			}
 			task.Images = append(task.Images, strings.TrimSpace(path))
 		}
@@ -156,6 +155,6 @@ func parseTask(entry map[string]interface{}) (Task, error) {
 // dispatch runs without the full runtime (pool, store, delivery) behind it.
 func PlaceholderHandler() func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
 	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
-		return governance.Result{}, errors.New("delegate tool is unavailable in this build")
+		return governance.Result{}, errUnavailable
 	}
 }

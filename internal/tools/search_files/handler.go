@@ -3,7 +3,6 @@ package searchfiles
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -24,27 +23,27 @@ func NewSearchFilesHandler(ws *workspace.Workspace) func(context.Context, map[st
 			return governance.Result{}, err
 		}
 		if ws == nil || ws.Root() == "" {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		if _, ok := requestctx.PrincipalFromContext(ctx); !ok {
-			return governance.Result{}, errors.New("workspace: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := rejectUnknown(args, "pattern", "target", "path", "file_glob", "limit", "offset", "order", "output_mode", "context"); err != nil {
 			return governance.Result{}, err
 		}
 		pattern, ok := stringArg(args, "pattern")
 		if !ok || strings.TrimSpace(pattern) == "" {
-			return governance.Result{}, errors.New("pattern is required")
+			return governance.Result{}, errPatternNeeded
 		}
 		if len(pattern) > 1024 {
-			return governance.Result{}, errors.New("pattern exceeds size limit")
+			return governance.Result{}, errPatternLimit
 		}
 		target := "content"
 		if raw, ok := stringArg(args, "target"); ok && strings.TrimSpace(raw) != "" {
 			target = strings.TrimSpace(raw)
 		}
 		if target != "content" && target != "files" {
-			return governance.Result{}, errors.New("target must be content or files")
+			return governance.Result{}, errTargetShape
 		}
 		base := "."
 		if raw, ok := stringArg(args, "path"); ok && strings.TrimSpace(raw) != "" {
@@ -53,34 +52,34 @@ func NewSearchFilesHandler(ws *workspace.Workspace) func(context.Context, map[st
 		fileGlob, _ := stringArg(args, "file_glob")
 		limit, err := intArg(args, "limit", 50)
 		if err != nil || limit < 1 || limit > 500 {
-			return governance.Result{}, errors.New("limit must be an integer between 1 and 500")
+			return governance.Result{}, errLimitRange
 		}
 		offset, err := intArg(args, "offset", 0)
 		if err != nil || offset < 0 {
-			return governance.Result{}, errors.New("offset must be an integer >= 0")
+			return governance.Result{}, errOffsetRange
 		}
 		order := "discovery"
 		if raw, ok := stringArg(args, "order"); ok && strings.TrimSpace(raw) != "" {
 			order = strings.TrimSpace(raw)
 		}
 		if order != "discovery" && order != "modified" {
-			return governance.Result{}, errors.New("order must be discovery or modified")
+			return governance.Result{}, errOrderShape
 		}
 		outputMode := "content"
 		if raw, ok := stringArg(args, "output_mode"); ok && strings.TrimSpace(raw) != "" {
 			outputMode = strings.TrimSpace(raw)
 		}
 		if outputMode != "content" && outputMode != "files_only" && outputMode != "count" {
-			return governance.Result{}, errors.New("output_mode must be content, files_only, or count")
+			return governance.Result{}, errOutputMode
 		}
 		contextLines, err := intArg(args, "context", 0)
 		if err != nil || contextLines < 0 || contextLines > 10 {
-			return governance.Result{}, errors.New("context must be an integer between 0 and 10")
+			return governance.Result{}, errContextRange
 		}
 		searchRoot, err := ws.ResolveDir(base)
 		if err != nil {
 			if rel, category, ok := workspace.AsDeny(err); ok {
-				return governance.Result{}, errors.New(workspace.DenyMessage(rel, category, false))
+				return governance.Result{}, fmt.Errorf("%s: %w", workspace.DenyMessage(rel, category, false), errDenied)
 			}
 			return governance.Result{}, err
 		}
@@ -98,11 +97,11 @@ func NewSearchFilesHandler(ws *workspace.Workspace) func(context.Context, map[st
 func searchSingleFile(ctx context.Context, ws *workspace.Workspace, abs, pattern, outputMode string, contextLines int) (governance.Result, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return governance.Result{}, errors.New("pattern is not a valid regex")
+		return governance.Result{}, errBadRegex
 	}
 	data, err := workspace.ReadRegularFile(abs)
 	if err != nil {
-		return governance.Result{}, errors.New("file is unavailable")
+		return governance.Result{}, errFileDown
 	}
 	rel, _ := filepath.Rel(ws.Root(), abs)
 	matches := matchLines(string(data), re, contextLines)
@@ -173,12 +172,12 @@ func searchFilenames(ctx context.Context, ws *workspace.Workspace, root, glob, o
 		}
 		found = append(found, entry{rel: rel, modTime: mod})
 		if len(found) > 5000 {
-			return errors.New("search exceeds result cap")
+			return errResultCap
 		}
 		return nil
 	})
 	if err != nil {
-		return governance.Result{}, errors.New("search failed")
+		return governance.Result{}, errSearchFailed
 	}
 	if order == "modified" {
 		sort.Slice(found, func(i, j int) bool { return found[i].modTime > found[j].modTime })
@@ -205,7 +204,7 @@ func searchFilenames(ctx context.Context, ws *workspace.Workspace, root, glob, o
 func searchContents(ctx context.Context, ws *workspace.Workspace, root, pattern, fileGlob, outputMode string, contextLines, limit, offset int) (governance.Result, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return governance.Result{}, errors.New("pattern is not a valid regex")
+		return governance.Result{}, errBadRegex
 	}
 	type fileResult struct {
 		rel     string
@@ -254,12 +253,12 @@ func searchContents(ctx context.Context, ws *workspace.Workspace, root, pattern,
 		rel, _ := filepath.Rel(ws.Root(), path)
 		files = append(files, fileResult{rel: rel, matches: matches})
 		if len(files) > 500 {
-			return errors.New("search exceeds result cap")
+			return errResultCap
 		}
 		return nil
 	})
 	if err != nil {
-		return governance.Result{}, errors.New("search failed")
+		return governance.Result{}, errSearchFailed
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].rel < files[j].rel })
 	switch outputMode {

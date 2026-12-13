@@ -2,7 +2,6 @@ package skill_manage
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -40,7 +39,7 @@ func NewHandlerWithPlugins(profileRoot string, pluginSkills []skills.PluginRoot)
 		}
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, errors.New("skill_manage: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := rejectUnknown(args); err != nil {
 			return governance.Result{}, err
@@ -72,7 +71,7 @@ func NewHandlerWithPlugins(profileRoot string, pluginSkills []skills.PluginRoot)
 			filePath, _ := args["file_path"].(string)
 			return remove(store, name, filePath)
 		default:
-			return governance.Result{}, errors.New("skill_manage: action must be list, view, create, update or remove")
+			return governance.Result{}, errActionShape
 		}
 	}
 }

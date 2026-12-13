@@ -3,7 +3,6 @@ package toolterminal
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -26,24 +25,24 @@ func NewTerminalHandler(ws *workspace.Workspace, pm *process.Manager) func(conte
 			return governance.Result{}, err
 		}
 		if ws == nil || ws.Root() == "" {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		if _, ok := requestctx.PrincipalFromContext(ctx); !ok {
-			return governance.Result{}, errors.New("workspace: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		principal, _ := requestctx.PrincipalFromContext(ctx)
 		if !principal.Authenticated() {
-			return governance.Result{}, errors.New("workspace: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := rejectUnknown(args, "command", "background", "timeout", "workdir", "pty", "notify", "heartbeat", "persist_on_release"); err != nil {
 			return governance.Result{}, err
 		}
 		command, ok := stringArg(args, "command")
 		if !ok || strings.TrimSpace(command) == "" {
-			return governance.Result{}, errors.New("command is required")
+			return governance.Result{}, errCommandNeeded
 		}
 		if len(command) > 32<<10 {
-			return governance.Result{}, errors.New("command exceeds size limit")
+			return governance.Result{}, errCommandLimit
 		}
 		background, err := boolArg(args, "background", false)
 		if err != nil {
@@ -52,7 +51,7 @@ func NewTerminalHandler(ws *workspace.Workspace, pm *process.Manager) func(conte
 		if pty, err := boolArg(args, "pty", false); err != nil {
 			return governance.Result{}, err
 		} else if pty && !background {
-			return governance.Result{}, errors.New("pty requires background=true")
+			return governance.Result{}, errPtyMode
 		}
 		persist, err := boolArg(args, "persist_on_release", false)
 		if err != nil {
@@ -72,16 +71,16 @@ func NewTerminalHandler(ws *workspace.Workspace, pm *process.Manager) func(conte
 					notifyNote = "note: watch patterns recorded; poll with process_manage (no live push in this deployment)"
 				}
 			default:
-				return governance.Result{}, errors.New("notify must be a boolean or string array")
+				return governance.Result{}, errNotifyShape
 			}
 		}
 		heartbeat, err := intArg(args, "heartbeat", 0)
 		if err != nil || heartbeat < 0 {
-			return governance.Result{}, errors.New("heartbeat must be an integer >= 0")
+			return governance.Result{}, errHeartbeatShape
 		}
 		timeout, err := intArg(args, "timeout", defaultTerminalTimeout)
 		if err != nil || timeout < 1 {
-			return governance.Result{}, errors.New("timeout must be an integer >= 1")
+			return governance.Result{}, errTimeoutShape
 		}
 		workdir := ws.Root()
 		if raw, ok := stringArg(args, "workdir"); ok && strings.TrimSpace(raw) != "" {
@@ -96,7 +95,7 @@ func NewTerminalHandler(ws *workspace.Workspace, pm *process.Manager) func(conte
 		}
 		scratch, serr := ws.EnsureScratch()
 		if serr != nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		return ws.ExecuteCommand(ctx, pm, workspace.CommandRequest{
 			Principal:  principal,

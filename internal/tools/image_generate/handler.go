@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -15,11 +14,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
+	"github.com/jonahgcarpenter/oswald-ai/internal/providers/image_generate"
+	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/imagecache"
-	"github.com/jonahgcarpenter/oswald-ai/internal/providers/image_generate"
-	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
-	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	_ "golang.org/x/image/webp"
 )
 
@@ -41,23 +40,23 @@ func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client gen
 	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, errors.New("image generation requires an authenticated request")
+			return governance.Result{}, errAuthRequired
 		}
 		for key := range args {
 			if key != "prompt" && key != "aspect_ratio" && key != "image_url" {
-				return governance.Result{}, errors.New("unsupported image generation argument")
+				return governance.Result{}, errBadArgument
 			}
 		}
 		prompt, ok := args["prompt"].(string)
 		prompt = strings.TrimSpace(prompt)
 		if !ok || prompt == "" || utf8.RuneCountInString(prompt) > 2000 {
-			return governance.Result{}, errors.New("prompt must contain 1 to 2000 characters")
+			return governance.Result{}, errPromptLength
 		}
 		aspect := "landscape"
 		if raw, exists := args["aspect_ratio"]; exists {
 			aspect, ok = raw.(string)
 			if !ok || (aspect != "landscape" && aspect != "square" && aspect != "portrait") {
-				return governance.Result{}, errors.New("aspect_ratio must be landscape, square, or portrait")
+				return governance.Result{}, errAspectRatio
 			}
 		}
 		mode, workflow := image_generate.TextToImage, textWorkflow
@@ -65,7 +64,7 @@ func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client gen
 		if raw, exists := args["image_url"]; exists {
 			source, valid := raw.(string)
 			if !valid || source == "" || source != strings.TrimSpace(source) || cache == nil {
-				return governance.Result{}, errors.New("image_url must be an HTTPS URL or managed image path")
+				return governance.Result{}, errImageURL
 			}
 			var data []byte
 			var err error
@@ -75,21 +74,21 @@ func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client gen
 			case filepath.IsAbs(source):
 				data, _, err = cache.Resolve(ctx, principal.CanonicalUserID, source)
 			default:
-				return governance.Result{}, errors.New("image_url must be an HTTPS URL or managed image path")
+				return governance.Result{}, errImageURL
 			}
 			if err != nil {
-				return governance.Result{}, errors.New("image_url is unavailable or invalid")
+				return governance.Result{}, errSourceURL
 			}
 			if len(data) == 0 || len(data) > media.MaxImageBytes {
-				return governance.Result{}, errors.New("source image is invalid or exceeds the input size limit")
+				return governance.Result{}, errSourceInvalid
 			}
 			decoded, _, err := image.Decode(bytes.NewReader(data))
 			if err != nil {
-				return governance.Result{}, errors.New("source image could not be decoded")
+				return governance.Result{}, errSourceDecode
 			}
 			var buf bytes.Buffer
 			if err := png.Encode(&buf, decoded); err != nil || buf.Len() > media.MaxImageBytes {
-				return governance.Result{}, errors.New("source image exceeds the PNG upload size limit")
+				return governance.Result{}, errSourceTooLarge
 			}
 			inputPNG, mode, workflow = buf.Bytes(), image_generate.ImageToImage, imageWorkflow
 		}
@@ -100,7 +99,7 @@ func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client gen
 			if ctx.Err() != nil {
 				return governance.Result{}, fmt.Errorf("image generation canceled: %w", ctx.Err())
 			}
-			return governance.Result{}, errors.New("image generation failed")
+			return governance.Result{}, errGenerationFail
 		}
 		if generated.CleanupFailed {
 			agentLog.Warn("agent.tool.comfyui.cleanup_failed", "ComfyUI VRAM cleanup failed after image generation", config.F("mode", string(mode)), config.F("reason_code", "vram_cleanup_failed"), config.F("status", "degraded"))
@@ -108,19 +107,19 @@ func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client gen
 		imageResult := generated.Image
 		extension := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}[imageResult.MIMEType]
 		if extension == "" {
-			return governance.Result{}, errors.New("ComfyUI returned an unsupported image type")
+			return governance.Result{}, errComfyType
 		}
 		metadata, err := json.Marshal(struct {
-			Status          string        `json:"status"`
+			Status          string              `json:"status"`
 			Mode            image_generate.Mode `json:"mode"`
-			MIMEType        string        `json:"mime_type"`
-			Width           int           `json:"width"`
-			Height          int           `json:"height"`
-			Seed            uint32        `json:"seed"`
-			AttachmentCount int           `json:"attachment_count"`
+			MIMEType        string              `json:"mime_type"`
+			Width           int                 `json:"width"`
+			Height          int                 `json:"height"`
+			Seed            uint32              `json:"seed"`
+			AttachmentCount int                 `json:"attachment_count"`
 		}{"generated", mode, imageResult.MIMEType, imageResult.Size.X, imageResult.Size.Y, generated.Seed, 1})
 		if err != nil {
-			return governance.Result{}, errors.New("encode image result metadata")
+			return governance.Result{}, errEncodeMeta
 		}
 		result := governance.Result{Content: string(metadata), Outcome: governance.OutcomeProductive,
 			Attachments: []media.OutputAttachment{{Filename: fmt.Sprintf("oswald-%s-%d%s", strings.ReplaceAll(string(mode), "_", "-"), generated.Seed, extension), MIMEType: imageResult.MIMEType, Data: imageResult.Data}},

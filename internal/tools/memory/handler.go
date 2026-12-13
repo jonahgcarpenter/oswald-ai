@@ -3,12 +3,11 @@ package memory
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"unicode/utf8"
 
-	"github.com/jonahgcarpenter/oswald-ai/internal/session/memory/files"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
+	"github.com/jonahgcarpenter/oswald-ai/internal/session/memory/files"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 )
 
@@ -20,28 +19,28 @@ func NewHandler(store *files.Store) func(context.Context, map[string]interface{}
 		}
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, errors.New("memory: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if store == nil {
-			return governance.Result{}, errors.New("memory: store unavailable")
+			return governance.Result{}, errStoreDown
 		}
 		target, ok := args["target"].(string)
 		if !ok || (target != "user" && target != "memory") {
-			return governance.Result{}, errors.New("memory: target must be user or memory")
+			return governance.Result{}, errTargetShape
 		}
 		var ops []files.Operation
 		if raw, exists := args["operations"]; exists {
 			if len(args) != 2 {
-				return governance.Result{}, errors.New("memory: operations cannot be combined with single-operation fields")
+				return governance.Result{}, errMixedOps
 			}
 			items, ok := raw.([]interface{})
 			if !ok || len(items) == 0 || len(items) > 20 {
-				return governance.Result{}, errors.New("memory: invalid operations")
+				return governance.Result{}, errOpsInvalid
 			}
 			for _, value := range items {
 				item, ok := value.(map[string]interface{})
 				if !ok {
-					return governance.Result{}, errors.New("memory: invalid operation")
+					return governance.Result{}, errOpInvalid
 				}
 				op, err := decodeOperation(item)
 				if err != nil {
@@ -78,12 +77,12 @@ func decodeOperation(item map[string]interface{}) (files.Operation, error) {
 	var op files.Operation
 	for key := range item {
 		if key != "action" && key != "content" && key != "new_text" && key != "old_text" {
-			return op, errors.New("memory: unknown operation field")
+			return op, errUnknownField
 		}
 	}
 	action, ok := item["action"].(string)
 	if !ok {
-		return op, errors.New("memory: invalid action")
+		return op, errActionInvalid
 	}
 	op.Action = action
 	for key, raw := range item {
@@ -92,7 +91,7 @@ func decodeOperation(item map[string]interface{}) (files.Operation, error) {
 		}
 		value, ok := raw.(string)
 		if !ok {
-			return op, errors.New("memory: operation text must be a string")
+			return op, errTextType
 		}
 		switch key {
 		case "content":
@@ -110,18 +109,18 @@ func decodeOperation(item map[string]interface{}) (files.Operation, error) {
 	switch action {
 	case "add":
 		if !hasContent || hasNewText || op.OldText != "" {
-			return op, errors.New("memory: add requires content only")
+			return op, errAddShape
 		}
 	case "replace":
 		if (!hasContent && !hasNewText) || op.OldText == "" {
-			return op, errors.New("memory: replace requires old_text and content or new_text")
+			return op, errReplaceShape
 		}
 	case "remove":
 		if hasContent || hasNewText || op.OldText == "" {
-			return op, errors.New("memory: remove requires old_text only")
+			return op, errRemoveShape
 		}
 	default:
-		return op, errors.New("memory: action must be add, replace or remove")
+		return op, errActionShape
 	}
 	return op, nil
 }

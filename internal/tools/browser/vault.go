@@ -176,11 +176,11 @@ func vaultPageOrigin(deps Deps, ctx context.Context, profile string) (string, er
 	}
 	href := plainString(raw)
 	if href == "" || href == "about:blank" {
-		return "", errors.New("could not determine the current page origin; navigate to the login page first")
+		return "", errNoOrigin
 	}
 	origin, err := vault.NormalizeOrigin(href)
 	if err != nil {
-		return "", errors.New("could not determine the current page origin; navigate to the login page first")
+		return "", errNoOrigin
 	}
 	return origin, nil
 }
@@ -266,7 +266,7 @@ func vaultFillHandler(deps Deps) registry.Handler {
 		handle, ok := stringArg(args, "handle")
 		if !ok || strings.TrimSpace(handle) == "" {
 			completed("rejected", "rejected", 0)
-			return governance.Result{}, errors.New("handle must be a vault handle from browser_vault_list")
+			return governance.Result{}, errBadHandle
 		}
 		profile, err := profileFromContext(ctx)
 		if err != nil {
@@ -293,7 +293,7 @@ func vaultFillHandler(deps Deps) registry.Handler {
 		switch meta.Kind {
 		case vault.KindPayment:
 			completed("error", "error", 0)
-			return governance.Result{}, errors.New("payment card fill is disabled: card entry needs an interactive confirmation this session cannot provide, so nothing was written; enter the card manually")
+			return governance.Result{}, errCardDisabled
 		case vault.KindAddress:
 			return vaultFillAddress(deps, ctx, profile, pageOrigin, meta, completed, fail)
 		default:
@@ -311,7 +311,7 @@ func vaultFillLogin(deps Deps, ctx context.Context, profile, pageOrigin string, 
 	passwordIdx, _, ok := vault.ClassifyLoginControls(vault.ParseLoginControls(inspect))
 	if !ok {
 		completed("error", "error", 0)
-		return governance.Result{}, errors.New("no login form fields were found on the current page")
+		return governance.Result{}, errNoLoginForm
 	}
 	password, _, err := deps.Vault.ResolvePassword(meta.ID)
 	if err != nil {
@@ -330,7 +330,7 @@ func vaultFillLogin(deps Deps, ctx context.Context, profile, pageOrigin string, 
 	}
 	if report.Filled == 0 {
 		completed("error", "error", 0)
-		return governance.Result{}, errors.New("no fillable password field matched the saved login on this page")
+		return governance.Result{}, errNoPasswordField
 	}
 	content, err := wrapEnvelope(VaultFillName, map[string]interface{}{
 		"filled_fields": 1, "kind": meta.Kind, "origin": pageOrigin,
@@ -374,7 +374,7 @@ func vaultFillAddress(deps Deps, ctx context.Context, profile, pageOrigin string
 	fields = nil
 	if len(filled) == 0 {
 		completed("error", "error", 0)
-		return governance.Result{}, errors.New("no fillable address field matched the saved item on this page")
+		return governance.Result{}, errNoAddressField
 	}
 	content, err := wrapEnvelope(VaultFillName, map[string]interface{}{
 		"filled_fields": len(filled), "kind": meta.Kind, "origin": pageOrigin, "fields": filled,
@@ -420,7 +420,7 @@ func vaultSaveLoginHandler(deps Deps) registry.Handler {
 		identifier, ok := stringArg(args, "identifier")
 		if !ok || strings.TrimSpace(identifier) == "" {
 			completed("rejected", "rejected", 0)
-			return governance.Result{}, errors.New("identifier is required; ask the user for the login identifier in chat")
+			return governance.Result{}, errIdentifierNeeded
 		}
 		idType := "email"
 		if raw, ok := stringArg(args, "identifier_type"); ok && strings.TrimSpace(raw) != "" {
@@ -429,7 +429,7 @@ func vaultSaveLoginHandler(deps Deps) registry.Handler {
 		password, ok := stringArg(args, "password")
 		if !ok || password == "" {
 			completed("rejected", "rejected", 0)
-			return governance.Result{}, errors.New("password is required; ask the user for the password in chat")
+			return governance.Result{}, errPasswordNeeded
 		}
 		otp, _ := stringArg(args, "otp")
 		label := pageOrigin
@@ -598,7 +598,7 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 		handle, ok := stringArg(args, "handle")
 		if !ok || strings.TrimSpace(handle) == "" {
 			completed("rejected", "rejected", 0)
-			return governance.Result{}, errors.New("handle must be a vault handle from browser_vault_list")
+			return governance.Result{}, errBadHandle
 		}
 		profile, err := profileFromContext(ctx)
 		if err != nil {
@@ -645,7 +645,7 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 		if len(slots) == 0 {
 			code = ""
 			completed("error", "error", 0)
-			return governance.Result{}, errors.New("no one-time-code field on the current page; tell the user to complete the step on their device and wait for the page to move on")
+			return governance.Result{}, errNoCodeField
 		}
 		filled := 0
 		digits := code
@@ -671,7 +671,7 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 		}
 		if filled == 0 {
 			completed("error", "error", 0)
-			return governance.Result{}, errors.New("the code could not be entered on this page")
+			return governance.Result{}, errCodeUnentered
 		}
 		content, err := wrapEnvelope(VaultEnterCodeName, map[string]interface{}{
 			"filled_fields": filled, "origin": pageOrigin,

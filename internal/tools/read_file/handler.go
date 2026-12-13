@@ -55,22 +55,22 @@ func readFileCall(ctx context.Context, ws *workspace.Workspace, docs *docache.Ca
 		return governance.Result{}, err
 	}
 	if ws == nil || ws.Root() == "" {
-		return governance.Result{}, errors.New("workspace is unavailable")
+		return governance.Result{}, errWorkspaceDown
 	}
 	if err := rejectUnknown(args, "path", "offset", "limit"); err != nil {
 		return governance.Result{}, err
 	}
 	rawPath, ok := stringArg(args, "path")
 	if !ok || strings.TrimSpace(rawPath) == "" {
-		return governance.Result{}, errors.New("path is required")
+		return governance.Result{}, errPathRequired
 	}
 	offset, err := intArg(args, "offset", 1)
 	if err != nil || offset < 1 {
-		return governance.Result{}, errors.New("offset must be an integer >= 1")
+		return governance.Result{}, errOffsetRange
 	}
 	limit, err := intArg(args, "limit", defaultReadMax)
 	if err != nil || limit < 1 || limit > defaultReadMax {
-		return governance.Result{}, errors.New("limit must be an integer between 1 and 2000")
+		return governance.Result{}, errLimitRange
 	}
 	if result, err, ok := readCachedDocument(ctx, docs, strings.TrimSpace(rawPath), offset, limit); ok {
 		return result, err
@@ -78,7 +78,7 @@ func readFileCall(ctx context.Context, ws *workspace.Workspace, docs *docache.Ca
 	abs, _, err := ws.Resolve(rawPath)
 	if err != nil {
 		if rel, category, ok := workspace.AsDeny(err); ok {
-			return governance.Result{}, errors.New(workspace.DenyMessage(rel, category, false))
+			return governance.Result{}, fmt.Errorf("%s: %w", workspace.DenyMessage(rel, category, false), errDenied)
 		}
 		if suggestion := suggestSimilar(ws.Root(), rawPath); suggestion != "" {
 			return governance.Result{}, fmt.Errorf("file not found; did you mean %s", suggestion)
@@ -89,11 +89,11 @@ func readFileCall(ctx context.Context, ws *workspace.Workspace, docs *docache.Ca
 		ext := strings.ToLower(filepath.Ext(abs))
 		switch {
 		case ext == ".gif":
-			return governance.Result{}, errors.New("cannot read GIFs — vision_analyze loads the first frame")
+			return governance.Result{}, errGIFRedirect
 		case isReadFileAudioExtension(ext):
-			return governance.Result{}, errors.New("cannot read audio — use ffprobe for metadata and ffmpeg to trim or transcode; you cannot listen to audio or transcribe it")
+			return governance.Result{}, errAudioRedirect
 		default:
-			return governance.Result{}, errors.New("cannot read video — use video_analyze, which samples frames for you")
+			return governance.Result{}, errVideoRedirect
 		}
 	}
 	data, err := workspace.ReadRegularFile(abs)
@@ -102,20 +102,20 @@ func readFileCall(ctx context.Context, ws *workspace.Workspace, docs *docache.Ca
 			if suggestion := suggestSimilar(ws.Root(), rawPath); suggestion != "" {
 				return governance.Result{}, fmt.Errorf("file not found; did you mean %s", suggestion)
 			}
-			return governance.Result{}, errors.New("file not found")
+			return governance.Result{}, errFileNotFound
 		}
-		return governance.Result{}, errors.New("file is unavailable")
+		return governance.Result{}, errFileDown
 	}
 	if isBinaryContainer(abs) {
 		return readExtractedWorkspaceFile(ctx, ws, abs, data, offset, limit)
 	}
 	if !utf8.Valid(data) {
-		return governance.Result{}, errors.New("cannot read images/binary — use vision_analyze for images")
+		return governance.Result{}, errImageRedirect
 	}
 	// Reject NUL-bearing text as binary.
 	for _, b := range data {
 		if b == 0 {
-			return governance.Result{}, errors.New("cannot read images/binary — use vision_analyze for images")
+			return governance.Result{}, errImageRedirect
 		}
 	}
 	text := string(data)
@@ -186,13 +186,13 @@ func readCachedDocument(ctx context.Context, docs *docache.Cache, path string, o
 	data, _, err := docs.Resolve(ctx, principal.CanonicalUserID, path)
 	if err != nil {
 		if strings.Contains(path, string(filepath.Separator)+"cache"+string(filepath.Separator)+"documents"+string(filepath.Separator)) {
-			return governance.Result{}, errors.New("file is unavailable"), true
+			return governance.Result{}, errFileDown, true
 		}
 		return governance.Result{}, nil, false
 	}
 	text, err := docextract.Extract(path, data)
 	if err != nil {
-		return governance.Result{}, errors.New("document extraction failed — " + err.Error()), true
+		return governance.Result{}, fmt.Errorf("document extraction failed — %s: %w", err.Error(), errDocExtract), true
 	}
 	content, truncated, nextOffset, total := paginateExtracted(text, offset, limit)
 	if offset > total+1 {
@@ -212,7 +212,7 @@ func readCachedDocument(ctx context.Context, docs *docache.Cache, path string, o
 func readExtractedWorkspaceFile(ctx context.Context, ws *workspace.Workspace, abs string, data []byte, offset, limit int) (governance.Result, error) {
 	text, err := docextract.Extract(abs, data)
 	if err != nil {
-		return governance.Result{}, errors.New("cannot read images/binary — use vision_analyze for images")
+		return governance.Result{}, errImageRedirect
 	}
 	content, truncated, nextOffset, total := paginateExtracted(text, offset, limit)
 	if offset > total+1 {

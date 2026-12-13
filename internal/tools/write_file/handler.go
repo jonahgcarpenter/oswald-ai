@@ -21,30 +21,30 @@ func NewWriteFileHandler(ws *workspace.Workspace) func(context.Context, map[stri
 			return governance.Result{}, err
 		}
 		if ws == nil || ws.Root() == "" {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, errors.New("workspace: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := rejectUnknown(args, "path", "content"); err != nil {
 			return governance.Result{}, err
 		}
 		rawPath, ok := stringArg(args, "path")
 		if !ok || strings.TrimSpace(rawPath) == "" {
-			return governance.Result{}, errors.New("path is required")
+			return governance.Result{}, errPathRequired
 		}
 		content, ok := stringArg(args, "content")
 		if !ok {
-			return governance.Result{}, errors.New("content must be a string")
+			return governance.Result{}, errContentType
 		}
 		if len(content) > 2<<20 {
-			return governance.Result{}, errors.New("content exceeds size limit")
+			return governance.Result{}, errContentLimit
 		}
 		abs, rel, err := ws.ResolveWrite(rawPath)
 		if err != nil {
 			if drel, group, ok := workspace.AsDeny(err); ok {
-				return governance.Result{}, errors.New(workspace.DenyMessage(drel, group, true))
+				return governance.Result{}, fmt.Errorf("%s: %w", workspace.DenyMessage(drel, group, true), errDenied)
 			}
 			return governance.Result{}, err
 		}
@@ -52,28 +52,28 @@ func NewWriteFileHandler(ws *workspace.Workspace) func(context.Context, map[stri
 		oldData, readErr := workspace.ReadRegularFile(abs)
 		exists := readErr == nil
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-			return governance.Result{}, errors.New("file is unavailable")
+			return governance.Result{}, errFileDown
 		}
 		if exists {
 			oldHash := workspace.FileHash(oldData)
 			if !ws.HasFullRead(reqID, abs, oldHash) {
-				return governance.Result{}, errors.New("write refused: read_file the full file first, merge, then retry")
+				return governance.Result{}, errReadFirst
 			}
 		}
 		if err := workspace.CheckSyntax(abs, string(oldData), content); err != nil {
 			return governance.Result{}, err
 		}
 		if err := workspace.WriteRegularFile(abs, content); err != nil {
-			return governance.Result{}, errors.New("file is unavailable")
+			return governance.Result{}, errFileDown
 		}
 		data, err := workspace.ReadRegularFile(abs)
 		if err != nil {
-			return governance.Result{}, errors.New("file is unavailable")
+			return governance.Result{}, errFileDown
 		}
 		sum := sha256.Sum256(data)
 		verified := hex.EncodeToString(sum[:])
 		if workspace.FileHash([]byte(content)) != workspace.FileHash(data) {
-			return governance.Result{}, errors.New("write verification failed")
+			return governance.Result{}, errVerifyFailed
 		}
 		ws.NoteWrite(reqID, abs, workspace.FileHash(data))
 		return governance.Result{

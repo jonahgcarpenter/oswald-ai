@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image"
 	"math"
@@ -15,11 +14,11 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
+	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/imagecache"
-	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
-	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
 )
 
@@ -44,24 +43,24 @@ func newHandler(cache sourceCache, download downloader, ws *workspace.Workspace)
 	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() || principal.Gateway == "openai" {
-			return governance.Result{}, errors.New("vision analysis requires an authenticated image-capable request")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := ctx.Err(); err != nil {
 			return governance.Result{}, err
 		}
 		for key := range args {
 			if key != "image_url" && key != "question" && key != "region" {
-				return governance.Result{}, errors.New("unsupported vision analysis argument")
+				return governance.Result{}, errBadArgument
 			}
 		}
 		question, ok := args["question"].(string)
 		question = strings.TrimSpace(question)
 		if !ok || question == "" || !utf8.ValidString(question) || utf8.RuneCountInString(question) > 2000 {
-			return governance.Result{}, errors.New("question must contain 1 to 2000 characters")
+			return governance.Result{}, errQuestionLength
 		}
 		source, ok := args["image_url"].(string)
 		if !ok || source == "" || source != strings.TrimSpace(source) {
-			return governance.Result{}, errors.New("image_url must be a public URL, managed image path, absolute workspace image path, or base64 data URL")
+			return governance.Result{}, errImageURL
 		}
 		region, err := parseRegion(args)
 		if err != nil {
@@ -73,7 +72,7 @@ func newHandler(cache sourceCache, download downloader, ws *workspace.Workspace)
 		case strings.HasPrefix(source, "data:"):
 			data, mime, err = decodeDataURL(source)
 		case len(source) > 8192:
-			err = errors.New("image_url exceeds the URL/path limit")
+			err = errSourceLimit
 		case strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://"):
 			data, mime, err = download(ctx, source)
 		case filepath.IsAbs(source) && cache != nil:
@@ -82,27 +81,27 @@ func newHandler(cache sourceCache, download downloader, ws *workspace.Workspace)
 				data, mime, err = loadWorkspaceImage(source, ws)
 				if err != nil {
 					if rel, category, ok := workspace.AsDeny(err); ok {
-						return governance.Result{}, errors.New(workspace.DenyMessage(rel, category, false))
+						return governance.Result{}, fmt.Errorf("%s: %w", workspace.DenyMessage(rel, category, false), errDenied)
 					}
-					err = errors.New("image_url is unavailable or invalid")
+					err = errSourceDown
 				}
 			}
 		case filepath.IsAbs(source) && ws != nil && ws.Root() != "":
 			data, mime, err = loadWorkspaceImage(source, ws)
 			if err != nil {
 				if rel, category, ok := workspace.AsDeny(err); ok {
-					return governance.Result{}, errors.New(workspace.DenyMessage(rel, category, false))
+					return governance.Result{}, fmt.Errorf("%s: %w", workspace.DenyMessage(rel, category, false), errDenied)
 				}
-				err = errors.New("image_url is unavailable or invalid")
+				err = errSourceDown
 			}
 		default:
-			err = errors.New("unsupported image source")
+			err = errSourceType
 		}
 		if ctx.Err() != nil {
 			return governance.Result{}, fmt.Errorf("vision loading canceled: %w", ctx.Err())
 		}
 		if err != nil {
-			return governance.Result{}, errors.New("image_url is unavailable or invalid")
+			return governance.Result{}, errSourceDown
 		}
 		normalized, err := media.NormalizeVisionImage(ctx, data, mime, region)
 		if err != nil {
@@ -134,7 +133,7 @@ func loadWorkspaceImage(source string, ws *workspace.Workspace) ([]byte, string,
 	switch mime {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 	default:
-		return nil, "", errors.New("unsupported workspace image type")
+		return nil, "", errImageType
 	}
 	return data, mime, nil
 }
@@ -150,10 +149,10 @@ func readRegularImage(abs string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, errNotRegular
 	}
 	if info.Size() > media.MaxOutputAttachmentBytes {
-		return nil, errors.New("workspace image exceeds the size limit")
+		return nil, errImageTooLarge
 	}
 	buf := make([]byte, 0, 64<<10)
 	chunk := make([]byte, 32<<10)
@@ -161,7 +160,7 @@ func readRegularImage(abs string) ([]byte, error) {
 		n, readErr := f.Read(chunk)
 		if n > 0 {
 			if int64(len(buf)+n) > media.MaxOutputAttachmentBytes+1 {
-				return nil, errors.New("workspace image exceeds the size limit")
+				return nil, errImageTooLarge
 			}
 			buf = append(buf, chunk[:n]...)
 		}
@@ -170,28 +169,28 @@ func readRegularImage(abs string) ([]byte, error) {
 		}
 	}
 	if len(buf) == 0 {
-		return nil, errors.New("workspace image is empty")
+		return nil, errImageEmpty
 	}
 	return buf, nil
 }
 
 func decodeDataURL(source string) ([]byte, string, error) {
 	if len(source) > base64.StdEncoding.EncodedLen(media.MaxOutputAttachmentBytes)+64 {
-		return nil, "", errors.New("data URL exceeds the image size limit")
+		return nil, "", errDataURLLimit
 	}
 	header, encoded, ok := strings.Cut(source, ",")
 	if !ok || !strings.HasSuffix(header, ";base64") {
-		return nil, "", errors.New("image data URL must use base64")
+		return nil, "", errDataURLBase64
 	}
 	mime := strings.TrimSuffix(strings.TrimPrefix(header, "data:"), ";base64")
 	switch mime {
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 	default:
-		return nil, "", errors.New("unsupported image data URL type")
+		return nil, "", errDataURLType
 	}
 	data, err := base64.StdEncoding.Strict().DecodeString(encoded)
 	if err != nil || len(data) == 0 || len(data) > media.MaxOutputAttachmentBytes {
-		return nil, "", errors.New("invalid image data URL")
+		return nil, "", errDataURLInvalid
 	}
 	return data, mime, nil
 }
@@ -204,7 +203,7 @@ func parseRegion(args map[string]interface{}) (*image.Rectangle, error) {
 	// Model JSON decodes arrays as []interface{} and numbers as float64.
 	values, ok := raw.([]interface{})
 	if !ok || len(values) != 4 {
-		return nil, errors.New("region must contain exactly four integers")
+		return nil, errRegionCount
 	}
 	var coords [4]int
 	for i, raw := range values {
@@ -218,18 +217,18 @@ func parseRegion(args map[string]interface{}) (*image.Rectangle, error) {
 			var err error
 			value, err = n.Float64()
 			if err != nil {
-				return nil, errors.New("region must contain exactly four integers")
+				return nil, errRegionCount
 			}
 		default:
-			return nil, errors.New("region must contain exactly four integers")
+			return nil, errRegionCount
 		}
 		if math.IsNaN(value) || math.IsInf(value, 0) || value != math.Trunc(value) || value < 0 || value > 8192 {
-			return nil, errors.New("region coordinates must be integers between 0 and 8192")
+			return nil, errRegionRange
 		}
 		coords[i] = int(value)
 	}
 	if coords[2] <= coords[0] || coords[3] <= coords[1] {
-		return nil, errors.New("region must have positive width and height")
+		return nil, errRegionShape
 	}
 	region := image.Rect(coords[0], coords[1], coords[2], coords[3])
 	return &region, nil

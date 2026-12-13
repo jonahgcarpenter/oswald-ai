@@ -2,7 +2,6 @@ package browser
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 
 	providerbrowser "github.com/jonahgcarpenter/oswald-ai/internal/providers/browser"
@@ -38,7 +37,7 @@ func wrapEnvelope(source string, data map[string]interface{}) (string, error) {
 		encoded = `{"success": true,` + trimmed + `}`
 	}
 	if len(toolResultPrefix(source))+len(encoded)+len(toolResultSuffix) > maxToolResponseBytes {
-		return "", errors.New("browser response exceeded size limit")
+		return "", errEnvelopeLimit
 	}
 	return toolResultPrefix(source) + string(encoded) + toolResultSuffix, nil
 }
@@ -86,7 +85,7 @@ func boundSnapshot(source string, snapshot string, elementCount int, path string
 	}
 	content, err := wrapEnvelope(source, data(candidate+"\n...(truncated)", true))
 	if err != nil {
-		return "", errors.New("browser response exceeded size limit")
+		return "", errEnvelopeLimit
 	}
 	return content, nil
 }

@@ -3,7 +3,6 @@ package processmanage
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -23,11 +22,11 @@ func NewProcessManageHandler(ws *workspace.Workspace, pm *process.Manager) func(
 			return governance.Result{}, err
 		}
 		if ws == nil || ws.Root() == "" || pm == nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, errors.New("workspace: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := rejectUnknown(args, "action", "session_id", "data", "timeout", "offset", "limit"); err != nil {
 			return governance.Result{}, err
@@ -42,17 +41,17 @@ func NewProcessManageHandler(ws *workspace.Workspace, pm *process.Manager) func(
 		}
 		offset, err := intArg(args, "offset", 0)
 		if err != nil || offset < 0 {
-			return governance.Result{}, errors.New("offset must be an integer >= 0")
+			return governance.Result{}, errOffsetRange
 		}
 		limit, err := intArg(args, "limit", 200)
 		if err != nil || limit < 1 || limit > 2000 {
-			return governance.Result{}, errors.New("limit must be an integer between 1 and 2000")
+			return governance.Result{}, errLimitRange
 		}
 		switch action {
 		case "list":
 			infos, err := pm.List()
 			if err != nil {
-				return governance.Result{}, errors.New("process list failed")
+				return governance.Result{}, errListFailed
 			}
 			if len(infos) == 0 {
 				return governance.Result{Content: "(no processes)", Outcome: governance.OutcomeUnproductive}, nil
@@ -93,13 +92,13 @@ func NewProcessManageHandler(ws *workspace.Workspace, pm *process.Manager) func(
 			return governance.Result{Content: fmt.Sprintf("session_id: %s\nstatus: %s\nexit_code: %d", info.ID, info.Status, info.ExitCode), Outcome: governance.OutcomeProductive}, nil
 		case "write":
 			if reason, blocked := workspace.ScanConfinedWrite(data, ws.Root(), ws.Root(), false); blocked {
-				return governance.Result{}, errors.New(reason)
+				return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 			}
 			if reason, blocked := workspace.ScanProtectedRead(data, ws.Root(), ws.Root(), false); blocked {
-				return governance.Result{}, errors.New(reason)
+				return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 			}
 			if reason, blocked := workspace.ScanEnvRetarget(data, false); blocked {
-				return governance.Result{}, errors.New(reason)
+				return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 			}
 			if err := pm.Write(sessionID, data); err != nil {
 				return governance.Result{}, err
@@ -107,13 +106,13 @@ func NewProcessManageHandler(ws *workspace.Workspace, pm *process.Manager) func(
 			return governance.Result{Content: "stdin written", Outcome: governance.OutcomeProductive}, nil
 		case "submit":
 			if reason, blocked := workspace.ScanConfinedWrite(data, ws.Root(), ws.Root(), false); blocked {
-				return governance.Result{}, errors.New(reason)
+				return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 			}
 			if reason, blocked := workspace.ScanProtectedRead(data, ws.Root(), ws.Root(), false); blocked {
-				return governance.Result{}, errors.New(reason)
+				return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 			}
 			if reason, blocked := workspace.ScanEnvRetarget(data, false); blocked {
-				return governance.Result{}, errors.New(reason)
+				return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 			}
 			if err := pm.Submit(sessionID, data); err != nil {
 				return governance.Result{}, err
@@ -131,7 +130,7 @@ func NewProcessManageHandler(ws *workspace.Workspace, pm *process.Manager) func(
 			}
 			return governance.Result{Content: fmt.Sprintf("session_id: %s handed off", info.ID), Outcome: governance.OutcomeProductive}, nil
 		default:
-			return governance.Result{}, errors.New("action must be list|poll|log|wait|kill|write|submit|close|handoff")
+			return governance.Result{}, errActionShape
 		}
 	}
 }
