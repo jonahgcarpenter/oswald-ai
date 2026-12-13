@@ -32,4 +32,5 @@ var (
 	errUnknownArg          = config.NewCodedError("tool_search_argument", "unknown argument")
 	errAfterValue          = config.NewCodedError("tool_search_after", "invalid after value")
 	errBeforeValue         = config.NewCodedError("tool_search_before", "invalid before value")
+	errAnchorMissing       = config.NewCodedError("tool_search_anchor_missing", "session_search: anchor message not found")
 )

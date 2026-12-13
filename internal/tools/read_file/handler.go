@@ -81,7 +81,7 @@ func readFileCall(ctx context.Context, ws *workspace.Workspace, docs *docache.Ca
 			return governance.Result{}, fmt.Errorf("%s: %w", workspace.DenyMessage(rel, category, false), errDenied)
 		}
 		if suggestion := suggestSimilar(ws.Root(), rawPath); suggestion != "" {
-			return governance.Result{}, fmt.Errorf("file not found; did you mean %s", suggestion)
+			return governance.Result{}, fmt.Errorf("file not found; did you mean %s: %w", suggestion, errFileSuggest)
 		}
 		return governance.Result{}, err
 	}
@@ -100,7 +100,7 @@ func readFileCall(ctx context.Context, ws *workspace.Workspace, docs *docache.Ca
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if suggestion := suggestSimilar(ws.Root(), rawPath); suggestion != "" {
-				return governance.Result{}, fmt.Errorf("file not found; did you mean %s", suggestion)
+				return governance.Result{}, fmt.Errorf("file not found; did you mean %s: %w", suggestion, errFileSuggest)
 			}
 			return governance.Result{}, errFileNotFound
 		}
@@ -126,7 +126,7 @@ func readFileCall(ctx context.Context, ws *workspace.Workspace, docs *docache.Ca
 	}
 	total := len(lines)
 	if offset > total+1 {
-		return governance.Result{}, fmt.Errorf("offset exceeds file length (%d lines)", total)
+		return governance.Result{}, fmt.Errorf("offset exceeds file length (%d lines): %w", total, errOffsetRangeDetail)
 	}
 	end := offset - 1 + limit
 	if end > total {
@@ -196,7 +196,7 @@ func readCachedDocument(ctx context.Context, docs *docache.Cache, path string, o
 	}
 	content, truncated, nextOffset, total := paginateExtracted(text, offset, limit)
 	if offset > total+1 {
-		return governance.Result{}, fmt.Errorf("offset exceeds file length (%d lines)", total), true
+		return governance.Result{}, fmt.Errorf("offset exceeds file length (%d lines): %w", total, errOffsetRangeDetail), true
 	}
 	if truncated {
 		return governance.Result{Content: content + fmt.Sprintf("\n[truncated at ~100K characters; continue with offset %d]", nextOffset), Outcome: governance.OutcomeProductive}, nil, true
@@ -216,7 +216,7 @@ func readExtractedWorkspaceFile(ctx context.Context, ws *workspace.Workspace, ab
 	}
 	content, truncated, nextOffset, total := paginateExtracted(text, offset, limit)
 	if offset > total+1 {
-		return governance.Result{}, fmt.Errorf("offset exceeds file length (%d lines)", total)
+		return governance.Result{}, fmt.Errorf("offset exceeds file length (%d lines): %w", total, errOffsetRangeDetail)
 	}
 	if truncated {
 		return governance.Result{Content: content + fmt.Sprintf("\n[truncated at ~100K characters; continue with offset %d]", nextOffset), Outcome: governance.OutcomeProductive}, nil
@@ -338,7 +338,7 @@ func rejectUnknown(args map[string]interface{}, allowed ...string) error {
 	}
 	for k := range args {
 		if !keep[k] {
-			return fmt.Errorf("unknown argument %q", k)
+			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}
 	return nil
@@ -365,16 +365,16 @@ func intArg(args map[string]interface{}, key string, def int) (int, error) {
 		return int(v), nil
 	case float64:
 		if v != float64(int(v)) {
-			return 0, fmt.Errorf("%s must be an integer", key)
+			return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 		}
 		return int(v), nil
 	case json.Number:
 		n, err := v.Int64()
 		if err != nil {
-			return 0, fmt.Errorf("%s must be an integer", key)
+			return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 		}
 		return int(n), nil
 	default:
-		return 0, fmt.Errorf("%s must be an integer", key)
+		return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 	}
 }

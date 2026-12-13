@@ -282,7 +282,7 @@ func parseModelInput(raw interface{}) (*cron.JobModel, bool, error) {
 	}
 	for key := range fields {
 		if key != "provider" && key != "model" {
-			return nil, false, fmt.Errorf("unknown model field %q", key)
+			return nil, false, fmt.Errorf("unknown model field %q: %w", key, errUnknownModelField)
 		}
 	}
 	providerRaw, _ := fields["provider"].(string)
@@ -388,7 +388,7 @@ func validateDeliverTarget(ctx context.Context, validators map[string]cron.Targe
 	}
 	validator, ok := validators[strings.ToLower(strings.TrimSpace(target.Platform))]
 	if !ok || validator == nil {
-		return fmt.Errorf("deliver platform %q is not configured for delivery in this deployment", target.Platform)
+		return fmt.Errorf("deliver platform %q is not configured for delivery in this deployment: %w", target.Platform, errDeliverUnconfig)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, cronValidateTimeout)
 	defer cancel()
@@ -568,7 +568,7 @@ func rejectUnknown(args map[string]interface{}, allowed ...string) error {
 	}
 	for k := range args {
 		if !keep[k] {
-			return fmt.Errorf("unknown argument %q", k)
+			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}
 	return nil
@@ -591,17 +591,17 @@ func intArg(args map[string]interface{}, key string, def int) (int, error) {
 		return int(v), nil
 	case float64:
 		if v != float64(int(v)) {
-			return 0, fmt.Errorf("%s must be an integer", key)
+			return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 		}
 		return int(v), nil
 	case json.Number:
 		n, err := v.Int64()
 		if err != nil {
-			return 0, fmt.Errorf("%s must be an integer", key)
+			return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 		}
 		return int(n), nil
 	default:
-		return 0, fmt.Errorf("%s must be an integer", key)
+		return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 	}
 }
 
@@ -612,7 +612,7 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 	}
 	v, ok := raw.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", key)
+		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return v, nil
 }

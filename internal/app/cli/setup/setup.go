@@ -156,12 +156,12 @@ func assertSeedPath(abs string) error {
 			return err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is not a safe directory", current)
+			return fmt.Errorf("%s is not a safe directory: %w", current, errNotSafeDir)
 		}
 	}
 	if info, err := os.Lstat(abs); err == nil {
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is not a safe directory", abs)
+			return fmt.Errorf("%s is not a safe directory: %w", abs, errNotSafeDir)
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -175,7 +175,7 @@ func requireDirectory(path string) error {
 		return err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%s is not a directory", path)
+		return fmt.Errorf("%s is not a directory: %w", path, errNotDir)
 	}
 	return nil
 }

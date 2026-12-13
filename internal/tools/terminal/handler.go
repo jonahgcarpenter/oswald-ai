@@ -121,7 +121,7 @@ func rejectUnknown(args map[string]interface{}, allowed ...string) error {
 	}
 	for k := range args {
 		if !keep[k] {
-			return fmt.Errorf("unknown argument %q", k)
+			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}
 	return nil
@@ -139,7 +139,7 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 	}
 	v, ok := raw.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", key)
+		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return v, nil
 }
@@ -156,16 +156,16 @@ func intArg(args map[string]interface{}, key string, def int) (int, error) {
 		return int(v), nil
 	case float64:
 		if v != float64(int(v)) {
-			return 0, fmt.Errorf("%s must be an integer", key)
+			return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 		}
 		return int(v), nil
 	case json.Number:
 		n, err := v.Int64()
 		if err != nil {
-			return 0, fmt.Errorf("%s must be an integer", key)
+			return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 		}
 		return int(n), nil
 	default:
-		return 0, fmt.Errorf("%s must be an integer", key)
+		return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 	}
 }

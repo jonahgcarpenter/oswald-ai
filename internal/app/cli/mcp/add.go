@@ -168,7 +168,7 @@ func buildAddSpec(f *addFlags, set map[string]bool, requireTransport bool) (conf
 		spec.Enabled = boolPointer(false)
 	}
 	if requireTransport && strings.TrimSpace(f.url) == "" && strings.TrimSpace(f.command) == "" {
-		return config.MCPServerSpec{}, fmt.Errorf("server needs exactly one of --url or --command")
+		return config.MCPServerSpec{}, errServerSpec
 	}
 	return spec, nil
 }

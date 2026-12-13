@@ -659,6 +659,9 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 			}
 			raw, err := deps.Backend.VaultEval(ctx, profile, vault.BuildFillJS(slot, meta.Origin, value, nonce))
 			if err != nil {
+				// Intentionally unclassified: the message carries scrubbed
+				// secrets, and %w would reintroduce the raw error text into
+				// the model-visible result. Stays unknown_error by design.
 				return fail(fmt.Errorf("code fill failed: %v", vault.ScrubValues(err.Error(), digits)))
 			}
 			if report := vault.ParseFillReport(raw); report.Refused == "origin_changed" {

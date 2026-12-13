@@ -141,7 +141,7 @@ func resolveTarget(root, profile string, mutating bool) (*target, error) {
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, fmt.Errorf("invalid configuration root")
+		return nil, errConfigRoot
 	}
 	path, err := config.ConfigPathForProfile(abs, name)
 	if err != nil {
@@ -404,7 +404,7 @@ func validateBoolFlag(fs *flag.FlagSet, name string) error {
 		}
 	})
 	if raw != "true" && raw != "false" {
-		return fmt.Errorf("invalid value for --%s: %q (want true|false)", name, raw)
+		return fmt.Errorf("invalid value for --%s: %q (want true|false): %w", name, raw, errFlagValue)
 	}
 	return nil
 }

@@ -17,4 +17,5 @@ var (
 	errPathRequired  = config.NewCodedError("tool_write_path", "path is required")
 	errContentType   = config.NewCodedError("tool_write_content_type", "content must be a string")
 	errContentLimit  = config.NewCodedError("tool_write_content_limit", "content exceeds size limit")
+	errUnknownArg    = config.NewCodedError("tool_write_argument", "unknown argument")
 )

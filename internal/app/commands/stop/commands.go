@@ -2,7 +2,6 @@ package stop
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
@@ -29,7 +28,7 @@ func (h handler) Execute(_ context.Context, req commands.Request) (commands.Resu
 		return commands.Result{Text: "Stopping a response requires an authenticated identity.", Outcome: commands.Outcome{Status: "rejected", ReasonCode: "authentication_required"}}, nil
 	}
 	if h.canceler == nil {
-		return commands.Result{}, fmt.Errorf("stop command is unavailable")
+		return commands.Result{}, errUnavailable
 	}
 	report := h.canceler.CancelActiveAgentWork(req.Principal.CanonicalUserID, req.SessionKey)
 	approvals.DenySession(req.Principal.CanonicalUserID, req.SessionKey)

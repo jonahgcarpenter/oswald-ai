@@ -60,12 +60,12 @@ func NewPatchHandler(ws *workspace.Workspace) func(context.Context, map[string]i
 		count := strings.Count(content, oldString)
 		if count == 0 {
 			if fuzzy := fuzzyMatch(content, oldString); fuzzy != "" {
-				return governance.Result{}, fmt.Errorf("old_string not found; closest match:\n%s", workspace.TruncateRunes(fuzzy, 500))
+				return governance.Result{}, fmt.Errorf("old_string not found; closest match:\n%s: %w", workspace.TruncateRunes(fuzzy, 500), errClosestMatch)
 			}
 			return governance.Result{}, errOldNotFound
 		}
 		if count > 1 && !replaceAll {
-			return governance.Result{}, fmt.Errorf("old_string matches %d locations; include more context or use replace_all", count)
+			return governance.Result{}, fmt.Errorf("old_string matches %d locations; include more context or use replace_all: %w", count, errMultiMatch)
 		}
 		var updated string
 		if replaceAll {
@@ -148,7 +148,7 @@ func rejectUnknown(args map[string]interface{}, allowed ...string) error {
 	}
 	for k := range args {
 		if !keep[k] {
-			return fmt.Errorf("unknown argument %q", k)
+			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}
 	return nil
@@ -170,7 +170,7 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 	}
 	v, ok := raw.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", key)
+		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return v, nil
 }

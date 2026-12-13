@@ -44,7 +44,7 @@ func ParseArgs(args map[string]interface{}) (Call, error) {
 	switch call.Action {
 	case "spawn", "list", "steer", "stop":
 	default:
-		return Call{}, fmt.Errorf("delegate: action must be spawn, list, steer, or stop")
+		return Call{}, errActionShape
 	}
 	role, _ := args["role"].(string)
 	call.Role = strings.TrimSpace(role)
@@ -52,7 +52,7 @@ func ParseArgs(args map[string]interface{}) (Call, error) {
 		call.Role = "leaf"
 	}
 	if call.Role != "leaf" && call.Role != "orchestrator" {
-		return Call{}, fmt.Errorf("delegate: role must be leaf or orchestrator")
+		return Call{}, errRoleShape
 	}
 	subagent, _ := args["subagent_id"].(string)
 	call.SubagentID = strings.TrimSpace(subagent)
@@ -61,7 +61,7 @@ func ParseArgs(args map[string]interface{}) (Call, error) {
 	if raw, ok := args["background"]; ok && raw != nil {
 		b, ok := raw.(bool)
 		if !ok {
-			return Call{}, fmt.Errorf("delegate: background must be a boolean")
+			return Call{}, errBgShape
 		}
 		call.Background = b
 	}
@@ -70,10 +70,10 @@ func ParseArgs(args map[string]interface{}) (Call, error) {
 	}
 	if call.Action == "steer" || call.Action == "stop" {
 		if strings.TrimSpace(call.SubagentID) == "" {
-			return Call{}, fmt.Errorf("delegate: subagent_id is required to %s a subagent", call.Action)
+			return Call{}, fmt.Errorf("delegate: subagent_id is required to %s a subagent: %w", call.Action, errSubagentID)
 		}
 		if call.Action == "steer" && strings.TrimSpace(call.Message) == "" {
-			return Call{}, fmt.Errorf("delegate: message is required to steer a subagent")
+			return Call{}, errSteerMsg
 		}
 		return call, nil
 	}
@@ -83,11 +83,11 @@ func ParseArgs(args map[string]interface{}) (Call, error) {
 	schema, hasSchema := args["output_schema"]
 	images, hasImages := args["images"]
 	if hasTasks && (strings.TrimSpace(goal) != "" || strings.TrimSpace(contextText) != "" || hasSchema || hasImages) {
-		return Call{}, fmt.Errorf("delegate: tasks is mutually exclusive with goal, context, output_schema, and images")
+		return Call{}, errTasksShape
 	}
 	if !hasTasks {
 		if strings.TrimSpace(goal) == "" {
-			return Call{}, fmt.Errorf("delegate: goal is required")
+			return Call{}, errGoalNeeded
 		}
 		spec, err := parseTask(map[string]interface{}{"goal": goal, "context": contextText, "output_schema": schema, "images": images})
 		if err != nil {
@@ -98,15 +98,15 @@ func ParseArgs(args map[string]interface{}) (Call, error) {
 	}
 	list, ok := tasks.([]interface{})
 	if !ok || len(list) == 0 {
-		return Call{}, fmt.Errorf("delegate: tasks must be a non-empty array")
+		return Call{}, errTasksShape
 	}
 	if len(list) > MaxTasksPerCall {
-		return Call{}, fmt.Errorf("delegate: at most %d tasks per call", MaxTasksPerCall)
+		return Call{}, fmt.Errorf("delegate: at most %d tasks per call: %w", MaxTasksPerCall, errTasksLimit)
 	}
 	for i, raw := range list {
 		entry, ok := raw.(map[string]interface{})
 		if !ok {
-			return Call{}, fmt.Errorf("delegate: tasks[%d] must be an object", i)
+			return Call{}, fmt.Errorf("delegate: tasks[%d] must be an object: %w", i, errTaskShape)
 		}
 		spec, err := parseTask(entry)
 		if err != nil {
@@ -137,7 +137,7 @@ func parseTask(entry map[string]interface{}) (Task, error) {
 			return Task{}, errImagesShape
 		}
 		if len(list) > MaxImagesPerTask {
-			return Task{}, fmt.Errorf("at most %d images per task", MaxImagesPerTask)
+			return Task{}, fmt.Errorf("at most %d images per task: %w", MaxImagesPerTask, errImagesLimit)
 		}
 		for _, item := range list {
 			path, ok := item.(string)

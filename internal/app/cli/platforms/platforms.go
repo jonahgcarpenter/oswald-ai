@@ -228,15 +228,15 @@ func setEnabled(root, name string, want bool) (string, error) {
 	rootMap := doc.Content[0]
 	platforms := mappingValue(rootMap, "platforms")
 	if platforms == nil || platforms.Kind != yaml.MappingNode {
-		return "", fmt.Errorf("unknown platform %q", name)
+		return "", fmt.Errorf("unknown platform %q: %w", name, errUnknownPlatform)
 	}
 	entry := mappingValue(platforms, name)
 	if entry == nil || entry.Kind != yaml.MappingNode {
-		return "", fmt.Errorf("unknown platform %q", name)
+		return "", fmt.Errorf("unknown platform %q: %w", name, errUnknownPlatform)
 	}
 	enabled := mappingValue(entry, "enabled")
 	if enabled == nil || enabled.Kind != yaml.ScalarNode {
-		return "", fmt.Errorf("platform %q has no enabled setting", name)
+		return "", fmt.Errorf("platform %q has no enabled setting: %w", name, errNoEnabled)
 	}
 	if enabled.Tag == "!!bool" && ((want && enabled.Value == "true") || (!want && enabled.Value == "false")) {
 		return "", errAlready
@@ -369,7 +369,7 @@ func yamlStringList(values []string) string {
 
 func validateBoolValue(raw string) error {
 	if raw != "true" && raw != "false" {
-		return fmt.Errorf("invalid boolean value %q (want true|false)", raw)
+		return fmt.Errorf("invalid boolean value %q (want true|false): %w", raw, errBoolValue)
 	}
 	return nil
 }
@@ -377,7 +377,7 @@ func validateBoolValue(raw string) error {
 func validateHTTPURL(raw string) error {
 	endpoint, err := url.Parse(raw)
 	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-		return fmt.Errorf("invalid URL %q", raw)
+		return fmt.Errorf("invalid URL %q: %w", raw, errBadURL)
 	}
 	return nil
 }

@@ -34,7 +34,7 @@ func (h handler) Execute(ctx context.Context, req commands.Request) (commands.Re
 		return commands.Result{Text: "Queueing requires an authenticated identity.", Outcome: commands.Outcome{Status: "rejected", ReasonCode: "authentication_required"}}, nil
 	}
 	if h.broker == nil {
-		return commands.Result{}, errUnavailable()
+		return commands.Result{}, errUnavailable
 	}
 	breq := &broker.Request{
 		RequestID:    req.RequestID,

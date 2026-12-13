@@ -97,7 +97,7 @@ func newHandler(mediaCache mediaCacher, ws *workspace.Workspace, download downlo
 			return governance.Result{}, errUnreadable
 		}
 		if duration > maxDurationSeconds {
-			return governance.Result{}, fmt.Errorf("video exceeds the %.0f second limit — trim it with terminal ffmpeg, then re-call", maxDurationSeconds)
+			return governance.Result{}, fmt.Errorf("video exceeds the %.0f second limit — trim it with terminal ffmpeg, then re-call: %w", maxDurationSeconds, errDurationLimit)
 		}
 		if !explicit {
 			stamps = TimestampsFor(duration, frames)
@@ -208,7 +208,7 @@ func checkStampRange(stamps []float64, duration float64) error {
 	}
 	for _, stamp := range stamps {
 		if stamp < 0 || stamp > duration {
-			return fmt.Errorf("timestamp %.1f is outside the 0 to %.1fs video duration", stamp, duration)
+			return fmt.Errorf("timestamp %.1f is outside the 0 to %.1fs video duration: %w", stamp, duration, errStampRange)
 		}
 	}
 	return nil

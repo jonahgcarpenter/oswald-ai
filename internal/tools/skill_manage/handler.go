@@ -87,7 +87,7 @@ func rejectUnknown(args map[string]interface{}) error {
 		switch key {
 		case "action", "name", "file_path", "description", "content", "old_text", "category":
 		default:
-			return fmt.Errorf("skill_manage: unknown argument %q", key)
+			return fmt.Errorf("skill_manage: unknown argument %q: %w", key, errUnknownArg)
 		}
 	}
 	return nil
@@ -175,7 +175,7 @@ func pluginRuntimeNote(profileRoot string, pluginSkills []skills.PluginRoot, sou
 func create(store *skills.Store, name, description, content, category, filePath string) (governance.Result, error) {
 	if strings.TrimSpace(filePath) != "" {
 		if strings.TrimSpace(category) != "" {
-			return governance.Result{}, fmt.Errorf("skill_manage: category applies to new skills only, not to supporting files")
+			return governance.Result{}, errCategoryScope
 		}
 		skill, err := store.CreateFile(name, filePath, content)
 		if err != nil {

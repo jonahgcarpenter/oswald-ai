@@ -14,4 +14,5 @@ var (
 	errTooLarge    = config.NewCodedError("app_gateway_too_large", "configuration file exceeds size limit")
 	errNotFound    = config.NewCodedError("app_gateway_not_found", "configuration file not found")
 	errUnavailable = config.NewCodedError("app_gateway_unavailable", "configuration file unavailable")
+	errRouteExists = config.NewCodedError("app_gateway_route_exists", "route already exists")
 )

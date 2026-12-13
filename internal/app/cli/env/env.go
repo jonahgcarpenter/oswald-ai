@@ -112,7 +112,7 @@ func resolveTarget(root, profile string, mutating bool) (*target, error) {
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, fmt.Errorf("invalid configuration root")
+		return nil, errConfigRoot
 	}
 	path, err := config.EnvPathForProfile(abs, name)
 	if err != nil {

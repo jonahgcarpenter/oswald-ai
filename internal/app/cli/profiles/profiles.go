@@ -107,7 +107,7 @@ func resolveRoot(root string) (string, error) {
 // defense in depth against a future validation regression.
 func profileDir(root, name string) (string, error) {
 	if !config.ValidProfileName(name) {
-		return "", fmt.Errorf("invalid profile name %q", name)
+		return "", fmt.Errorf("invalid profile name %q: %w", name, errNameInvalid)
 	}
 	base := filepath.Join(root, "profiles")
 	dir := filepath.Join(base, name)

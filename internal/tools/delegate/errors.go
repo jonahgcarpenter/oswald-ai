@@ -21,4 +21,5 @@ var (
 	errSubagentID   = config.NewCodedError("tool_delegate_subagent", "subagent_id is required")
 	errTasksShape   = config.NewCodedError("tool_delegate_tasks", "delegate tasks shape is invalid")
 	errImagesLimit  = config.NewCodedError("tool_delegate_images_limit", "too many images per task")
+	errTaskShape    = config.NewCodedError("tool_delegate_task_shape", "delegate task must be an object")
 )

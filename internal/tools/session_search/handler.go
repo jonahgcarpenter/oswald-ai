@@ -121,18 +121,18 @@ func rejectUnknownFields(args map[string]interface{}) error {
 		switch key {
 		case "query", "sort", "detail", "after", "before", "session_id", "role_filter":
 			if _, ok := args[key].(string); !ok {
-				return fmt.Errorf("session_search: %s must be a string", key)
+				return fmt.Errorf("session_search: %s must be a string: %w", key, errMustBeString)
 			}
 		case "limit", "around_message_id", "window":
 			if _, ok := intArg(args, key); !ok {
-				return fmt.Errorf("session_search: %s must be an integer", key)
+				return fmt.Errorf("session_search: %s must be an integer: %w", key, errMustBeInt)
 			}
 		case "exclude_session_ids":
 			if _, ok := args[key].([]interface{}); !ok {
 				return errExcludeType
 			}
 		default:
-			return fmt.Errorf("session_search: unknown argument %q", key)
+			return fmt.Errorf("session_search: unknown argument %q: %w", key, errUnknownArg)
 		}
 	}
 	if value, ok := stringArg(args, "session_id"); ok && strings.TrimSpace(value) == "" {
@@ -180,14 +180,14 @@ func parseDiscovery(args map[string]interface{}) (discoveryArgs, error) {
 	if after, ok := stringArg(args, "after"); ok && strings.TrimSpace(after) != "" {
 		bound, err := parseBoundary(after, now)
 		if err != nil {
-			return parsed, fmt.Errorf("session_search: invalid after value")
+			return parsed, errAfterValue
 		}
 		parsed.After = &bound
 	}
 	if before, ok := stringArg(args, "before"); ok && strings.TrimSpace(before) != "" {
 		bound, err := parseBoundary(before, now)
 		if err != nil {
-			return parsed, fmt.Errorf("session_search: invalid before value")
+			return parsed, errBeforeValue
 		}
 		parsed.Before = &bound
 	}

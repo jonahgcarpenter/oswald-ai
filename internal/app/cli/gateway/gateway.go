@@ -358,7 +358,7 @@ func addRoute(root, name, platform, userID, profile string) error {
 			continue
 		}
 		if mappingValue(item, "name") != nil && mappingValue(item, "name").Value == name {
-			return fmt.Errorf("route %q already exists", name)
+			return fmt.Errorf("route %q already exists: %w", name, errRouteExists)
 		}
 	}
 	entry := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}

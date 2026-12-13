@@ -62,7 +62,7 @@ func rejectUnknownArgs(args map[string]interface{}, allowed ...string) error {
 	}
 	for key := range args {
 		if !allowedSet[key] {
-			return fmt.Errorf("unsupported browser argument %q", key)
+			return fmt.Errorf("unsupported browser argument %q: %w", key, errUnknownArg)
 		}
 	}
 	return nil
@@ -80,7 +80,7 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 	}
 	value, ok := raw.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", key)
+		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return value, nil
 }

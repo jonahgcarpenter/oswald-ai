@@ -26,7 +26,7 @@ func resolveScope(root, flagProfile string, mutating bool) (profile *config.Conf
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("invalid configuration root")
+		return nil, "", "", errConfigRoot
 	}
 	cfg, err := config.LoadProfiles(abs)
 	if err != nil {
@@ -37,7 +37,7 @@ func resolveScope(root, flagProfile string, mutating bool) (profile *config.Conf
 	}
 	selected, ok := cfg.Profiles[name]
 	if !ok {
-		return nil, "", "", fmt.Errorf("unknown profile %q", name)
+		return nil, "", "", fmt.Errorf("unknown profile %q: %w", name, errUnknownProfile)
 	}
 	return selected, name, selected.ProfileRoot, nil
 }
@@ -92,7 +92,7 @@ func (f keyValueFlag) String() string { return fmt.Sprintf("%v", map[string]stri
 func (f keyValueFlag) Set(raw string) error {
 	name, value, ok := strings.Cut(raw, "=")
 	if !ok || strings.TrimSpace(name) == "" {
-		return fmt.Errorf("must look like key=value")
+		return errKeyValue
 	}
 	f[strings.TrimSpace(name)] = strings.TrimSpace(value)
 	return nil
