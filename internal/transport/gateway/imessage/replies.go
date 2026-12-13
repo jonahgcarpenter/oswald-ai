@@ -389,7 +389,7 @@ func (g *Gateway) replyLookupHTTP(ctx context.Context, method, endpoint string, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("reply lookup HTTP status %d", resp.StatusCode)
+		return fmt.Errorf("reply lookup HTTP status %d: %w", resp.StatusCode, errReplyStatus)
 	}
 	encoded, err := io.ReadAll(io.LimitReader(resp.Body, replyLookupBodyLimit+1))
 	if err != nil {

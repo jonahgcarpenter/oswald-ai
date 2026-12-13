@@ -157,7 +157,7 @@ func (dg *Gateway) loadDocuments(attachments []Attachment, userID string, scoped
 
 func (dg *Gateway) fetchDocumentBytes(rawURL, label string) ([]byte, error) {
 	if strings.TrimSpace(rawURL) == "" {
-		return nil, fmt.Errorf("document URL is empty")
+		return nil, errDocURLEmpty
 	}
 	resp, err := dg.httpClient(15 * time.Second).Get(rawURL)
 	if err != nil {
@@ -165,17 +165,17 @@ func (dg *Gateway) fetchDocumentBytes(rawURL, label string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("download document: unexpected status %d", resp.StatusCode)
+		return nil, fmt.Errorf("download document: unexpected status %d: %w", resp.StatusCode, errDocDownload)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, media.MaxDocumentBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read document: %w", err)
 	}
 	if len(body) > media.MaxDocumentBytes {
-		return nil, fmt.Errorf("document exceeds %d bytes", media.MaxDocumentBytes)
+		return nil, fmt.Errorf("document exceeds %d bytes: %w", media.MaxDocumentBytes, errDocTooLarge)
 	}
 	if len(body) == 0 {
-		return nil, fmt.Errorf("document is empty")
+		return nil, errDocEmpty
 	}
 	return body, nil
 }
@@ -294,7 +294,7 @@ func mediaCatchAll(filename, contentType string) bool {
 
 func (dg *Gateway) fetchMediaBytes(rawURL, label string) ([]byte, error) {
 	if strings.TrimSpace(rawURL) == "" {
-		return nil, fmt.Errorf("media URL is empty")
+		return nil, errMediaURLEmpty
 	}
 	resp, err := dg.httpClient(15 * time.Second).Get(rawURL)
 	if err != nil {
@@ -302,17 +302,17 @@ func (dg *Gateway) fetchMediaBytes(rawURL, label string) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("download media: unexpected status %d", resp.StatusCode)
+		return nil, fmt.Errorf("download media: unexpected status %d: %w", resp.StatusCode, errMediaDownload)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, media.MaxMediaBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read media: %w", err)
 	}
 	if len(body) > media.MaxMediaBytes {
-		return nil, fmt.Errorf("media %q exceeds %d bytes", label, media.MaxMediaBytes)
+		return nil, fmt.Errorf("media %q exceeds %d bytes: %w", label, media.MaxMediaBytes, errMediaTooLarge)
 	}
 	if len(body) == 0 {
-		return nil, fmt.Errorf("media is empty")
+		return nil, errMediaEmpty
 	}
 	return body, nil
 }
@@ -464,7 +464,7 @@ func discordEmbedSourceURLs(embeds []Embed) []string {
 
 func (dg *Gateway) loadEmbedMedia(rawURL, label, userID string) (media.DocumentRef, error) {
 	if dg.MediaCache == nil {
-		return media.DocumentRef{}, fmt.Errorf("media cache unavailable")
+		return media.DocumentRef{}, errCacheDown
 	}
 	data, err := dg.fetchMediaBytes(rawURL, label)
 	if err != nil {
@@ -521,7 +521,7 @@ func (dg *Gateway) fetchAttachmentImage(attachmentID, rawURL, declaredMIME, file
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		log.Debug("gateway.attachment.fetch_failed", "failed to fetch discord attachment", config.F("http_status", resp.StatusCode), config.F("response_bytes", len(body)), config.F("status", "degraded"))
-		return llm.InputImage{}, fmt.Errorf("download attachment: unexpected status %d", resp.StatusCode)
+		return llm.InputImage{}, fmt.Errorf("download attachment: unexpected status %d: %w", resp.StatusCode, errAttachDownload)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, media.MaxImageBytes+1))
@@ -529,7 +529,7 @@ func (dg *Gateway) fetchAttachmentImage(attachmentID, rawURL, declaredMIME, file
 		return llm.InputImage{}, fmt.Errorf("read attachment: %w", err)
 	}
 	if len(body) > media.MaxImageBytes {
-		return llm.InputImage{}, fmt.Errorf("attachment exceeds %d bytes", media.MaxImageBytes)
+		return llm.InputImage{}, fmt.Errorf("attachment exceeds %d bytes: %w", media.MaxImageBytes, errAttachTooLarge)
 	}
 
 	result, err := media.NormalizeInputImageFromBytes(resp.Header, declaredMIME, body, filename)

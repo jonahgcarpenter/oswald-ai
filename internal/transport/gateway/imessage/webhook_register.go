@@ -172,14 +172,14 @@ func (g *Gateway) fetchBlueBubblesWebhooks() ([]webhookRegistration, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("list BlueBubbles webhooks status %d", resp.StatusCode)
+		return nil, fmt.Errorf("list BlueBubbles webhooks status %d: %w", resp.StatusCode, errWebhookList)
 	}
 	encoded, err := io.ReadAll(io.LimitReader(resp.Body, replyLookupBodyLimit+1))
 	if err != nil {
 		return nil, fmt.Errorf("read BlueBubbles webhook list: %w", err)
 	}
 	if len(encoded) > replyLookupBodyLimit {
-		return nil, fmt.Errorf("BlueBubbles webhook list exceeds body limit")
+		return nil, errWebhookLimit
 	}
 	var result webhookListResponse
 	if err := json.Unmarshal(encoded, &result); err != nil {
@@ -209,7 +209,7 @@ func (g *Gateway) registerBlueBubblesWebhook(callback string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("register BlueBubbles webhook status %d", resp.StatusCode)
+		return fmt.Errorf("register BlueBubbles webhook status %d: %w", resp.StatusCode, errWebhookRegister)
 	}
 	return nil
 }

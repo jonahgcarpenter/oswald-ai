@@ -130,7 +130,7 @@ func (g *Gateway) sendTypingRequest(method, chatGUID string, scoped ...*config.L
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		g.log(scoped...).Debug("gateway.typing.failed", "BlueBubbles typing request failed", config.F("http_status", resp.StatusCode), config.F("response_bytes", len(body)), config.F("status", "degraded"))
-		return fmt.Errorf("BlueBubbles typing request failed with status %d", resp.StatusCode)
+		return fmt.Errorf("BlueBubbles typing request failed with status %d: %w", resp.StatusCode, errTypingReq)
 	}
 	return nil
 }
@@ -216,7 +216,7 @@ func (g *Gateway) sendText(chatGUID, text, selectedMessageGUID string, partIndex
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		g.log(scoped...).Debug("gateway.send.provider_failed", "BlueBubbles send failed", config.F("http_status", resp.StatusCode), config.F("has_provider_error", result.Error != nil), config.F("status", "error"))
-		return "", fmt.Errorf("BlueBubbles send failed with status %d", resp.StatusCode)
+		return "", fmt.Errorf("BlueBubbles send failed with status %d: %w", resp.StatusCode, errSendFailed)
 	}
 	return result.Data.GUID, nil
 }
@@ -250,7 +250,7 @@ func (g *Gateway) sendMultipart(chatGUID string, parts []multipartPart, scoped .
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		g.log(scoped...).Debug("gateway.send.provider_failed", "BlueBubbles multipart send failed", config.F("http_status", resp.StatusCode), config.F("has_provider_error", result.Error != nil), config.F("status", "error"))
-		return "", fmt.Errorf("BlueBubbles multipart send failed with status %d", resp.StatusCode)
+		return "", fmt.Errorf("BlueBubbles multipart send failed with status %d: %w", resp.StatusCode, errMultipartSend)
 	}
 	return result.Data.GUID, nil
 }

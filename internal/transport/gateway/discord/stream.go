@@ -683,7 +683,7 @@ func (s *discordStreamState) deliverRemainingAttachments(attachments []media.Out
 		return err
 	}
 	if s.attachmentCount > len(attachments) {
-		return fmt.Errorf("streamed attachment count exceeds final attachment count")
+		return errStreamCount
 	}
 	return s.deliverAttachments(attachments[s.attachmentCount:])
 }

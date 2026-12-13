@@ -129,7 +129,7 @@ func (s *Store) Apply(ctx context.Context, userID, target string, ops []Operatio
 		}
 		result = strings.Join(entries, "\n§\n")
 		if utf8.RuneCountInString(result) > limit {
-			return fmt.Errorf("target exceeds %d runes; current entries (%d/%d chars): %s", limit, utf8.RuneCountInString(current), limit, current)
+			return fmt.Errorf("target exceeds %d runes; current entries (%d/%d chars): %s: %w", limit, utf8.RuneCountInString(current), limit, current, errTarget)
 		}
 		return writeFile(ctx, dir, name, result)
 	})

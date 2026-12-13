@@ -1167,7 +1167,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 						// original bytes for that path plus the model preview, and keep
 						// logical-version bookkeeping so edits keep working.
 						if result.Outcome != governance.OutcomeProductive {
-							execErr = fmt.Errorf("tool returned attachments without a productive result")
+							execErr = errAttachmentsUnproductive
 						} else if len(result.Attachments) != 1 {
 							execErr = fmt.Errorf("generation must return exactly one image")
 						} else if attachmentErr := media.ValidateOutputAttachments(result.Attachments); attachmentErr != nil {
@@ -1236,7 +1236,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 					} else {
 						candidate := append(append([]media.OutputAttachment(nil), outputAttachments...), result.Attachments...)
 						if result.Outcome != governance.OutcomeProductive {
-							execErr = fmt.Errorf("tool returned attachments without a productive result")
+							execErr = errAttachmentsUnproductive
 						} else if attachmentErr := media.ValidateOutputAttachments(candidate); attachmentErr != nil {
 							execErr = fmt.Errorf("tool returned invalid attachments: %w", attachmentErr)
 						} else {

@@ -26,4 +26,5 @@ var (
 	errImageURLPath                = config.NewCodedError("agent_image_url", "image_url must be an image path or HTTPS URL")
 	errImageURLManaged             = config.NewCodedError("agent_image_url_managed", "image_url must be a managed image path or HTTPS URL")
 	errImageLimit                  = config.NewCodedError("agent_image_limit", "at most four logical images can be generated per request; edit an existing generated image using its image_url path or ask for another request")
+	errAttachmentsUnproductive     = config.NewCodedError("agent_attachments_unproductive", "tool returned attachments without a productive result")
 )

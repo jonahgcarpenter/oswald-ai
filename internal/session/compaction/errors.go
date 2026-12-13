@@ -14,4 +14,5 @@ var (
 	errEmptyOutput    = config.NewCodedError("compaction_empty", "markdown summarizer returned empty output")
 	errNoResponse     = config.NewCodedError("compaction_no_response", "markdown summarizer returned no response")
 	errNoTurns        = config.NewCodedError("compaction_no_turns", "markdown summarizer has no turns")
+	errSummarizerDown = config.NewCodedError("compaction_unavailable", "markdown summarizer is unavailable")
 )

@@ -74,7 +74,7 @@ func (dg *Gateway) sendTyping(channelID string, scoped ...*config.Logger) error 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		dg.log(scoped...).Debug("gateway.typing.failed", "discord typing request failed", config.F("http_status", resp.StatusCode), config.F("response_bytes", len(body)), config.F("status", "degraded"))
-		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return fmt.Errorf("unexpected status code: %d: %w", resp.StatusCode, errStatusCode)
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func (dg *Gateway) doMessageJSON(method, url string, payload interface{}) (creat
 		}
 		return result, nil
 	}
-	return createMessageResponse{}, fmt.Errorf("discord %s request exhausted retries", method)
+	return createMessageResponse{}, fmt.Errorf("discord %s request exhausted retries: %w", method, errRetries)
 }
 
 func (dg *Gateway) restContext() context.Context {

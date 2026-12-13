@@ -4,7 +4,6 @@ package openai
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
@@ -45,14 +44,14 @@ func New(host, port string, accounts identity.Resolver, deps gatewayruntime.Depe
 		host = "127.0.0.1"
 	}
 	if host != "127.0.0.1" && host != "0.0.0.0" {
-		return nil, fmt.Errorf("openai host must be 127.0.0.1 or 0.0.0.0")
+		return nil, errOpenAIHost
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(port))
 	if err != nil || n < 1 || n > 65535 {
-		return nil, fmt.Errorf("openai port must be an integer from 1 through 65535")
+		return nil, errOpenAIPort
 	}
 	if accounts == nil || log == nil || model == "" {
-		return nil, fmt.Errorf("openai gateway dependencies are incomplete")
+		return nil, errOpenAIDeps
 	}
 	return &Gateway{host: host, port: strconv.Itoa(n), accounts: accounts, deps: deps, model: model, log: log, execute: gatewayruntime.Execute}, nil
 }
