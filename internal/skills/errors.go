@@ -43,6 +43,7 @@ var (
 	errNotManaged      = config.NewCodedError("skills_not_managed", "skill is not a managed install")
 	errNotGit          = config.NewCodedError("skills_not_git", "skill is not a git install; reinstall it to refresh")
 	errRefSHA          = config.NewCodedError("skills_ref_sha", "skill --ref must be a full 40-character commit SHA")
+	errRefUnavailable  = config.NewCodedError("skills_ref_unavailable", "skill ref is unavailable")
 	errRefMismatch     = config.NewCodedError("skills_ref_mismatch", "skill ref mismatch")
 	errMetaInvalid     = config.NewCodedError("skills_meta_invalid", "skill metadata is not valid")
 	errMetaLimit       = config.NewCodedError("skills_meta_limit", "skill metadata exceeds size limit")

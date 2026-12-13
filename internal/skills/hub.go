@@ -526,10 +526,10 @@ func hubGitClone(ctx context.Context, url, dest string) error {
 func hubGitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
 	if ref != "" {
 		if _, err := hubGitRun(ctx, dir, hubRevTimeout, "fetch", "origin", ref); err != nil {
-			return "", fmt.Errorf("skill ref is unavailable")
+			return "", errRefUnavailable
 		}
 		if _, err := hubGitRun(ctx, dir, hubRevTimeout, "checkout", "--detach", ref); err != nil {
-			return "", fmt.Errorf("skill ref is unavailable")
+			return "", errRefUnavailable
 		}
 	}
 	head, err := hubGitRun(ctx, dir, hubRevTimeout, "rev-parse", "HEAD")
