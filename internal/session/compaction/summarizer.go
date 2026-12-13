@@ -41,10 +41,10 @@ type Summarizer struct {
 // NewSummarizer constructs a markdown summarizer sharing one model client.
 func NewSummarizer(client llm.Chatter, model string) (*Summarizer, error) {
 	if client == nil {
-		return nil, fmt.Errorf("markdown summarizer LLM client is required")
+		return nil, errClientRequired
 	}
 	if strings.TrimSpace(model) == "" {
-		return nil, fmt.Errorf("markdown summarizer model is required")
+		return nil, errModelRequired
 	}
 	return &Summarizer{client: client, model: strings.TrimSpace(model), cache: make(map[string]string)}, nil
 }
@@ -120,7 +120,7 @@ func SummarizeWithClient(ctx context.Context, client llm.Chatter, model string, 
 		return "", nil, fmt.Errorf("markdown summarizer is unavailable")
 	}
 	if len(turns) == 0 {
-		return "", nil, fmt.Errorf("markdown summarizer has no turns")
+		return "", nil, errNoTurns
 	}
 	meta := requestctx.MetadataFromContext(ctx)
 	meta.ParentOperationID, meta.OperationID = meta.OperationID, rand.Text()
@@ -161,11 +161,11 @@ func SummarizeWithClient(ctx context.Context, client llm.Chatter, model string, 
 		return "", nil, fmt.Errorf("markdown summarizer model call: %w", err)
 	}
 	if resp == nil {
-		return "", nil, fmt.Errorf("markdown summarizer returned no response")
+		return "", nil, errNoResponse
 	}
 	markdown := strings.TrimSpace(resp.Message.Content)
 	if markdown == "" {
-		return "", resp, fmt.Errorf("markdown summarizer returned empty output")
+		return "", resp, errEmptyOutput
 	}
 	return markdown, resp, nil
 }

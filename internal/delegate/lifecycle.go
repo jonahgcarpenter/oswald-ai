@@ -89,7 +89,7 @@ func (m *Manager) orchestratorOn() bool {
 func (m *Manager) resolveTarget(ctx context.Context) (model, provider, url string, client llm.Chatter, err error) {
 	cfg := m.config()
 	if cfg == nil {
-		return "", "", "", nil, fmt.Errorf("delegate: no configuration available")
+		return "", "", "", nil, errNoConfig
 	}
 	if explicitDelegationRouting(cfg) {
 		return m.resolveExplicitTarget(cfg)
@@ -133,7 +133,7 @@ func (m *Manager) resolveExplicitTarget(cfg *config.Config) (model, provider, ur
 	if name := strings.TrimSpace(cfg.DelegationProvider); name != "" {
 		ep, ok := cfg.ProviderEndpoints[name]
 		if !ok {
-			return "", "", "", nil, fmt.Errorf("delegate: provider %q has no usable endpoint", name)
+			return "", "", "", nil, fmt.Errorf("delegate: provider %q has no usable endpoint: %w", name, errNoEndpoint)
 		}
 		if strings.TrimSpace(ep.AuthKind) == config.ProviderAuthClaudeSDK {
 			url = strings.TrimSpace(ep.URL)
@@ -141,13 +141,13 @@ func (m *Manager) resolveExplicitTarget(cfg *config.Config) (model, provider, ur
 			authKind = ep.AuthKind
 		} else {
 			if strings.TrimSpace(ep.URL) == "" {
-				return "", "", "", nil, fmt.Errorf("delegate: provider %q has no usable endpoint", name)
+				return "", "", "", nil, fmt.Errorf("delegate: provider %q has no usable endpoint: %w", name, errNoEndpoint)
 			}
 			url = ep.URL
 			key = strings.TrimSpace(ep.APIKey)
 			authKind = strings.TrimSpace(ep.AuthKind)
 			if key == "" && authKind != config.ProviderAuthChatGPT && authKind != config.ProviderAuthClaudeSDK {
-				return "", "", "", nil, fmt.Errorf("delegate: provider %q has no credential configured", name)
+				return "", "", "", nil, fmt.Errorf("delegate: provider %q has no credential configured: %w", name, errNoCredential)
 			}
 		}
 	}
@@ -155,13 +155,13 @@ func (m *Manager) resolveExplicitTarget(cfg *config.Config) (model, provider, ur
 		url = base
 	}
 	if model == "" {
-		return "", "", "", nil, fmt.Errorf("delegate: no model configured")
+		return "", "", "", nil, errNoModel
 	}
 	if strings.TrimSpace(url) == "" && authKind != config.ProviderAuthClaudeSDK {
-		return "", "", "", nil, fmt.Errorf("delegate: no endpoint configured")
+		return "", "", "", nil, errNoEndpointCfg
 	}
 	if key == "" && authKind != config.ProviderAuthChatGPT && authKind != config.ProviderAuthClaudeSDK && !m.reusesParentTransport(cfg, url, key) {
-		return "", "", "", nil, fmt.Errorf("delegate: no credential configured")
+		return "", "", "", nil, errNoCredCfg
 	}
 	client, err = m.clientFor(cfg, provider, config.ProviderEndpoint{URL: url, APIKey: key, AuthKind: authKind})
 	if err != nil {
@@ -183,10 +183,10 @@ func (m *Manager) resolveParentTarget(cfg *config.Config, parent requestctx.Pare
 	}
 	endpoint, found := cfg.ProviderEndpoints[provider]
 	if !found {
-		return "", "", "", nil, false, fmt.Errorf("delegate: provider %q has no usable endpoint", provider)
+		return "", "", "", nil, false, fmt.Errorf("delegate: provider %q has no usable endpoint: %w", provider, errNoEndpoint)
 	}
 	if strings.TrimSpace(endpoint.URL) == "" && strings.TrimSpace(endpoint.AuthKind) != config.ProviderAuthClaudeSDK {
-		return "", "", "", nil, false, fmt.Errorf("delegate: provider %q has no usable endpoint", provider)
+		return "", "", "", nil, false, fmt.Errorf("delegate: provider %q has no usable endpoint: %w", provider, errNoEndpoint)
 	}
 	client, err = m.clientFor(cfg, provider, config.ProviderEndpoint{URL: strings.TrimSpace(endpoint.URL), APIKey: strings.TrimSpace(endpoint.APIKey), AuthKind: strings.TrimSpace(endpoint.AuthKind)})
 	if err != nil {
@@ -205,13 +205,13 @@ func (m *Manager) resolveDefaultTarget(cfg *config.Config) (model, provider, url
 	key := strings.TrimSpace(cfg.LLMGatewayAPIKey)
 	authKind := strings.TrimSpace(cfg.LLMGatewayAuthKind)
 	if model == "" {
-		return "", "", "", nil, fmt.Errorf("delegate: no model configured")
+		return "", "", "", nil, errNoModel
 	}
 	if strings.TrimSpace(url) == "" && authKind != config.ProviderAuthClaudeSDK {
-		return "", "", "", nil, fmt.Errorf("delegate: no endpoint configured")
+		return "", "", "", nil, errNoEndpointCfg
 	}
 	if key == "" && authKind != config.ProviderAuthChatGPT && authKind != config.ProviderAuthClaudeSDK && !m.reusesParentTransport(cfg, url, key) {
-		return "", "", "", nil, fmt.Errorf("delegate: no credential configured")
+		return "", "", "", nil, errNoCredCfg
 	}
 	client, err = m.clientFor(cfg, provider, config.ProviderEndpoint{URL: url, APIKey: key, AuthKind: authKind})
 	if err != nil {
@@ -245,7 +245,7 @@ func (m *Manager) clientFor(cfg *config.Config, provider string, endpoint config
 	}
 	client := m.newClient(provider, config.ProviderEndpoint{URL: url, APIKey: key, AuthKind: strings.TrimSpace(endpoint.AuthKind)}, m.vkey, m.log)
 	if client == nil {
-		return nil, fmt.Errorf("delegate: client construction failed")
+		return nil, errClientDown
 	}
 	m.clients[cacheKey] = client
 	return client, nil

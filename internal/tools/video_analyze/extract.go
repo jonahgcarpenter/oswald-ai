@@ -81,18 +81,18 @@ func extractEven(ctx context.Context, ffmpeg, src string, n int, duration float6
 	pattern := filepath.Join(dir, "frame-%03d.jpg")
 	cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-i", src, "-vf", fmt.Sprintf("fps=%.6f", rate), "-q:v", "3", pattern)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("frame extraction failed: %s", firstLine(out))
+		return nil, fmt.Errorf("frame extraction failed: %s: %w", firstLine(out), errFrameFailed)
 	}
 	entries, err := filepath.Glob(filepath.Join(dir, "frame-*.jpg"))
 	if err != nil || len(entries) == 0 {
-		return nil, fmt.Errorf("frame extraction produced no frames")
+		return nil, errFrameNone
 	}
 	ordered := entries
 	if len(ordered) > n {
 		ordered = ordered[:n]
 	}
 	if len(ordered) < n {
-		return nil, fmt.Errorf("frame extraction produced fewer frames than requested")
+		return nil, errFrameShort
 	}
 	for _, path := range ordered {
 		if err := chmodPrivate(path); err != nil {
@@ -108,7 +108,7 @@ func extractStamps(ctx context.Context, ffmpeg, src string, stamps []float64, di
 		path := filepath.Join(dir, fmt.Sprintf("frame-%03d.jpg", i+1))
 		cmd := exec.CommandContext(ctx, ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", fmt.Sprintf("%.1f", stamp), "-i", src, "-frames:v", "1", "-q:v", "3", path)
 		if combined, err := cmd.CombinedOutput(); err != nil {
-			return nil, fmt.Errorf("frame extraction failed: %s", firstLine(combined))
+			return nil, fmt.Errorf("frame extraction failed: %s: %w", firstLine(combined), errFrameFailed)
 		}
 		if err := chmodPrivate(path); err != nil {
 			return nil, err
@@ -121,7 +121,7 @@ func extractStamps(ctx context.Context, ffmpeg, src string, stamps []float64, di
 func chmodPrivate(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
-		return fmt.Errorf("frame extraction produced no frames")
+		return errFrameNone
 	}
 	return os.Chmod(path, 0600)
 }
@@ -147,13 +147,13 @@ func firstLine(out []byte) string {
 // timestamps, and a single sheet always survives the newest-4 image budget.
 func ContactSheet(frames [][]byte) ([]byte, error) {
 	if len(frames) == 0 || len(frames) > MaxFrames {
-		return nil, fmt.Errorf("contact sheet needs 1 to %d frames", MaxFrames)
+		return nil, fmt.Errorf("contact sheet needs 1 to %d frames: %w", MaxFrames, errSheetShape)
 	}
 	decoded := make([]image.Image, 0, len(frames))
 	for _, raw := range frames {
 		img, _, err := image.Decode(bytes.NewReader(raw))
 		if err != nil {
-			return nil, fmt.Errorf("contact sheet decode failed")
+			return nil, errSheetDecode
 		}
 		decoded = append(decoded, img)
 	}
@@ -170,7 +170,7 @@ func ContactSheet(frames [][]byte) ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, sheet, &jpeg.Options{Quality: 80}); err != nil {
-		return nil, fmt.Errorf("contact sheet encode failed")
+		return nil, errSheetEncode
 	}
 	return buf.Bytes(), nil
 }
@@ -205,10 +205,10 @@ func ReadFrameFile(path string) ([]byte, error) {
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("frame is not a regular file")
+		return nil, errFrameRegular
 	}
 	if info.Size() > maxInputBytes {
-		return nil, fmt.Errorf("frame exceeds the size limit")
+		return nil, errFrameSize
 	}
 	data := make([]byte, 0, 64<<10)
 	chunk := make([]byte, 32<<10)
@@ -216,7 +216,7 @@ func ReadFrameFile(path string) ([]byte, error) {
 		n, readErr := f.Read(chunk)
 		if n > 0 {
 			if int64(len(data)+n) > maxInputBytes+1 {
-				return nil, fmt.Errorf("frame exceeds the size limit")
+				return nil, errFrameSize
 			}
 			data = append(data, chunk[:n]...)
 		}
@@ -225,7 +225,7 @@ func ReadFrameFile(path string) ([]byte, error) {
 		}
 	}
 	if len(data) == 0 {
-		return nil, fmt.Errorf("frame is empty")
+		return nil, errFrameEmpty
 	}
 	return data, nil
 }

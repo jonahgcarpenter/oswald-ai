@@ -17,7 +17,7 @@ import (
 // arguments, then dispatches, inlines nested calls, or drives control actions.
 func (m *Manager) Execute(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
 	if m == nil {
-		return governance.Result{}, fmt.Errorf("delegate tool is unavailable in this build")
+		return governance.Result{}, errBuildDown
 	}
 	call, err := delegate.ParseArgs(args)
 	if err != nil {
@@ -25,7 +25,7 @@ func (m *Manager) Execute(ctx context.Context, args map[string]interface{}) (gov
 	}
 	principal, ok := requestctx.PrincipalFromContext(ctx)
 	if !ok || !principal.Authenticated() {
-		return governance.Result{}, fmt.Errorf("delegate requires an authenticated principal")
+		return governance.Result{}, errAuthRequired
 	}
 	meta := requestctx.MetadataFromContext(ctx)
 	sessionKey := meta.SessionID
@@ -52,10 +52,10 @@ func (m *Manager) Execute(ctx context.Context, args map[string]interface{}) (gov
 // directly, so there is nothing to deliver or recover.
 func (m *Manager) runNested(ctx context.Context, spawn Spawn, principal identity.Principal, call delegate.Call) (governance.Result, error) {
 	if !m.nestingAllowed(call.Role, spawn.Depth) {
-		return governance.Result{}, fmt.Errorf("nested delegation is not permitted here")
+		return governance.Result{}, errNested
 	}
 	if len(call.Tasks) != 1 {
-		return governance.Result{}, fmt.Errorf("nested delegation takes a single task")
+		return governance.Result{}, errNestedSingle
 	}
 	model, provider, billingURL, client, err := m.resolveTarget(ctx)
 	if err != nil {
@@ -73,7 +73,7 @@ func (m *Manager) runNested(ctx context.Context, spawn Spawn, principal identity
 	}
 	res := m.runChild(WithSpawn(ctx, spawn.Depth+1, call.Role), spec, nil)
 	if res.Status == "failed" {
-		return governance.Result{}, fmt.Errorf("%s", res.Summary)
+		return governance.Result{}, fmt.Errorf("%s: %w", res.Summary, errSubagentFailed)
 	}
 	return governance.Result{Content: res.Summary, Outcome: governance.OutcomeProductive}, nil
 }
@@ -99,7 +99,7 @@ func (m *Manager) dispatchSync(ctx context.Context, principal identity.Principal
 	meta := requestctx.MetadataFromContext(ctx)
 	maxTasks := m.maxConcurrent()
 	if len(call.Tasks) > maxTasks {
-		return governance.Result{}, fmt.Errorf("delegate: at most %d tasks per call", maxTasks)
+		return governance.Result{}, fmt.Errorf("delegate: at most %d tasks per call: %w", maxTasks, errTasksLimit)
 	}
 	tasks, err := validatedTasks(call.Tasks)
 	if err != nil {
@@ -140,7 +140,7 @@ func (m *Manager) dispatchSync(ctx context.Context, principal identity.Principal
 		return governance.Result{}, ctx.Err()
 	}
 	if len(results) == 1 && results[0].Status == "failed" {
-		return governance.Result{}, fmt.Errorf("%s", results[0].Summary)
+		return governance.Result{}, fmt.Errorf("%s: %w", results[0].Summary, errSubagentFailed)
 	}
 	return governance.Result{Content: formatSyncResults(tasks, results), Outcome: governance.OutcomeProductive}, nil
 }
@@ -235,7 +235,7 @@ func (m *Manager) dispatchBackground(ctx context.Context, principal identity.Pri
 	meta := requestctx.MetadataFromContext(ctx)
 	maxTasks := m.maxConcurrent()
 	if len(call.Tasks) > maxTasks {
-		return governance.Result{}, fmt.Errorf("delegate: at most %d tasks per call", maxTasks)
+		return governance.Result{}, fmt.Errorf("delegate: at most %d tasks per call: %w", maxTasks, errTasksLimit)
 	}
 	tasks, err := validatedTasks(call.Tasks)
 	if err != nil {
