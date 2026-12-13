@@ -108,7 +108,7 @@ func (a *Agent) SetImageCache(cache *imagecache.Cache) {
 	}
 }
 
-// SetMediaCache installs the private per-user media cache so MEDIA: tokens can
+// SetMediaCache installs the private per-user media cache so ATTACHMENT: tokens can
 // re-attach cached GIF/video/audio files.
 func (a *Agent) SetMediaCache(cache *docache.Cache) {
 	if a != nil {

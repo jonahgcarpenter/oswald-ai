@@ -314,9 +314,14 @@ func TestPlatformNotesPerGateway(t *testing.T) {
 		t.Fatalf("imessage platform notes = %q", imessage)
 	}
 	for _, notes := range []string{discord, imessage} {
-		for _, want := range []string{"MEDIA:/absolute/path/to/file", "FILE:/absolute/path/to/file", "GIF, video, or audio", "files of any type"} {
+		for _, want := range []string{"ATTACHMENT:/absolute/path/to/file", "runtime detects the file type"} {
 			if !strings.Contains(notes, want) {
 				t.Fatalf("platform notes missing %q: %q", want, notes)
+			}
+		}
+		for _, old := range []string{"MEDIA:", "FILE:"} {
+			if strings.Contains(notes, old) {
+				t.Fatalf("platform notes still teach %q: %q", old, notes)
 			}
 		}
 	}

@@ -186,7 +186,7 @@ func mediaExtensionForMIME(mimeType string) string {
 	}
 }
 
-// OutputMediaMIME maps a filename extension accepted for MEDIA: delivery to
+// OutputMediaMIME maps a filename extension accepted for attachment media delivery to
 // its media MIME type. It covers still images, GIF, video, and audio so the
 // model can attach any media type from a cache path or workspace path.
 func OutputMediaMIME(name string) (string, bool) {

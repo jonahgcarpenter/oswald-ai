@@ -23,19 +23,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// mediaTokenPattern matches MEDIA:/absolute/path tokens in final model text.
+// attachmentTokenPattern matches ATTACHMENT:/absolute/path tokens in final model text.
 // Only absolute paths match; relative paths and bare words are left alone.
-var mediaTokenPattern = regexp.MustCompile(`MEDIA:(/\S+)`)
+var attachmentTokenPattern = regexp.MustCompile(`ATTACHMENT:(/\S+)`)
 
-// fileTokenPattern matches FILE:/absolute/path tokens in final model text.
-// Same absolute-path rule as MEDIA; generic files of any type accepted.
-var fileTokenPattern = regexp.MustCompile(`FILE:(/\S+)`)
-
-// responseTokenPattern matches both delivery directives in textual order so
-// shared attachment caps and dedupe respect the model's ordering.
-var responseTokenPattern = regexp.MustCompile(`(MEDIA|FILE):(/\S+)`)
-
-// collapseStrippedWhitespace tidies text left behind by removed MEDIA tokens
+// collapseStrippedWhitespace tidies text left behind by removed ATTACHMENT tokens
 // without reflowing the model's own paragraphs.
 func collapseStrippedWhitespace(content string) string {
 	collapsed := regexp.MustCompile(`[ \t]{2,}`).ReplaceAllString(content, " ")
@@ -50,57 +42,50 @@ func trimTokenPunctuation(path string) string {
 	return strings.TrimRight(path, `.,;:!?)]}'"`)
 }
 
-// resolveResponseMedia extracts MEDIA:/absolute/path and FILE:/absolute/path
+// resolveResponseAttachments extracts ATTACHMENT:/absolute/path
 // tokens from final model text, resolves each against the sender's unexpired
-// managed image cache first (MEDIA only), then against raw absolute paths
+// managed image and media caches first, then against raw absolute paths
 // inside the profile working directory, and returns stripped text plus
 // deliverable attachments. Tokens are delivery directives, not message
 // content: they never survive into stored history.
 //
 // Cache resolution is confined by imagecache.Resolve to regular, private,
-// unexpired cache images owned by senderID. The CWD fallback resolves raw
+// unexpired cache files owned by senderID. The CWD fallback resolves raw
 // absolute paths under the file groups (protected names sealed, managed
 // cache via the cache resolver) with symlink, secret, and size enforcement:
-// MEDIA additionally requires a still-image signature with matching
-// extension, while FILE accepts any file type via content sniffing with an
-// extension fallback. Paths resolving nowhere fail closed and are stripped
-// text-only. The text-only API gateway
-// strips tokens without attaching. Combined tool plus media attachments stay
+// each path is opened once, then validated as media first
+// (still-image signature with matching extension, or GIF/video/audio via
+// content sniffing with an extension map) with a fallback to generic file
+// delivery via content sniffing with an extension fallback. Paths resolving
+// nowhere fail closed and are stripped text-only. The text-only API gateway
+// strips tokens without attaching. Combined tool plus attachment payloads stay
 // within media.ValidateOutputAttachments; overflow and filename collisions
-// are dropped. Dedupe is shared by absolute path across both directives.
-func (a *Agent) resolveResponseMedia(ctx context.Context, log *config.Logger, gateway, senderID, content string, existing []media.OutputAttachment) (string, []media.OutputAttachment) {
-	ordered := responseTokenPattern.FindAllStringSubmatch(content, -1)
-	stripped := collapseStrippedWhitespace(fileTokenPattern.ReplaceAllString(mediaTokenPattern.ReplaceAllString(content, ""), ""))
+// are dropped. Dedupe is shared by absolute path in textual order.
+func (a *Agent) resolveResponseAttachments(ctx context.Context, log *config.Logger, gateway, senderID, content string, existing []media.OutputAttachment) (string, []media.OutputAttachment) {
+	ordered := attachmentTokenPattern.FindAllStringSubmatch(content, -1)
+	stripped := collapseStrippedWhitespace(attachmentTokenPattern.ReplaceAllString(content, ""))
 	if len(ordered) == 0 || gateway == "openai" || (a.imageCache == nil && a.mediaCache == nil && strings.TrimSpace(a.workspaceRoot) == "") {
 		return stripped, nil
 	}
 	seen := make(map[string]bool, len(ordered))
 	var attached []media.OutputAttachment
 	dropped := 0
-	fileAttached := 0
 	for _, match := range ordered {
-		kind := match[1]
-		path := trimTokenPunctuation(match[2])
+		path := trimTokenPunctuation(match[1])
 		if seen[path] {
 			continue
 		}
 		seen[path] = true
 		var data []byte
 		var mimeType string
-		if kind == "MEDIA" {
-			if a.imageCache != nil {
-				data, mimeType, _ = a.imageCache.Resolve(ctx, senderID, path)
-			}
-			if data == nil && a.mediaCache != nil {
-				data, mimeType, _ = a.mediaCache.Resolve(ctx, senderID, path)
-			}
-			if data == nil && strings.TrimSpace(a.workspaceRoot) != "" {
-				data, mimeType, _ = a.resolveCWDMedia(ctx, path)
-			}
-		} else {
-			if strings.TrimSpace(a.workspaceRoot) != "" {
-				data, mimeType, _ = a.resolveCWDFile(ctx, path)
-			}
+		if a.imageCache != nil {
+			data, mimeType, _ = a.imageCache.Resolve(ctx, senderID, path)
+		}
+		if data == nil && a.mediaCache != nil {
+			data, mimeType, _ = a.mediaCache.Resolve(ctx, senderID, path)
+		}
+		if data == nil && strings.TrimSpace(a.workspaceRoot) != "" {
+			data, mimeType, _ = a.resolveCWDAttachment(ctx, path)
 		}
 		if data == nil {
 			dropped++
@@ -116,45 +101,30 @@ func (a *Agent) resolveResponseMedia(ctx context.Context, log *config.Logger, ga
 			continue
 		}
 		attached = append(attached, candidate)
-		if kind == "FILE" {
-			fileAttached++
-		}
 	}
 	if log != nil {
-		log.Debug("agent.response.media", "resolved delivery tokens from model response", config.F("attached_count", len(attached)), config.F("dropped_count", dropped), config.F("file_attached_count", fileAttached))
+		log.Debug("agent.response.media", "resolved delivery tokens from model response", config.F("attached_count", len(attached)), config.F("dropped_count", dropped))
 	}
 	return stripped, attached
 }
 
-// resolveCWDMedia reads a regular media file (image, GIF, video, or audio) at
-// an absolute path for MEDIA: delivery. Managed cache paths must go through
+// resolveCWDAttachment reads a regular file at an absolute path for
+// ATTACHMENT: delivery. Managed cache paths must go through
 // the image or media cache resolvers (which enforce ownership and expiry);
 // this fallback denies cache siblings except cache/scratch so expiry
 // semantics are preserved, and denies protected names through the shared file
 // groups. Everything else resolves under the same-trust model: system and
-// agent paths (including outside the workspace) may attach, subject to media
-// validation below.
-func (a *Agent) resolveCWDMedia(ctx context.Context, path string) ([]byte, string, error) {
+// agent paths (including outside the workspace) may attach. Media-looking
+// files keep their media MIME via validateCWDMedia; everything else falls
+// back to generic file sniffing, defaulting to application/octet-stream.
+func (a *Agent) resolveCWDAttachment(ctx context.Context, path string) ([]byte, string, error) {
 	data, resolved, err := a.openCWDRegularFile(ctx, path)
 	if err != nil {
 		return nil, "", err
 	}
-	mimeType, err := validateCWDMedia(data, resolved)
-	if err != nil {
-		return nil, "", err
-	}
-	return data, mimeType, nil
-}
-
-// resolveCWDFile reads a regular file of any type at an absolute path for
-// FILE: delivery. It enforces the same confinement as resolveCWDImage
-// (protected names sealed, managed cache via the cache resolver, symlink and
-// size enforcement) but accepts any file type: the MIME type is sniffed from
-// content with an extension fallback, defaulting to
-// application/octet-stream.
-func (a *Agent) resolveCWDFile(ctx context.Context, path string) ([]byte, string, error) {
-	data, resolved, err := a.openCWDRegularFile(ctx, path)
-	if err != nil {
+	if mimeType, err := validateCWDMedia(data, resolved); err == nil {
+		return data, mimeType, nil
+	} else if !errors.Is(err, errUnsupportedMedia) && !errors.Is(err, errUnsupportedImage) {
 		return nil, "", err
 	}
 	mimeType, err := sniffCWDFileMIME(data, resolved)
@@ -165,7 +135,7 @@ func (a *Agent) resolveCWDFile(ctx context.Context, path string) ([]byte, string
 }
 
 // openCWDRegularFile securely opens a regular file under the same-trust
-// model shared by MEDIA and FILE delivery. It denies protected names and
+// model shared by attachment delivery. It denies protected names and
 // managed cache paths (except cache/scratch) before and after symlink
 // resolution, opens with O_NOFOLLOW, and returns at most
 // MaxOutputAttachmentBytes+1 bytes for caller size checks.
@@ -352,7 +322,7 @@ func mediaClass(mimeType string) string {
 	}
 }
 
-// sniffCWDFileMIME returns a transport-valid MIME type for generic FILE
+// sniffCWDFileMIME returns a transport-valid MIME type for generic attachment
 // delivery. Content sniffing wins; when it is generic (octet-stream or
 // text/plain) an extension lookup refines it. The result always parses as
 // type/subtype, defaulting to application/octet-stream.

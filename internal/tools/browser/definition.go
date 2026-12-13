@@ -164,7 +164,7 @@ func GetImagesDefinition() llm.ToolDefinition {
 func VisionDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        VisionName,
-		Description: "Take a screenshot of the current page so you can inspect it visually. Use this when you need to understand what the page looks like - especially for CAPTCHAs, visual verification challenges, complex layouts, or cases where the text snapshot misses important visual information. When the active model has native vision, the screenshot is attached to your context directly and you inspect it on the next turn. Includes a screenshot_path that you can share with the user by including MEDIA:<screenshot_path> in your response. Requires browser_navigate to be called first.",
+		Description: "Take a screenshot of the current page so you can inspect it visually. Use this when you need to understand what the page looks like - especially for CAPTCHAs, visual verification challenges, complex layouts, or cases where the text snapshot misses important visual information. When the active model has native vision, the screenshot is attached to your context directly and you inspect it on the next turn. Includes a screenshot_path that you can share with the user by including ATTACHMENT:<screenshot_path> in your response. Requires browser_navigate to be called first.",
 		Parameters: llm.ToolParameters{
 			Type: "object",
 			Properties: map[string]llm.ToolParameterProperty{
