@@ -34,7 +34,7 @@ func (b *LocalBackend) Navigate(ctx context.Context, profile, rawURL string) (Na
 	pt := sess.transport
 	sess.mu.Unlock()
 	if pt == nil {
-		return NavigateData{}, fmt.Errorf("browser session is not ready")
+		return NavigateData{}, errSessionReady
 	}
 	finalURL, title, err := pt.Navigate(navCtx, canonical)
 	partial := false
@@ -98,7 +98,7 @@ func (b *LocalBackend) Snapshot(ctx context.Context, profile string, full bool) 
 	elements, rendered := b.snapshotLocked(timeoutCtx, sess, pt, full)
 	if rendered == "(snapshot unavailable)" {
 		b.markSuspect(sess)
-		return SnapshotData{}, fmt.Errorf("browser snapshot failed; call browser_navigate again")
+		return SnapshotData{}, errSnapshotFailed
 	}
 	b.touch(sess)
 	if len([]rune(rendered)) <= b.opts.SnapshotThreshold {
@@ -132,7 +132,7 @@ func (b *LocalBackend) Click(ctx context.Context, profile, ref string) (Snapshot
 	count := len(sess.elements)
 	sess.mu.Unlock()
 	if idx < 1 || idx > count {
-		return SnapshotData{}, fmt.Errorf("unknown element ref %q", ref)
+		return SnapshotData{}, fmt.Errorf("unknown element ref %q: %w", ref, errBadRef)
 	}
 	clickJS := fmt.Sprintf(`(() => { const els=[...document.querySelectorAll('a,button,input,select,textarea,[role="button"],[tabindex]')].filter(e=>{ try { const r=e.getBoundingClientRect(); const s=getComputedStyle(e); return s.visibility!=='hidden'&&s.display!=='none'&&(r.width>0||r.height>0); } catch { return false; } }); const e=els[%d]; if(!e) return 'missing'; e.scrollIntoView({block:'center'}); e.click(); return 'ok'; })()`, idx-1)
 	timeoutCtx, cancel := context.WithTimeout(ctx, b.opts.CommandTimeout)
@@ -168,7 +168,7 @@ func (b *LocalBackend) Fill(ctx context.Context, profile, ref, text string) (Sna
 	count := len(sess.elements)
 	sess.mu.Unlock()
 	if idx < 1 || idx > count {
-		return SnapshotData{}, fmt.Errorf("unknown element ref %q", ref)
+		return SnapshotData{}, fmt.Errorf("unknown element ref %q: %w", ref, errBadRef)
 	}
 	encoded, _ := json.Marshal(text)
 	fillJS := fmt.Sprintf(`(() => { const els=[...document.querySelectorAll('input,select,textarea')].concat([...document.querySelectorAll('[role="textbox"]')]); const all=[...document.querySelectorAll('a,button,input,select,textarea,[role="button"],[tabindex]')].filter(e=>{ try { const r=e.getBoundingClientRect(); const s=getComputedStyle(e); return s.visibility!=='hidden'&&s.display!=='none'&&(r.width>0||r.height>0); } catch { return false; } }); const e=all[%d]; if(!e) return 'missing'; e.focus(); const v=%s; if('setRangeText' in e && e.type!=='checkbox' && e.type!=='radio') { try { e.setRangeText(v,0,e.value.length,'end'); } catch { e.value=v; } } else if('value' in e) { e.value=v; } else { e.textContent=v; } e.dispatchEvent(new Event('input',{bubbles:true})); e.dispatchEvent(new Event('change',{bubbles:true})); return 'ok'; })()`, idx-1, string(encoded))
@@ -187,7 +187,7 @@ func (b *LocalBackend) Fill(ctx context.Context, profile, ref, text string) (Sna
 // Scroll moves the viewport half a screen up or down (~500px).
 func (b *LocalBackend) Scroll(ctx context.Context, profile, direction string) (SnapshotData, error) {
 	if direction != "up" && direction != "down" {
-		return SnapshotData{}, fmt.Errorf("direction must be up or down")
+		return SnapshotData{}, errDirection
 	}
 	sess, err := b.existing(profile)
 	if err != nil {
@@ -272,7 +272,7 @@ func pendingList(pt pageTransport) []PendingDialog {
 // then refreshes the snapshot.
 func (b *LocalBackend) RespondToDialog(ctx context.Context, profile, action, promptText, dialogID string) (SnapshotData, error) {
 	if action != "accept" && action != "dismiss" {
-		return SnapshotData{}, fmt.Errorf("action must be accept or dismiss")
+		return SnapshotData{}, errDialogAction
 	}
 	sess, err := b.existing(profile)
 	if err != nil {
@@ -285,7 +285,7 @@ func (b *LocalBackend) RespondToDialog(ctx context.Context, profile, action, pro
 	pt := sess.transport
 	sess.mu.Unlock()
 	if pending, ok := pt.PendingDialog(); ok && dialogID != "" && dialogID != pending.ID {
-		return SnapshotData{}, fmt.Errorf("dialog_id %q not found", dialogID)
+		return SnapshotData{}, fmt.Errorf("dialog_id %q not found: %w", dialogID, errDialogMissing)
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, b.opts.CommandTimeout)
 	defer cancel()
@@ -303,10 +303,10 @@ func (b *LocalBackend) RespondToDialog(ctx context.Context, profile, action, pro
 func (b *LocalBackend) Press(ctx context.Context, profile, key string) (SnapshotData, error) {
 	trimmed := strings.TrimSpace(key)
 	if trimmed == "" {
-		return SnapshotData{}, fmt.Errorf("key must not be empty")
+		return SnapshotData{}, errKeyEmpty
 	}
 	if !allowedKeys[trimmed] && !(utf8.RuneCountInString(trimmed) == 1 && utf8.ValidString(trimmed) && trimmed[0] >= 32) {
-		return SnapshotData{}, fmt.Errorf("unsupported key %q", trimmed)
+		return SnapshotData{}, fmt.Errorf("unsupported key %q: %w", trimmed, errBadKey)
 	}
 	sess, err := b.existing(profile)
 	if err != nil {

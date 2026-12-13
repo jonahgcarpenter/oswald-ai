@@ -49,7 +49,7 @@ func openPage(ctx context.Context, endpointURL string, onLog func(string, string
 		return nil, err
 	}
 	if len(targets) == 0 {
-		return nil, fmt.Errorf("no browser page target at %s", endpointURL)
+		return nil, fmt.Errorf("no browser page target at %s: %w", endpointURL, errNoTarget)
 	}
 	p := &cdpPage{onLog: onLog, onErr: onErr, wsURL: targets[0], debug: endpointURL}
 	conn, err := dialCDP(ctx, targets[0], p.handleEvent)
@@ -177,7 +177,7 @@ func (p *cdpPage) RespondDialog(ctx context.Context, accept bool, promptText str
 	p.mu.Lock()
 	if p.pending == nil {
 		p.mu.Unlock()
-		return fmt.Errorf("no dialog is currently open")
+		return errNoDialog
 	}
 	p.mu.Unlock()
 	params := map[string]interface{}{"accept": accept}
@@ -222,7 +222,7 @@ func (p *cdpPage) Evaluate(ctx context.Context, expression string) (string, erro
 		return "", fmt.Errorf("decode browser result: %w", err)
 	}
 	if envelope.ExceptionDetails != nil {
-		return "", rewriteEvalError(fmt.Errorf("%s", envelope.ExceptionDetails.Text))
+		return "", rewriteEvalError(fmt.Errorf("%s: %w", envelope.ExceptionDetails.Text, errEvalText))
 	}
 	if len(envelope.Result.Value) == 0 {
 		return "", nil

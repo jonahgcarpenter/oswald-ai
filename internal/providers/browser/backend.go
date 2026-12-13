@@ -2,7 +2,6 @@ package browser
 
 import (
 	"context"
-	"fmt"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/browser/launcher"
 	_ "image/png"
 	"os"
@@ -186,7 +185,7 @@ func (b *LocalBackend) existing(profile string) (*browserSession, error) {
 	sess, ok := b.sessions[profile]
 	b.mu.Unlock()
 	if !ok {
-		return nil, fmt.Errorf("browser_navigate must be called first")
+		return nil, errNavRequired
 	}
 	sess.mu.Lock()
 	suspect := sess.suspect
@@ -195,10 +194,10 @@ func (b *LocalBackend) existing(profile string) (*browserSession, error) {
 	sess.mu.Unlock()
 	if suspect || idle > b.opts.InactivityTimeout {
 		b.recycle(profile, sess)
-		return nil, fmt.Errorf("browser session expired; call browser_navigate again")
+		return nil, errSessionExpired
 	}
 	if missing {
-		return nil, fmt.Errorf("browser_navigate must be called first")
+		return nil, errNavRequired
 	}
 	return sess, nil
 }

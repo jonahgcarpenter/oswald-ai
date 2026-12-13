@@ -50,7 +50,7 @@ func NewWorkflow(mode Mode) (*Workflow, error) {
 		nodes["11"] = n("SaveImage", map[string]interface{}{"filename_prefix": "Oswald/SD35-Turbo-edit", "images": link("10", 0)})
 		nodes["12"] = n("ImageScale", map[string]interface{}{"upscale_method": "lanczos", "width": float64(1280), "height": float64(720), "crop": "center", "image": link("4", 0)})
 	default:
-		return nil, fmt.Errorf("unsupported workflow mode %q", mode)
+		return nil, fmt.Errorf("unsupported workflow mode %q: %w", mode, errWorkflowMode)
 	}
 	w := &Workflow{mode: mode, nodes: nodes}
 	if err := w.validate(); err != nil {
@@ -63,7 +63,7 @@ func NewWorkflow(mode Mode) (*Workflow, error) {
 // A nil strength preserves the default denoise; overrides are image-to-image only.
 func (w *Workflow) build(prompt, negativePrompt string, strength *float64, aspect string) (map[string]node, uint32, *float64, error) {
 	if strength != nil && (w.mode != ImageToImage || math.IsNaN(*strength) || math.IsInf(*strength, 0) || *strength < 0.1 || *strength > 0.9) {
-		return nil, 0, nil, fmt.Errorf("strength must be a finite number between 0.1 and 0.9 for image-to-image")
+		return nil, 0, nil, errWorkflowStrength
 	}
 	width, height := float64(0), float64(0)
 	switch aspect {
@@ -74,15 +74,15 @@ func (w *Workflow) build(prompt, negativePrompt string, strength *float64, aspec
 	case "portrait":
 		width, height = 720, 1280
 	default:
-		return nil, 0, nil, fmt.Errorf("unsupported image aspect ratio")
+		return nil, 0, nil, errWorkflowAspect
 	}
 	encoded, err := json.Marshal(w.nodes)
 	if err != nil {
-		return nil, 0, nil, fmt.Errorf("clone ComfyUI workflow")
+		return nil, 0, nil, errWorkflowClone
 	}
 	var nodes map[string]node
 	if err := json.Unmarshal(encoded, &nodes); err != nil {
-		return nil, 0, nil, fmt.Errorf("clone ComfyUI workflow")
+		return nil, 0, nil, errWorkflowClone
 	}
 	seedBytes := [4]byte{}
 	if _, err := rand.Read(seedBytes[:]); err != nil {
@@ -123,7 +123,7 @@ func (w *Workflow) validate() error {
 		dimension = "12"
 		classes["4"], classes[latent], classes[dimension] = "LoadImage", "VAEEncode", "ImageScale"
 	default:
-		return fmt.Errorf("unsupported workflow mode %q", w.mode)
+		return fmt.Errorf("unsupported workflow mode %q: %w", w.mode, errWorkflowMode)
 	}
 	classes[positive], classes[negative], classes[sampling] = "CLIPTextEncode", "CLIPTextEncode", "ModelSamplingSD3"
 	classes[sampler], classes[decoded], classes[output] = "KSampler", "VAEDecode", "SaveImage"
@@ -198,28 +198,28 @@ func (w *Workflow) validate() error {
 func (w *Workflow) requireNode(id, class string) error {
 	n, ok := w.nodes[id]
 	if !ok || n.ClassType != class || n.Inputs == nil {
-		return fmt.Errorf("node %s must be %s with inputs", id, class)
+		return fmt.Errorf("node %s must be %s with inputs: %w", id, class, errWorkflowNode)
 	}
 	return nil
 }
 
 func exactString(inputs map[string]interface{}, key, want string) error {
 	if got, ok := inputs[key].(string); !ok || got != want {
-		return fmt.Errorf("%s must be %q", key, want)
+		return fmt.Errorf("%s must be %q: %w", key, want, errWorkflowField)
 	}
 	return nil
 }
 
 func stringInput(inputs map[string]interface{}, key string) error {
 	if _, ok := inputs[key].(string); !ok {
-		return fmt.Errorf("%s must be a string", key)
+		return fmt.Errorf("%s must be a string: %w", key, errWorkflowField)
 	}
 	return nil
 }
 
 func exactNumber(inputs map[string]interface{}, key string, want float64) error {
 	if got, ok := inputs[key].(float64); !ok || got != want {
-		return fmt.Errorf("%s must be %v", key, want)
+		return fmt.Errorf("%s must be %v: %w", key, want, errWorkflowField)
 	}
 	return nil
 }
@@ -227,7 +227,7 @@ func exactNumber(inputs map[string]interface{}, key string, want float64) error 
 func boundedNumber(inputs map[string]interface{}, key string, minimum, maximum float64) error {
 	got, ok := inputs[key].(float64)
 	if !ok || math.IsNaN(got) || math.IsInf(got, 0) || got < minimum || got > maximum {
-		return fmt.Errorf("%s must be between %v and %v", key, minimum, maximum)
+		return fmt.Errorf("%s must be between %v and %v: %w", key, minimum, maximum, errWorkflowField)
 	}
 	return nil
 }
@@ -242,10 +242,10 @@ func dimensions(inputs map[string]interface{}) error {
 	width := int(inputs["width"].(float64))
 	height := int(inputs["height"].(float64))
 	if width%16 != 0 || height%16 != 0 {
-		return fmt.Errorf("dimensions must be multiples of 16")
+		return errWorkflowDims
 	}
 	if width*height > 1024*1024 {
-		return fmt.Errorf("dimensions exceed the generation pixel limit")
+		return errWorkflowPixels
 	}
 	return nil
 }
@@ -279,7 +279,7 @@ type connectionCheck struct {
 func validateConnections(checks []connectionCheck) error {
 	for _, check := range checks {
 		if !reflect.DeepEqual(check.inputs[check.key], []interface{}{check.nodeID, check.output}) {
-			return fmt.Errorf("%s connection is invalid", check.key)
+			return fmt.Errorf("%s connection is invalid: %w", check.key, errWorkflowConn)
 		}
 	}
 	return nil
@@ -291,7 +291,7 @@ func boundedInteger(inputs map[string]interface{}, key string, minimum, maximum 
 	}
 	value := inputs[key].(float64)
 	if value != float64(int64(value)) {
-		return fmt.Errorf("%s must be an integer", key)
+		return fmt.Errorf("%s must be an integer: %w", key, errWorkflowField)
 	}
 	return nil
 }

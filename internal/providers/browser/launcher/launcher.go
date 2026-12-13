@@ -65,11 +65,11 @@ func FindChromium(launchCommand string) (string, []string, error) {
 	if strings.TrimSpace(launchCommand) != "" {
 		fields := strings.Fields(launchCommand)
 		if len(fields) == 0 {
-			return "", nil, fmt.Errorf("invalid browser launch command")
+			return "", nil, errLaunchCmd
 		}
 		if _, err := exec.LookPath(fields[0]); err != nil {
 			if _, statErr := os.Stat(fields[0]); statErr != nil {
-				return "", nil, fmt.Errorf("browser unavailable: launch command %q not found", fields[0])
+				return "", nil, fmt.Errorf("browser unavailable: launch command %q not found: %w", fields[0], errCmdNotFound)
 			}
 		}
 		return fields[0], fields[1:], nil
@@ -79,7 +79,7 @@ func FindChromium(launchCommand string) (string, []string, error) {
 			return path, nil, nil
 		}
 	}
-	return "", nil, fmt.Errorf("browser unavailable: no Chromium found (tried chromium, chromium-browser, google-chrome); install Chromium or set tools.browser.launch_command")
+	return "", nil, errNoChromium
 }
 
 // LaunchChromium starts headless Chromium with a private user-data dir and a
@@ -133,7 +133,7 @@ func waitForEndpoint(ctx context.Context, endpoint string, cmd *exec.Cmd) error 
 			return err
 		}
 		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-			return fmt.Errorf("browser exited during startup (missing system libraries? install the Chromium headless-shell dependencies)")
+			return errStartupExit
 		}
 		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		targets, err := ListTargets(reqCtx, endpoint)
@@ -147,7 +147,7 @@ func waitForEndpoint(ctx context.Context, endpoint string, cmd *exec.Cmd) error 
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	return fmt.Errorf("browser debugger did not respond at %s", endpoint)
+	return fmt.Errorf("browser debugger did not respond at %s: %w", endpoint, errNoDebugger)
 }
 
 func freePort() (int, error) {
@@ -185,7 +185,7 @@ func sessionDir(profileRoot string) (string, error) {
 			return "", fmt.Errorf("create browser profile dir: %w", err)
 		}
 	}
-	return "", fmt.Errorf("create browser profile dir: too many collisions")
+	return "", errProfileCollide
 }
 
 // SweepStaleProfiles removes orphaned Chromium user-data dirs under
