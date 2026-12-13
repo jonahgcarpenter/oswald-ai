@@ -3,7 +3,6 @@ package execcode
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,7 +31,7 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 			return governance.Result{}, err
 		}
 		if ws == nil || ws.Root() == "" {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		if _, ok := requestctx.PrincipalFromContext(ctx); !ok {
 			return governance.Result{}, errAuthRequired
@@ -62,7 +61,7 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 		}
 		scratch, serr := ws.EnsureScratch()
 		if serr != nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		if reset {
 			_ = os.RemoveAll(filepath.Join(scratch, "__pycache__"))
@@ -73,17 +72,17 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 		}
 		tmp, err := os.CreateTemp(scratch, "execute-*.py")
 		if err != nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		name := tmp.Name()
 		defer os.Remove(name)
 		if _, err := tmp.WriteString(code); err != nil {
 			tmp.Close()
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		tmp.Close()
 		if err := os.Chmod(name, 0600); err != nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		runCtx, cancel := context.WithTimeout(ctx, secondsToDuration(executeCodeTimeoutSecs))
 		defer cancel()

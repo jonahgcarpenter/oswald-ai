@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -550,7 +549,7 @@ func vaultRemoveHandler(deps Deps) registry.Handler {
 		handle, ok := stringArg(args, "handle")
 		if !ok || strings.TrimSpace(handle) == "" {
 			completed("rejected", "rejected", 0)
-			return governance.Result{}, errors.New("handle must be an exact vault handle from browser_vault_list")
+			return governance.Result{}, errBadHandle
 		}
 		if _, err := profileFromContext(ctx); err != nil {
 			completed("rejected", "rejected", 0)
