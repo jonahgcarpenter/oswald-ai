@@ -121,9 +121,9 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 			log.Server("plugin.node").Warn("plugin.node.install_failed", "plugin node install failed", config.F("plugin", key), config.F("reason_code", reason), config.ErrorField(err))
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("plugin node install timed out")
+			return errNodeTimeout
 		}
-		return fmt.Errorf("plugin node install failed")
+		return errNodeFailed
 	}
 	if log != nil {
 		log.Server("plugin.node").Debug("plugin.node.installed", "installed plugin node dependencies", config.F("plugin", key))
@@ -186,9 +186,9 @@ func InstallNodeLockfile(ctx context.Context, profileRoot, key, dir string, log 
 			log.Server("plugin.node").Warn("plugin.node.install_failed", "plugin node install failed", config.F("plugin", key), config.F("reason_code", reason), config.ErrorField(err))
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("plugin node install timed out")
+			return errNodeTimeout
 		}
-		return fmt.Errorf("plugin node install failed")
+		return errNodeFailed
 	}
 	if log != nil {
 		log.Server("plugin.node").Debug("plugin.node.installed", "installed plugin node dependencies", config.F("plugin", key))

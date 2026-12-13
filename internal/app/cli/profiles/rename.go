@@ -94,7 +94,7 @@ func refuseRoutedProfile(root, name string, stderr io.Writer) error {
 			label = route.Platform
 		}
 		fmt.Fprintf(stderr, "warning: gateway route %q (%s) targets %q; remove its gateway.profile_routes entry from config.yaml first, rename, then re-add it for the new name\n", label, route.Platform, name)
-		return fmt.Errorf("profile %q is still routed", name)
+		return fmt.Errorf("profile %q is still routed: %w", name, errRenameRouted)
 	}
 	return nil
 }

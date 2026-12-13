@@ -194,7 +194,7 @@ func ValidateMCPServers(servers []string) error {
 	}
 	for _, name := range servers {
 		if name == "soul" || !mcpServerNameRule.MatchString(name) {
-			return fmt.Errorf("unknown MCP server %q", name)
+			return fmt.Errorf("unknown MCP server %q: %w", name, errUnknownMCPServer)
 		}
 	}
 	return nil
@@ -380,7 +380,7 @@ func (s *Store) loadJobs() ([]Job, error) {
 			return nil, fmt.Errorf("jobs.json needs manual update (entry %d unsupported): %w", i, err)
 		}
 		if strings.TrimSpace(job.ID) == "" || strings.TrimSpace(job.Schedule.Kind) == "" {
-			return nil, fmt.Errorf("jobs.json needs manual update (entry %d unsupported): missing id or schedule", i)
+			return nil, fmt.Errorf("jobs.json needs manual update (entry %d unsupported): missing id or schedule: %w", i, errEntryShape)
 		}
 		jobs = append(jobs, job)
 	}

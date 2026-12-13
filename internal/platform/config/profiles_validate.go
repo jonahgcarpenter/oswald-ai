@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"gopkg.in/yaml.v3"
 	"net"
 	"net/url"
@@ -921,7 +920,7 @@ func NormalizeGatewayIdentifier(platform, value string) (string, error) {
 			}
 		}
 	default:
-		return "", fmt.Errorf("unsupported identity platform")
+		return "", errIdentityPlatform
 	}
 	return value, nil
 }

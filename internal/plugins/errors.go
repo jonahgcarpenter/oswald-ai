@@ -78,4 +78,6 @@ var (
 	errFileLimit        = config.NewCodedError("plugins_file_limit", "plugin file exceeds size limit")
 	errFetchTimeout     = config.NewCodedError("plugins_fetch_timeout", "plugin fetch timed out")
 	errSubdir           = config.NewCodedError("plugins_subdir", "invalid plugin subdirectory")
+	errNodeTimeout      = config.NewCodedError("plugins_node_timeout", "plugin node install timed out")
+	errNodeFailed       = config.NewCodedError("plugins_node_failed", "plugin node install failed")
 )

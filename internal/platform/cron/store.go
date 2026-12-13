@@ -175,7 +175,7 @@ func (s *Store) validate(r *Runner, job *Job) error {
 			}
 		}
 		if !ok {
-			return fmt.Errorf("unknown toolset %q", toolset)
+			return fmt.Errorf("unknown toolset %q: %w", toolset, errUnknownToolset)
 		}
 	}
 	if len(job.Skills) > 32 {
@@ -244,7 +244,7 @@ func (s *Store) Resolve(ref string) (Job, error) {
 		return matches[0], nil
 	}
 	if len(matches) > 1 {
-		return Job{}, fmt.Errorf("ambiguous job name %q (%d matches)", ref, len(matches))
+		return Job{}, fmt.Errorf("ambiguous job name %q (%d matches): %w", ref, len(matches), errAmbiguousJob)
 	}
 	return Job{}, errUnknownJob
 }

@@ -812,7 +812,7 @@ func RemoveInstall(profileRoot, key string, full bool) error {
 	if full {
 		dir := filepath.Join(ProfilePluginsDir(profileRoot), filepath.FromSlash(key))
 		if _, err := os.Lstat(dir); err != nil {
-			return fmt.Errorf("unknown plugin %q", key)
+			return fmt.Errorf("unknown plugin %q: %w", key, errUnknownPlugin)
 		}
 		if err := os.RemoveAll(dir); err != nil {
 			return err
@@ -822,7 +822,7 @@ func RemoveInstall(profileRoot, key string, full bool) error {
 	}
 	dir := PluginCodeDir(profileRoot, key)
 	if _, err := os.Lstat(dir); err != nil {
-		return fmt.Errorf("unknown plugin %q", key)
+		return fmt.Errorf("unknown plugin %q: %w", key, errUnknownPlugin)
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return err

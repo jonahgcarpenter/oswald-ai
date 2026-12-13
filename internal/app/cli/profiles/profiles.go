@@ -135,7 +135,7 @@ func assertDirectoryChain(path string) error {
 			return err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is not a safe directory", current)
+			return fmt.Errorf("%s is not a safe directory: %w", current, errNotSafeDir)
 		}
 	}
 	return nil

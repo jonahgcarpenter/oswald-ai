@@ -67,4 +67,8 @@ var (
 	errDeliverGUID        = config.NewCodedError("cron_deliver_guid", "deliver chat_id is not a chat GUID")
 	errDeliverUserFormat  = config.NewCodedError("cron_deliver_user_format", "deliver user_id is not a phone number or Apple ID email")
 	errDeliverUserMember  = config.NewCodedError("cron_deliver_user_member", "deliver user_id is not a participant of the group")
+	errUnknownToolset     = config.NewCodedError("cron_toolset_unknown", "unknown toolset")
+	errAmbiguousJob       = config.NewCodedError("cron_job_ambiguous", "ambiguous job name")
+	errUnknownMCPServer   = config.NewCodedError("cron_mcp_unknown", "unknown MCP server")
+	errEntryShape         = config.NewCodedError("cron_entry_shape", "jobs.json entry is missing id or schedule")
 )

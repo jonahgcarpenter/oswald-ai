@@ -45,12 +45,12 @@ func ConfigPathForProfile(root, profile string) (string, error) {
 		return filepath.Join(abs, "config.yaml"), nil
 	}
 	if !ValidProfileName(profile) {
-		return "", fmt.Errorf("invalid profile name %q", profile)
+		return "", fmt.Errorf("invalid profile name %q: %w", profile, errProfileName)
 	}
 	dir := filepath.Join(abs, "profiles", profile)
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("unknown profile %q", profile)
+		return "", fmt.Errorf("unknown profile %q: %w", profile, errUnknownProfile)
 	}
 	return filepath.Join(dir, "config.yaml"), nil
 }
@@ -65,12 +65,12 @@ func EnvPathForProfile(root, profile string) (string, error) {
 		return filepath.Join(abs, ".env"), nil
 	}
 	if !ValidProfileName(profile) {
-		return "", fmt.Errorf("invalid profile name %q", profile)
+		return "", fmt.Errorf("invalid profile name %q: %w", profile, errProfileName)
 	}
 	dir := filepath.Join(abs, "profiles", profile)
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("unknown profile %q", profile)
+		return "", fmt.Errorf("unknown profile %q: %w", profile, errUnknownProfile)
 	}
 	return filepath.Join(dir, ".env"), nil
 }
@@ -243,7 +243,7 @@ func ListEnvNames(envPath string) ([]string, error) {
 // SetEnvValue validates and atomically writes one dotenv variable.
 func SetEnvValue(root, profile, name, value string) error {
 	if !envNameRE.MatchString(name) {
-		return fmt.Errorf("invalid variable name %q", name)
+		return fmt.Errorf("invalid variable name %q: %w", name, errVariableName)
 	}
 	envPath, err := EnvPathForProfile(root, profile)
 	if err != nil {
@@ -275,7 +275,7 @@ func SetEnvValue(root, profile, name, value string) error {
 // UnsetEnvValue removes one dotenv variable with the same safe semantics.
 func UnsetEnvValue(root, profile, name string) error {
 	if !envNameRE.MatchString(name) {
-		return fmt.Errorf("invalid variable name %q", name)
+		return fmt.Errorf("invalid variable name %q: %w", name, errVariableName)
 	}
 	envPath, err := EnvPathForProfile(root, profile)
 	if err != nil {
@@ -286,7 +286,7 @@ func UnsetEnvValue(root, profile, name string) error {
 		return err
 	}
 	if _, ok := values[name]; !ok {
-		return fmt.Errorf("unknown variable %q", name)
+		return fmt.Errorf("unknown variable %q: %w", name, errUnknownVariable)
 	}
 	delete(values, name)
 	candidate, err := godotenv.Marshal(values)
@@ -499,11 +499,11 @@ func navigateManaged(node *yaml.Node, segments []string) (*yaml.Node, error) {
 	current := node
 	for _, segment := range segments {
 		if current == nil || current.Kind != yaml.MappingNode {
-			return nil, fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+			return nil, fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 		}
 		next := mappingManagedChild(current, segment)
 		if next == nil {
-			return nil, fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+			return nil, fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 		}
 		current = next
 	}
@@ -512,7 +512,7 @@ func navigateManaged(node *yaml.Node, segments []string) (*yaml.Node, error) {
 
 func assignManaged(node *yaml.Node, segments []string, value *yaml.Node) error {
 	if node.Kind != yaml.MappingNode {
-		return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+		return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 	}
 	current := node
 	for _, segment := range segments[:len(segments)-1] {
@@ -522,7 +522,7 @@ func assignManaged(node *yaml.Node, segments []string, value *yaml.Node) error {
 			next = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 			current.Content = append(current.Content, key, next)
 		} else if next.Kind != yaml.MappingNode {
-			return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+			return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 		}
 		current = next
 	}
@@ -540,7 +540,7 @@ func assignManaged(node *yaml.Node, segments []string, value *yaml.Node) error {
 
 func removeManaged(node *yaml.Node, segments []string) error {
 	if node.Kind != yaml.MappingNode {
-		return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+		return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 	}
 	if len(segments) == 1 {
 		for i := 0; i+1 < len(node.Content); i += 2 {
@@ -549,14 +549,14 @@ func removeManaged(node *yaml.Node, segments []string) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+		return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 	}
 	current, err := navigateManaged(node, segments[:len(segments)-1])
 	if err != nil {
 		return err
 	}
 	if current.Kind != yaml.MappingNode {
-		return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+		return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 	}
 	leaf := segments[len(segments)-1]
 	for i := 0; i+1 < len(current.Content); i += 2 {
@@ -565,7 +565,7 @@ func removeManaged(node *yaml.Node, segments []string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+	return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 }
 
 func mappingManagedChild(node *yaml.Node, key string) *yaml.Node {

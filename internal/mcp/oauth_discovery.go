@@ -293,7 +293,7 @@ func fetchOAuthMetadata(ctx context.Context, client *http.Client, endpoint strin
 		return false, errMetaLimit
 	}
 	if err := json.Unmarshal(data, target); err != nil {
-		return false, fmt.Errorf("OAuth metadata JSON is invalid")
+		return false, errMetaJSON
 	}
 	return true, nil
 }
@@ -330,11 +330,11 @@ func fetchAuthorizationMetadata(ctx context.Context, client *http.Client, issuer
 				// Keep the advertised identifier for credential binding.
 				document.Issuer = keep
 			} else {
-				return nil, "", fmt.Errorf("OAuth metadata issuer mismatch (advertised %q, document %q)", issuer, document.Issuer)
+				return nil, "", fmt.Errorf("OAuth metadata issuer mismatch (advertised %q, document %q): %w", issuer, document.Issuer, errMetaIssuerMismatch)
 			}
 		}
 		if document.AuthorizationEndpoint != "" && !s256Advertised(document.CodeChallengeMethodsSupported) {
-			return nil, "", fmt.Errorf("OAuth authorization server does not support S256 PKCE (advertised code_challenge_methods %q)", strings.Join(document.CodeChallengeMethodsSupported, " "))
+			return nil, "", fmt.Errorf("OAuth authorization server does not support S256 PKCE (advertised code_challenge_methods %q): %w", strings.Join(document.CodeChallengeMethodsSupported, " "), errNoS256)
 		}
 		for _, endpoint := range []string{document.AuthorizationEndpoint, document.TokenEndpoint, document.RegistrationEndpoint, document.DeviceEndpoint} {
 			if endpoint != "" {
@@ -344,7 +344,7 @@ func fetchAuthorizationMetadata(ctx context.Context, client *http.Client, issuer
 			}
 		}
 		if document.TokenEndpoint == "" {
-			return nil, "", fmt.Errorf("OAuth token endpoint is missing")
+			return nil, "", errTokenEndpoint
 		}
 		return &document.AuthServerMeta, document.DeviceEndpoint, nil
 	}
@@ -420,7 +420,7 @@ func s256Advertised(methods []string) bool {
 func validateOAuthURL(raw string, issuer bool) error {
 	parsed, err := url.Parse(raw)
 	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" || (issuer && parsed.RawQuery != "") {
-		return fmt.Errorf("OAuth URL is invalid")
+		return errOAuthURLInvalid
 	}
 	return nil
 }
@@ -430,7 +430,7 @@ func validateOAuthURL(raw string, issuer bool) error {
 // then CIMD with a loopback client ID unless a refusal was recorded.
 func resolveOAuthClient(ctx context.Context, oauth *OAuthConfig, store *tokenStore, meta *serverMetadata, redirectURI string) (*resolvedOAuthClient, error) {
 	if oauth == nil || meta == nil || strings.TrimSpace(redirectURI) == "" {
-		return nil, fmt.Errorf("OAuth client cannot be resolved")
+		return nil, errClientUnresolved
 	}
 	style := selectAuthStyle(meta.TokenEndpointAuthMethods, strings.TrimSpace(oauth.ClientSecret) != "")
 	if strings.TrimSpace(oauth.ClientID) != "" {
@@ -460,17 +460,17 @@ func resolveOAuthClient(ctx context.Context, oauth *OAuthConfig, store *tokenSto
 }
 
 // errNoCIMD signals the caller to register dynamically and retry.
-var errNoCIMD = fmt.Errorf("server requires dynamic client registration")
+var errNoCIMD = errDynRegRequired
 
 // loopbackClientID derives the CIMD-style public client identifier (scheme
 // plus host, no path) from a loopback redirect URI.
 func loopbackClientID(redirectURI string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(redirectURI))
 	if err != nil || parsed.Host == "" {
-		return "", fmt.Errorf("redirect URI is invalid")
+		return "", errRedirectURI
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "", fmt.Errorf("redirect URI is invalid")
+		return "", errRedirectURI
 	}
 	return parsed.Scheme + "://" + parsed.Host, nil
 }
@@ -514,7 +514,7 @@ func selectAuthStyle(supported []string, hasSecret bool) oauth2.AuthStyle {
 // performDCR registers a native loopback client and persists the credential.
 func performDCR(ctx context.Context, store *tokenStore, meta *serverMetadata, redirectURI string, scopes []string) (*resolvedOAuthClient, error) {
 	if strings.TrimSpace(meta.RegistrationEndpoint) == "" {
-		return nil, fmt.Errorf("server supports neither client metadata documents nor dynamic registration")
+		return nil, errNoClientDocs
 	}
 	registration, err := oauthex.RegisterClient(ctx, meta.RegistrationEndpoint, &oauthex.ClientRegistrationMetadata{
 		RedirectURIs:            []string{redirectURI},
