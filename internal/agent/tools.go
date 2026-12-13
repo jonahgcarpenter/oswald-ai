@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -171,7 +170,7 @@ func (a *Agent) toolsForStatelessRequest(base offeredToolCatalog, clientTools []
 		return offeredToolCatalog{Policies: make(map[string]governance.ToolPolicy)}, nil
 	case "required":
 		if len(clientOnly.Tools) == 0 {
-			return offeredToolCatalog{}, errors.New("no_tools_available")
+			return offeredToolCatalog{}, errNoToolsAvailable
 		}
 		return clientOnly, nil
 	case "named":
@@ -182,10 +181,10 @@ func (a *Agent) toolsForStatelessRequest(base offeredToolCatalog, clientTools []
 				return filtered, nil
 			}
 		}
-		return offeredToolCatalog{}, errors.New("named_tool_missing")
+		return offeredToolCatalog{}, errNamedToolMissing
 	case "allowed":
 		if len(choice.Allowed) == 0 {
-			return offeredToolCatalog{}, errors.New("named_tool_missing")
+			return offeredToolCatalog{}, errNamedToolMissing
 		}
 		allowed := make(map[string]bool, len(choice.Allowed))
 		for _, name := range choice.Allowed {
@@ -201,11 +200,11 @@ func (a *Agent) toolsForStatelessRequest(base offeredToolCatalog, clientTools []
 			filtered.Policies[name] = merged.Policies[name]
 		}
 		if len(filtered.Tools) != len(choice.Allowed) {
-			return offeredToolCatalog{}, errors.New("named_tool_missing")
+			return offeredToolCatalog{}, errNamedToolMissing
 		}
 		return filtered, nil
 	default:
-		return offeredToolCatalog{}, errors.New("named_tool_missing")
+		return offeredToolCatalog{}, errNamedToolMissing
 	}
 }
 

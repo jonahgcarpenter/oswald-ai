@@ -124,7 +124,7 @@ func (a *Agent) resolveCWDAttachment(ctx context.Context, path string) ([]byte, 
 	}
 	if mimeType, err := validateCWDMedia(data, resolved); err == nil {
 		return data, mimeType, nil
-	} else if !errors.Is(err, errUnsupportedMedia) && !errors.Is(err, errUnsupportedImage) {
+	} else if !errors.Is(err, errAttachmentMediaType) && !errors.Is(err, errAttachmentImageType) {
 		return nil, "", err
 	}
 	mimeType, err := sniffCWDFileMIME(data, resolved)
@@ -142,51 +142,51 @@ func (a *Agent) resolveCWDAttachment(ctx context.Context, path string) ([]byte, 
 func (a *Agent) openCWDRegularFile(ctx context.Context, path string) ([]byte, string, error) {
 	root := strings.TrimSpace(a.workspaceRoot)
 	if root == "" {
-		return nil, "", errNoWorkspace
+		return nil, "", errAttachmentNoWorkspace
 	}
 	if !filepath.IsAbs(path) {
-		return nil, "", errOutsideWorkspace
+		return nil, "", errAttachmentOutsideWorkspace
 	}
 	clean := filepath.Clean(path)
 	if workspace.Classify(clean, root) == workspace.GroupProtected {
-		return nil, "", errDeniedWorkspacePath
+		return nil, "", errAttachmentDeniedPath
 	}
 	if inManagedCache(clean, root) {
-		return nil, "", errDeniedWorkspacePath
+		return nil, "", errAttachmentDeniedPath
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
 	resolved, err := filepath.EvalSymlinks(clean)
 	if err != nil {
-		return nil, "", errOutsideWorkspace
+		return nil, "", errAttachmentOutsideWorkspace
 	}
 	resolved = filepath.Clean(resolved)
 	if workspace.Classify(resolved, root) == workspace.GroupProtected {
-		return nil, "", errDeniedWorkspacePath
+		return nil, "", errAttachmentDeniedPath
 	}
 	if inManagedCache(resolved, root) {
-		return nil, "", errDeniedWorkspacePath
+		return nil, "", errAttachmentDeniedPath
 	}
 	if info, err := os.Lstat(resolved); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, "", errOutsideWorkspace
+		return nil, "", errAttachmentOutsideWorkspace
 	}
 	fd, err := unix.Open(resolved, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return nil, "", errOutsideWorkspace
+		return nil, "", errAttachmentOutsideWorkspace
 	}
 	f := os.NewFile(uintptr(fd), resolved)
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return nil, "", errOutsideWorkspace
+		return nil, "", errAttachmentOutsideWorkspace
 	}
 	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > media.MaxOutputAttachmentBytes {
 		f.Close()
 		if info.Size() == 0 || info.Size() > media.MaxOutputAttachmentBytes {
-			return nil, "", errFileOutOfBounds
+			return nil, "", errAttachmentFileBounds
 		}
-		return nil, "", errOutsideWorkspace
+		return nil, "", errAttachmentOutsideWorkspace
 	}
 	if err := ctx.Err(); err != nil {
 		f.Close()
@@ -195,24 +195,13 @@ func (a *Agent) openCWDRegularFile(ctx context.Context, path string) ([]byte, st
 	data, err := readLimited(f, media.MaxOutputAttachmentBytes+1)
 	f.Close()
 	if err != nil {
-		return nil, "", errOutsideWorkspace
+		return nil, "", errAttachmentOutsideWorkspace
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
 	return data, resolved, nil
 }
-
-var (
-	errNoWorkspace         = errors.New("workspace is unavailable")
-	errOutsideWorkspace    = errors.New("path escapes the working directory")
-	errDeniedWorkspacePath = errors.New("path is not accessible")
-	errImageOutOfBounds    = errors.New("image size out of bounds")
-	errMediaOutOfBounds    = errors.New("media size out of bounds")
-	errUnsupportedMedia    = errors.New("unsupported media signature")
-	errFileOutOfBounds     = errors.New("file size out of bounds")
-	errUnsupportedImage    = errors.New("unsupported image signature")
-)
 
 // inManagedCache reports workspace cache paths that must resolve through the
 // managed image cache (ownership and expiry) instead of the raw CWD
@@ -242,7 +231,7 @@ func readLimited(f *os.File, limit int64) ([]byte, error) {
 // extension to match the detected content, case-insensitively.
 func validateCWDImage(data []byte, path string) (string, error) {
 	if len(data) == 0 || len(data) > media.MaxOutputAttachmentBytes {
-		return "", errImageOutOfBounds
+		return "", errAttachmentImageBounds
 	}
 	mimeType := http.DetectContentType(data)
 	ext := ""
@@ -256,21 +245,21 @@ func validateCWDImage(data []byte, path string) (string, error) {
 	case "image/webp":
 		ext = ".webp"
 	default:
-		return "", errUnsupportedImage
+		return "", errAttachmentImageType
 	}
 	fileExt := strings.ToLower(filepath.Ext(path))
 	if fileExt == ".jpeg" {
 		fileExt = ".jpg"
 	}
 	if fileExt != ext {
-		return "", errUnsupportedImage
+		return "", errAttachmentImageType
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 8192 || cfg.Height > 8192 {
-		return "", errUnsupportedImage
+		return "", errAttachmentImageType
 	}
 	if format != map[string]string{".png": "png", ".jpg": "jpeg", ".gif": "gif", ".webp": "webp"}[ext] {
-		return "", errUnsupportedImage
+		return "", errAttachmentImageType
 	}
 	return mimeType, nil
 }
@@ -281,7 +270,7 @@ func validateCWDImage(data []byte, path string) (string, error) {
 // A sniffed media class must agree with the extension class.
 func validateCWDMedia(data []byte, path string) (string, error) {
 	if len(data) == 0 || len(data) > media.MaxOutputAttachmentBytes {
-		return "", errMediaOutOfBounds
+		return "", errAttachmentMediaBounds
 	}
 	sniffed := http.DetectContentType(data)
 	switch sniffed {
@@ -290,21 +279,21 @@ func validateCWDMedia(data []byte, path string) (string, error) {
 	}
 	byExt, ok := media.OutputMediaMIME(path)
 	if !ok {
-		return "", errUnsupportedMedia
+		return "", errAttachmentMediaType
 	}
 	class := mediaClass(byExt)
 	sniffedClass := mediaClass(sniffed)
 	if class == "image" {
 		// Images must sniff as an image; an extension alone never suffices.
 		if sniffedClass != "image" {
-			return "", errUnsupportedMedia
+			return "", errAttachmentMediaType
 		}
 		return byExt, nil
 	}
 	// Video/audio sniffing is unreliable (mp3 without ID3, mkv), so a generic
 	// sniff trusts the extension while a recognized class must agree.
 	if sniffedClass != "" && sniffedClass != class {
-		return "", errUnsupportedMedia
+		return "", errAttachmentMediaType
 	}
 	return byExt, nil
 }
@@ -328,7 +317,7 @@ func mediaClass(mimeType string) string {
 // type/subtype, defaulting to application/octet-stream.
 func sniffCWDFileMIME(data []byte, path string) (string, error) {
 	if len(data) == 0 || len(data) > media.MaxOutputAttachmentBytes {
-		return "", errFileOutOfBounds
+		return "", errAttachmentFileBounds
 	}
 	sniffed := http.DetectContentType(data)
 	if sniffed == "application/octet-stream" || strings.HasPrefix(sniffed, "text/plain") {

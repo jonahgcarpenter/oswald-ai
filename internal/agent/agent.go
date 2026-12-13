@@ -95,7 +95,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	var degradations []LinkDegradation
 	if request.ModelOverride != nil {
 		if a.router == nil {
-			return nil, errors.New("explicit model override is unavailable")
+			return nil, errExplicitOverrideUnavailable
 		}
 		resolved, err := a.router.ResolveExplicit(request.ModelOverride.Provider, request.ModelOverride.Model)
 		if err != nil {
@@ -389,7 +389,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				config.F("mode", request.ClientToolChoice.Mode),
 				config.ErrorField(choiceErr))
 			errCode := "named_tool_missing"
-			if choiceErr.Error() == "no_tools_available" {
+			if errors.Is(choiceErr, errNoToolsAvailable) {
 				errCode = "no_tools_available"
 			}
 			return &Response{Kind: "invalid_tool_choice", Model: target.Model, ToolChoiceError: errCode}, nil

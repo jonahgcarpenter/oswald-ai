@@ -24,10 +24,7 @@ var listingCacheTTL = 60 * time.Second
 
 // ErrProviderUnknown reports a provider name that is not configured in the
 // current view's endpoint map.
-var ErrProviderUnknown = errors.New("provider is not configured")
-
-// errModelsListUnavailable is returned when no listing seam was wired.
-var errModelsListUnavailable = errors.New("models list unavailable")
+var ErrProviderUnknown = config.NewCodedError("agent_provider_unknown", "provider is not configured")
 
 // Target is the resolved model routing for one turn: consumed once at turn
 // start and never re-read, so an in-flight turn finishes on it even if pins,
@@ -415,10 +412,10 @@ func (r *ModelRouter) ResolveExplicit(provider, model string) (Target, error) {
 	provider = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(provider), "custom:"))
 	model = strings.TrimSpace(model)
 	if r == nil {
-		return Target{}, errors.New("model router is unavailable")
+		return Target{}, errRouterUnavailable
 	}
 	if provider == "" || model == "" {
-		return Target{}, errors.New("explicit model reference is invalid")
+		return Target{}, errModelReferenceInvalid
 	}
 	view := r.snapshot()
 	endpoint, ok := view.Endpoints[provider]
