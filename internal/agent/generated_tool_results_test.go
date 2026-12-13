@@ -100,12 +100,12 @@ func TestGeneratedToolResultPreviewAndRetryCachesOriginalWithoutDelivery(t *test
 			t.Fatal("generated tool result logged private data")
 		}
 	}
-	chat.responses = []*llm.ChatResponse{{Message: llm.ChatMessage{Role: "assistant", Content: "Here it is MEDIA:" + path}}}
+	chat.responses = []*llm.ChatResponse{{Message: llm.ChatMessage{Role: "assistant", Content: "Here it is ATTACHMENT:" + path}}}
 	delivered, err := processAgent(a, "generated-media", "discord", "session", "user-1", "User", "Send it", nil, nil)
 	if err != nil || delivered == nil || len(delivered.Attachments) != 1 || !bytes.Equal(delivered.Attachments[0].Data, data) {
-		t.Fatalf("MEDIA token did not deliver the cached original: err=%v", err)
+		t.Fatalf("ATTACHMENT token did not deliver the cached original: err=%v", err)
 	}
-	if strings.Contains(delivered.Response, "MEDIA:") {
+	if strings.Contains(delivered.Response, "ATTACHMENT:") {
 		t.Fatalf("token leaked into response: %q", delivered.Response)
 	}
 }

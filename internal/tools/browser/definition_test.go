@@ -62,8 +62,8 @@ func TestDefinitionsMatchContract(t *testing.T) {
 	if !strings.Contains(SnapshotDefinition().Description, "read_file") {
 		t.Fatal("snapshot description must name the read_file paging path")
 	}
-	if !strings.Contains(VisionDefinition().Description, "MEDIA:<screenshot_path>") {
-		t.Fatal("vision description must document MEDIA sharing")
+	if !strings.Contains(VisionDefinition().Description, "ATTACHMENT:<screenshot_path>") {
+		t.Fatal("vision description must document ATTACHMENT sharing")
 	}
 }
 

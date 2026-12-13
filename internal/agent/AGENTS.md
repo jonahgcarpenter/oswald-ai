@@ -12,7 +12,7 @@ operating-directives block) → merge the tool
 catalog → prepend the skills guidance/index blocks
 above memory (only when `skill_manage` is offered; the index covers the profile
 tree plus bound plugin skills) → 70% markdown compaction check →
-`AssemblePromptContext` → iterate model ↔ tool calls → finalize, resolve MEDIA/FILE, persist.
+`AssemblePromptContext` → iterate model ↔ tool calls → finalize, resolve ATTACHMENT, persist.
 Stateless API turns share the whole path but skip persistence and return `over_budget`
 instead of compacting.
 
@@ -20,8 +20,8 @@ The files split by responsibility: `context.go` (prompt assembly), `tools.go` (c
 `executeTool`, governance text; the MCP bridge follows the request server allowlist — nil
 exposes all servers, empty exposes none), `tool_history.go` (model-visible vs persisted redacted calls),
 `session_images.go` / `image_tool_results.go` /
-`image_retry.go` (image planning, newest-4 retention, downscaling retries), `media_tokens.go`
-(MEDIA/FILE resolution), `stream.go` (`StreamChunk`), `session_store.go` (persistence contract: resolve,
+`image_retry.go` (image planning, newest-4 retention, downscaling retries), `attachment_tokens.go`
+(ATTACHMENT resolution), `stream.go` (`StreamChunk`), `session_store.go` (persistence contract: resolve,
 bind, append, page), `modelroute.go` (per-turn model resolution: conversation pin > channel override >
 profile default, resolved once per `Process` so in-flight turns never re-read routing; degraded links
 log `agent.model.pin_invalid` WARN; a nil router keeps the construction-pinned fields, as delegate
@@ -52,7 +52,7 @@ for iteration:
     break loop on GlobalStopReason (degraded final answer)
 if governance exhausted: final tool-less call announcing the spent budget
     (one retry with the same review nudge if it returns blank)
-finalize: pick final content, resolve MEDIA/FILE, AppendPendingSessionTurn (skipped if stateless)
+finalize: pick final content, resolve ATTACHMENT, AppendPendingSessionTurn (skipped if stateless)
 ```
 
 ## Invariants (every change is reviewed against these)
@@ -69,13 +69,12 @@ finalize: pick final content, resolve MEDIA/FILE, AppendPendingSessionTurn (skip
   halt the loop (exact/same-tool/idempotent/identical ladders plus a 12-deep no-progress
   window); the valve caps are a 500-execution / 200 tool-response backstop. Halted and
   valve-exhausted loops both finish with a tools-disabled final answer.
-- **Generated images never auto-deliver.** The model delivers one only by emitting a
-  `MEDIA:/absolute/path` token in its final response for any image, GIF, video, or audio file
+- **Generated images never auto-deliver.** The model delivers one only by emitting an
+  `ATTACHMENT:/absolute/path` token in its final response for any file
   (resolved against the managed image then media cache, then raw absolute paths under the file
-  groups); at most 4 logical images per request. The outbound attachment cap is 25 MiB per file,
+  groups with media-first validation and generic file fallback); at most 4 logical images per request. The outbound attachment cap is 25 MiB per file,
   80 MiB aggregate. Previews ride tool results;
-  follow-ups replay text only. Generic workspace files deliver via `FILE:/absolute/path`
-  (same confinement, no image validation, any MIME).
+  follow-ups replay text only.
 - **Reasoning is never persisted** in conversation or tool history. Summaries and tool history are
   untrusted lower-authority reference — quoted context, never deployment instruction.
 - **Steers never create dead calls.** Drained follow-ups append as `user` messages before the
@@ -97,5 +96,5 @@ failures; Qwen parser failure retries the identical request once.
 ## Tests
 
 Turn tests use fake model clients with scripted tool-call sequences. Assert budget fit/over-budget
-shapes, blocked-call correlation, retry exhaustion, MEDIA/FILE resolution vs denial, and stateless
+shapes, blocked-call correlation, retry exhaustion, ATTACHMENT resolution vs denial, and stateless
 non-persistence — not prompt text snapshots.

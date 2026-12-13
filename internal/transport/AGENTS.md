@@ -88,9 +88,8 @@ catch-all attachments with terminal tools. Link-shared GIFs (Discord gifv embeds
 a failed media download falls back to the static embed preview. Orientation is corrected before
 resize — all eight EXIF orientations for JPEG/EXIF-bearing PNG/WebP, ordered `irot`/`imir` for
 HEIC/HEIF with container transforms winning so pixels are never double-rotated. Out: ≤25 MiB each,
-10 files / 80 MiB total, safe unique basenames. `MEDIA:/absolute/path` (any image, GIF, video, or
-audio; managed cache or readable workspace path) and
-`FILE:/absolute/path` (any file type) tokens resolve against the sender's cache first (MEDIA only),
+10 files / 80 MiB total, safe unique basenames. `ATTACHMENT:/absolute/path` (any file type; images, GIF, video, or
+audio resolve with media validation, everything else as a generic file) tokens resolve against the sender's cache first,
 then raw absolute
 paths under the file groups (protected names sealed, managed cache via the cache resolver), and
 are stripped before history and the text-only API.

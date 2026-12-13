@@ -1162,7 +1162,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 						execErr = fmt.Errorf("attachments are not supported by this gateway")
 					} else if isGenerated {
 						// Generated images are never delivered automatically. The model
-						// delivers one by emitting its MEDIA:/absolute/path token, which
+						// delivers one by emitting its ATTACHMENT:/absolute/path token, which
 						// finalization resolves against the managed cache. Cache the
 						// original bytes for that path plus the model preview, and keep
 						// logical-version bookkeeping so edits keep working.
@@ -1516,13 +1516,13 @@ finalize:
 			)
 		}
 	}
-	// MEDIA:/absolute/path and FILE:/absolute/path tokens in final model text
+	// ATTACHMENT:/absolute/path tokens in final model text
 	// are delivery directives: resolve them against the sender's managed
-	// image cache (MEDIA only) and workspace files, attach what resolves,
+	// caches and workspace files, attach what resolves,
 	// and persist the stripped text so tokens never re-fire. Generated images
-	// have no automatic delivery; they attach only through MEDIA tokens.
-	if strings.Contains(finalContent, "MEDIA:") || strings.Contains(finalContent, "FILE:") {
-		stripped, mediaAttachments := a.resolveResponseMedia(ctx, reqLog, gateway, senderID, finalContent, outputAttachments)
+	// have no automatic delivery; they attach only through ATTACHMENT tokens.
+	if strings.Contains(finalContent, "ATTACHMENT:") {
+		stripped, mediaAttachments := a.resolveResponseAttachments(ctx, reqLog, gateway, senderID, finalContent, outputAttachments)
 		finalContent = stripped
 		outputAttachments = append(outputAttachments, mediaAttachments...)
 		if strings.TrimSpace(finalContent) == "" && len(mediaAttachments) == 0 {
