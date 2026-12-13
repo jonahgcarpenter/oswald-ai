@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -116,7 +115,7 @@ func (dg *Gateway) editMessage(channelID, messageID, content string) error {
 func (dg *Gateway) ensureDMChannel(userID string) (string, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
-		return "", errors.New("discord DM origin session has no user ID")
+		return "", errDMNoUser
 	}
 	url := fmt.Sprintf("%s/users/@me/channels", dg.apiBaseURL())
 	created, err := dg.doMessageJSON(http.MethodPost, url, map[string]string{"recipient_id": userID})
@@ -124,7 +123,7 @@ func (dg *Gateway) ensureDMChannel(userID string) (string, error) {
 		return "", err
 	}
 	if strings.TrimSpace(created.ID) == "" {
-		return "", errors.New("discord DM channel lookup returned no channel ID")
+		return "", errDMNoChannel
 	}
 	return created.ID, nil
 }

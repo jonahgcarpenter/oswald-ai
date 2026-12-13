@@ -319,7 +319,7 @@ func (r *responseWriter) SendAgentResponse(response *agent.Response) error {
 		return r.failure(http.StatusUnprocessableEntity, "unsupported_response", "Image attachments are not supported.")
 	}
 	if r.finished || (!r.stream && r.sent) {
-		return errors.New("response already sent")
+		return errAlreadySent
 	}
 	if len(response.ToolCalls) > 0 {
 		return r.sendToolCalls(response)
@@ -471,7 +471,7 @@ func (r *responseWriter) failure(code int, kind, message string) error {
 		return r.streamErr
 	}
 	if r.finished || (!r.stream && r.sent) {
-		return errors.New("response already sent")
+		return errAlreadySent
 	}
 	if r.stream && r.sent {
 		r.finished = true

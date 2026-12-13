@@ -2,7 +2,6 @@ package discord
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -71,7 +70,7 @@ type cronSender struct {
 // chunked to Discord-sized messages and attachments follow in one message.
 func (s cronSender) Deliver(ctx context.Context, _, sessionKey, text string, attachments []media.OutputAttachment) error {
 	if s.gateway == nil {
-		return errors.New("discord gateway is unavailable")
+		return errGatewayDown
 	}
 	channel, err := s.resolveChannel(sessionKey)
 	if err != nil {
@@ -104,7 +103,7 @@ func (s cronSender) Deliver(ctx context.Context, _, sessionKey, text string, att
 // so no thread is needed.
 func (s cronSender) DeliverMention(ctx context.Context, _ string, sessionKey string, mention cron.Mention, text string, attachments []media.OutputAttachment) error {
 	if s.gateway == nil {
-		return errors.New("discord gateway is unavailable")
+		return errGatewayDown
 	}
 	channel, err := s.resolveChannel(sessionKey)
 	if err != nil {
@@ -167,7 +166,7 @@ func (s cronSender) resolveChannel(sessionKey string) (string, error) {
 	if remembered, ok := lookupCronChannel(key); ok {
 		return remembered, nil
 	}
-	return "", errors.New("no live channel binding for origin session " + key)
+	return "", fmt.Errorf("no live channel binding for origin session %s: %w", key, errCronBinding)
 }
 
 func chunkDiscordText(text string) []string {

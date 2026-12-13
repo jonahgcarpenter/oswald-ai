@@ -57,7 +57,7 @@ func (dg *Gateway) deliverFinal(state *discordStreamState, response *agent.Respo
 	if dg.outboundClosed || len(dg.outbound) >= 20 || bytes > 80<<20-dg.outboundBytes {
 		dg.outboundMu.Unlock()
 		dg.log().Warn("gateway.outbound.rejected", "discord outbound capacity unavailable", config.F("request_id", state.stream.responder.requestID), config.F("status", "rejected"))
-		return errors.New("discord outbound capacity unavailable")
+		return errOutboundCapacity
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	e := &outboundEntry{state: state, response: response, ctx: ctx, cancel: cancel, result: make(chan error, 1), bytes: bytes, started: time.Now()}

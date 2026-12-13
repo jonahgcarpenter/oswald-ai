@@ -2,7 +2,6 @@ package discord
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,9 +12,9 @@ import (
 )
 
 var (
-	errDiscordReconnectRequested = errors.New("discord requested reconnect")
-	errDiscordInvalidSession     = errors.New("discord invalid session")
-	errDiscordMissedHeartbeatAck = errors.New("discord missed heartbeat ack")
+	errDiscordReconnectRequested = config.NewCodedError("transport_discord_reconnect", "discord requested reconnect")
+	errDiscordInvalidSession     = config.NewCodedError("transport_discord_session", "discord invalid session")
+	errDiscordMissedHeartbeatAck = config.NewCodedError("transport_discord_heartbeat", "discord missed heartbeat ack")
 )
 
 // connectAndListen manages a single Discord gateway session.
@@ -91,7 +90,7 @@ func (dg *Gateway) identify(conn *gorilla.Conn) error {
 func (dg *Gateway) resume(conn *gorilla.Conn) error {
 	sessionID, seq, ok := dg.resumeState()
 	if !ok {
-		return errors.New("resume state unavailable")
+		return errResumeState
 	}
 
 	resumeData := map[string]interface{}{
