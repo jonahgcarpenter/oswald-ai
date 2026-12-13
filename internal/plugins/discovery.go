@@ -90,18 +90,18 @@ func ResolveLoadOrder(winners map[string]Manifest, enabled []string) ([]string, 
 			return nil
 		}
 		if visiting[key] {
-			return fmt.Errorf("plugin dependency cycle at %q", key)
+			return fmt.Errorf("plugin dependency cycle at %q: %w", key, errDepCycle)
 		}
 		m, ok := winners[key]
 		if !ok {
-			return fmt.Errorf("unknown plugin %q", key)
+			return fmt.Errorf("unknown plugin %q: %w", key, errUnknownPlugin)
 		}
 		visiting[key] = true
 		deps := append([]string(nil), m.RequiresPlugins...)
 		sort.Strings(deps)
 		for _, dep := range deps {
 			if _, ok := winners[dep]; !ok {
-				return fmt.Errorf("plugin %q requires unknown plugin %q", key, dep)
+				return fmt.Errorf("plugin %q requires unknown plugin %q: %w", key, dep, errDepUnknown)
 			}
 			if err := visit(dep); err != nil {
 				return err

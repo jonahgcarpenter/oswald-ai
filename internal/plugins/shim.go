@@ -31,7 +31,7 @@ func PluginShimDir(profileRoot string) string {
 // paths, commands, or environment values, only counts and names.
 func RegenerateShims(profileRoot string) error {
 	if strings.TrimSpace(profileRoot) == "" {
-		return fmt.Errorf("plugin home is unavailable")
+		return errHomeDown
 	}
 	winners := ScanProfileWinners(profileRoot)
 	keys := make([]string, 0, len(winners))

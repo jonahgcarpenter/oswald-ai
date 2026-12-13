@@ -88,35 +88,35 @@ type InstallMetadata struct {
 func ParseInstallSource(raw string) (InstallSource, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || len(trimmed) > 1024 || strings.ContainsAny(trimmed, "\r\n\x00") || strings.ContainsAny(trimmed, " \t") {
-		return InstallSource{}, fmt.Errorf("invalid plugin source")
+		return InstallSource{}, errSrcInvalid
 	}
 	if ownerRepoRE.MatchString(trimmed) && !strings.Contains(trimmed, ":") {
 		owner, repo, _ := strings.Cut(trimmed, "/")
 		if owner != "." && owner != ".." && repo != "." && repo != ".." {
 			return InstallSource{Kind: "git", URL: "https://github.com/" + trimmed + ".git"}, nil
 		}
-		return InstallSource{}, fmt.Errorf("invalid plugin source")
+		return InstallSource{}, errSrcInvalid
 	}
 	lowered := strings.ToLower(trimmed)
 	if strings.HasPrefix(lowered, "https://") || strings.HasPrefix(lowered, "http://") {
 		if strings.HasPrefix(lowered, "http://") {
-			return InstallSource{}, fmt.Errorf("plugin git URLs must use https or ssh")
+			return InstallSource{}, errSrcGit
 		}
 		return InstallSource{Kind: "git", URL: trimmed}, nil
 	}
 	if strings.HasPrefix(trimmed, "git@") || strings.HasPrefix(lowered, "ssh://") {
-		return InstallSource{}, fmt.Errorf("ssh plugin sources are not supported in this build")
+		return InstallSource{}, errSSHSource
 	}
 	path := trimmed
 	if strings.HasPrefix(lowered, "file://") {
 		path = strings.TrimPrefix(trimmed, "file://")
 	}
 	if !filepath.IsAbs(path) {
-		return InstallSource{}, fmt.Errorf("plugin paths must be absolute or file:// URLs")
+		return InstallSource{}, errSrcPaths
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {
-		return InstallSource{}, fmt.Errorf("plugin source directory is unavailable")
+		return InstallSource{}, errSrcDown
 	}
 	return InstallSource{Kind: "local", URL: filepath.Clean(path)}, nil
 }
@@ -128,7 +128,7 @@ func ValidateInstallRef(ref string) error {
 		return nil
 	}
 	if !fullSHARE.MatchString(strings.TrimSpace(ref)) {
-		return fmt.Errorf("plugin --ref must be a full 40-character commit SHA")
+		return errRefSHA
 	}
 	return nil
 }
@@ -169,14 +169,14 @@ func resolveNodeSidecar(manifest *Manifest, flagPackage, flagVersion, pluginDir 
 	flagVersion = strings.TrimSpace(flagVersion)
 	if flagPackage != "" || flagVersion != "" {
 		if flagPackage == "" || flagVersion == "" {
-			return NodeSpec{}, fmt.Errorf("plugin --node-package and --node-version must be set together")
+			return NodeSpec{}, errNodePair
 		}
 		if err := ValidateNodeDeps(&Manifest{Name: manifest.Name, NodePackage: flagPackage, NodeVersion: flagVersion}); err != nil {
 			return NodeSpec{}, err
 		}
 		if strings.TrimSpace(manifest.NodePackage) != "" &&
 			(manifest.NodePackage != flagPackage || manifest.NodeVersion != flagVersion) {
-			return NodeSpec{}, fmt.Errorf("plugin %q already declares node_package %q; flags conflict with the manifest", manifest.Name, manifest.NodePackage)
+			return NodeSpec{}, fmt.Errorf("plugin %q already declares node_package %q; flags conflict with the manifest: %w", manifest.Name, manifest.NodePackage, errNodeConflict)
 		}
 		return NodeSpec{Package: flagPackage, Version: flagVersion}, nil
 	}
@@ -299,11 +299,11 @@ func InstallFromURL(ctx context.Context, profileRoot, raw string, opts InstallOp
 			// revision and supports update. File clones need no network.
 			source = InstallSource{Kind: "git", URL: source.URL}
 		} else if ref != "" {
-			return InstallResult{}, fmt.Errorf("plugin --ref applies to git sources only")
+			return InstallResult{}, errRefScope
 		}
 	}
 	if strings.TrimSpace(profileRoot) == "" {
-		return InstallResult{}, fmt.Errorf("plugin home is unavailable")
+		return InstallResult{}, errHomeDown
 	}
 	available := ProfilePluginsDir(profileRoot)
 	if err := os.MkdirAll(available, 0700); err != nil {
@@ -330,7 +330,7 @@ func InstallFromURL(ctx context.Context, profileRoot, raw string, opts InstallOp
 	case "local":
 		checkout = source.URL
 	default:
-		return InstallResult{}, fmt.Errorf("invalid plugin source")
+		return InstallResult{}, errSrcInvalid
 	}
 	pluginDir := checkout
 	if cleanSubdir != "" {
@@ -463,19 +463,19 @@ func repairSidecar(ctx context.Context, profileRoot string, manifest *Manifest, 
 func existingInstallState(profileRoot, name string, source InstallSource, subdir, ref string, spec NodeSpec) (InstallResult, bool, error) {
 	meta, err := ReadInstallMetadata(profileRoot, name)
 	if err != nil {
-		return InstallResult{}, false, fmt.Errorf("plugin %q is already installed but unmanaged (use --force to replace)", name)
+		return InstallResult{}, false, fmt.Errorf("plugin %q is already installed but unmanaged (use --force to replace): %w", name, errUnmanaged)
 	}
 	if meta.Source != source.Kind || meta.URL != source.URL || meta.Subdir != subdir {
-		return InstallResult{}, false, fmt.Errorf("plugin %q is already installed from a different source (use --force to replace)", name)
+		return InstallResult{}, false, fmt.Errorf("plugin %q is already installed from a different source (use --force to replace): %w", name, errSrcConflict)
 	}
 	if meta.NodePackage != spec.Package || meta.NodeVersion != spec.Version || meta.NodeLockfile != spec.Lockfile {
-		return InstallResult{}, false, fmt.Errorf("plugin %q is already installed with different node dependencies (use --force to replace)", name)
+		return InstallResult{}, false, fmt.Errorf("plugin %q is already installed with different node dependencies (use --force to replace): %w", name, errNodeDepsConflict)
 	}
 	if ref != "" && ref != meta.Revision {
 		if source.Kind != "git" {
-			return InstallResult{}, false, fmt.Errorf("plugin %q is already installed (use --force to replace)", name)
+			return InstallResult{}, false, fmt.Errorf("plugin %q is already installed (use --force to replace): %w", name, errForceReplace)
 		}
-		return InstallResult{}, false, fmt.Errorf("plugin %q is installed at another revision (use plugins update to move it)", name)
+		return InstallResult{}, false, fmt.Errorf("plugin %q is installed at another revision (use plugins update to move it): %w", name, errRevConflict)
 	}
 	return InstallResult{Key: name, Revision: meta.Revision, Pinned: meta.Pinned, AlreadyInstalled: true}, true, nil
 }
@@ -484,10 +484,10 @@ func existingInstallState(profileRoot, name string, source InstallSource, subdir
 // inside the profile code tree.
 func MetadataPath(profileRoot, key string) (string, error) {
 	if !ValidPluginKey(key) {
-		return "", fmt.Errorf("invalid plugin key")
+		return "", errKeyInvalid
 	}
 	if strings.TrimSpace(profileRoot) == "" {
-		return "", fmt.Errorf("plugin home is unavailable")
+		return "", errHomeDown
 	}
 	return filepath.Join(PluginCodeDir(profileRoot, key), ".install-metadata.json"), nil
 }
@@ -499,7 +499,7 @@ func WriteInstallMetadata(dest string, meta InstallMetadata) error {
 		return fmt.Errorf("encode plugin metadata: %w", err)
 	}
 	if len(data) > maxInstallMetadata {
-		return fmt.Errorf("plugin metadata exceeds size limit")
+		return errMetaLimit
 	}
 	if err := os.WriteFile(filepath.Join(dest, ".install-metadata.json"), append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("write plugin metadata: %w", err)
@@ -519,11 +519,11 @@ func ReadInstallMetadata(profileRoot, key string) (InstallMetadata, error) {
 		return InstallMetadata{}, err
 	}
 	if len(data) > maxInstallMetadata+1 {
-		return InstallMetadata{}, fmt.Errorf("plugin metadata exceeds size limit")
+		return InstallMetadata{}, errMetaLimit
 	}
 	var meta InstallMetadata
 	if err := json.Unmarshal(data, &meta); err != nil {
-		return InstallMetadata{}, fmt.Errorf("plugin metadata is not valid")
+		return InstallMetadata{}, errMetaInvalid
 	}
 	return meta, nil
 }
@@ -658,7 +658,7 @@ func gitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
 			return "", fmt.Errorf("plugin fetch failed")
 		}
 		if head != ref {
-			return "", fmt.Errorf("plugin ref mismatch")
+			return "", errRefMismatch
 		}
 		return head, nil
 	}
@@ -702,7 +702,7 @@ func gitLsRemote(ctx context.Context, url string) (string, error) {
 // the remote HEAD. Data/ is never touched.
 func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *config.Logger) (InstallResult, error) {
 	if !ValidPluginKey(key) {
-		return InstallResult{}, fmt.Errorf("invalid plugin key")
+		return InstallResult{}, errKeyInvalid
 	}
 	if err := ValidateInstallRef(ref); err != nil {
 		return InstallResult{}, err
@@ -710,13 +710,13 @@ func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *confi
 	ref = strings.TrimSpace(ref)
 	meta, err := ReadInstallMetadata(profileRoot, key)
 	if err != nil {
-		return InstallResult{}, fmt.Errorf("plugin %q has no install provenance; remove and reinstall it", key)
+		return InstallResult{}, fmt.Errorf("plugin %q has no install provenance; remove and reinstall it: %w", key, errNoProvenance)
 	}
 	if meta.Pinned && ref == "" {
-		return InstallResult{}, fmt.Errorf("plugin %q is pinned; choose a new commit explicitly", key)
+		return InstallResult{}, fmt.Errorf("plugin %q is pinned; choose a new commit explicitly: %w", key, errPinned)
 	}
 	if meta.Source != "git" {
-		return InstallResult{}, fmt.Errorf("plugin %q is not a git install", key)
+		return InstallResult{}, fmt.Errorf("plugin %q is not a git install: %w", key, errNotGit)
 	}
 	staging, err := os.MkdirTemp("", "oswald-plugin-*")
 	if err != nil {
@@ -747,7 +747,7 @@ func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *confi
 		return InstallResult{}, err
 	}
 	if manifest.Name != key {
-		return InstallResult{}, fmt.Errorf("plugin update changed its name to %q", manifest.Name)
+		return InstallResult{}, fmt.Errorf("plugin update changed its name to %q: %w", manifest.Name, errNameChanged)
 	}
 	dest := PluginCodeDir(profileRoot, key)
 	fresh, err := os.MkdirTemp(filepath.Dir(dest), ".plugin-update-*.tmp")
@@ -804,10 +804,10 @@ func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *confi
 // plugin directory.
 func RemoveInstall(profileRoot, key string, full bool) error {
 	if !ValidPluginKey(key) {
-		return fmt.Errorf("invalid plugin key")
+		return errKeyInvalid
 	}
 	if strings.TrimSpace(profileRoot) == "" {
-		return fmt.Errorf("plugin home is unavailable")
+		return errHomeDown
 	}
 	if full {
 		dir := filepath.Join(ProfilePluginsDir(profileRoot), filepath.FromSlash(key))
