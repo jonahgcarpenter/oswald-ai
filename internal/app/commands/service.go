@@ -2,17 +2,18 @@ package commands
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
 var (
 	// ErrDuplicateCommand is returned when two handlers register the same command name.
-	ErrDuplicateCommand = errors.New("duplicate command")
+	ErrDuplicateCommand = config.NewCodedError("app_command_duplicate", "duplicate command")
 	// ErrDuplicateAlias is returned when two handlers register the same alias.
-	ErrDuplicateAlias = errors.New("duplicate command alias")
+	ErrDuplicateAlias = config.NewCodedError("app_command_alias", "duplicate command alias")
 )
 
 // Service parses and dispatches slash commands.

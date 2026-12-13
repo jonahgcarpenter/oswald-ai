@@ -113,7 +113,7 @@ func profileDir(root, name string) (string, error) {
 	dir := filepath.Join(base, name)
 	rel, err := filepath.Rel(base, dir)
 	if err != nil || rel != name {
-		return "", errors.New("profile path escapes the configuration root")
+		return "", errPathEscape
 	}
 	return dir, nil
 }
@@ -170,14 +170,14 @@ func readPrivateFile(path string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, errNotRegular
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return nil, errors.New("file exceeds size limit")
+		return nil, errTooLarge
 	}
 	return data, nil
 }

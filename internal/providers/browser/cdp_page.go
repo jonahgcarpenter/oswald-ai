@@ -252,9 +252,8 @@ type PartialPageError struct {
 // Error keeps the familiar readiness message.
 func (e *PartialPageError) Error() string { return "browser page did not finish loading" }
 
-// errPageNotReady is the internal readiness signal; Navigate and GoBack
-// translate it into a *PartialPageError carrying page state.
-var errPageNotReady = errors.New("browser page did not finish loading")
+// errPageNotReady is defined in errors.go; Navigate and GoBack translate it
+// into a *PartialPageError carrying page state.
 
 // interactiveGrace is how long waitReady insists on "complete" before also
 // accepting "interactive" (usable DOM; deferred scripts may still run).

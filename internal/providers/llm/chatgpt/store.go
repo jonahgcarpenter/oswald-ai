@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -63,7 +62,7 @@ type TokenSet struct {
 func validateName(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" || !nameRE.MatchString(name) {
-		return errors.New("invalid provider name")
+		return errStoreName
 	}
 	return nil
 }
@@ -88,7 +87,7 @@ func ensurePrivateDir(dir string) error {
 		return err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("provider token directory is not a safe directory")
+		return errTokenDir
 	}
 	if info.Mode().Perm()&0077 == 0 {
 		return nil
@@ -134,7 +133,7 @@ func (s *Store) locked(ctx context.Context, fn func() error) error {
 		return err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return errors.New("provider lock file is not private")
+		return errLockPrivate
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -147,7 +146,7 @@ func (s *Store) locked(ctx context.Context, fn func() error) error {
 			return err
 		}
 		if time.Now().After(deadline) {
-			return errors.New("provider refresh fence timeout")
+			return errRefreshFence
 		}
 		select {
 		case <-ctx.Done():
@@ -182,7 +181,7 @@ func (s *Store) Load(ctx context.Context) (TokenSet, bool, error) {
 // Save persists a credential received from the token endpoint.
 func (s *Store) Save(ctx context.Context, tokens TokenSet) error {
 	if strings.TrimSpace(tokens.AccessToken) == "" {
-		return errors.New("provider credential is incomplete")
+		return errCredential
 	}
 	return s.locked(ctx, func() error { return writeFile(s.path(), tokens) })
 }
@@ -210,7 +209,7 @@ type PendingAuth struct {
 // SavePending records a started handoff, replacing any previous one.
 func (s *Store) SavePending(ctx context.Context, pending PendingAuth) error {
 	if strings.TrimSpace(pending.Verifier) == "" || strings.TrimSpace(pending.State) == "" {
-		return errors.New("pending authorization is incomplete")
+		return errAuthPending
 	}
 	return s.locked(ctx, func() error { return writePending(s.pendingPath(), pending) })
 }
@@ -539,25 +538,25 @@ func postToken(ctx context.Context, httpClient *http.Client, form url.Values) (T
 		if ctx.Err() != nil {
 			return TokenResponse{}, ctx.Err()
 		}
-		return TokenResponse{}, errors.New("token exchange failed")
+		return TokenResponse{}, errTokenExchange
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return TokenResponse{}, errors.New("token exchange failed")
+		return TokenResponse{}, errTokenExchange
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if resp.StatusCode == http.StatusUnauthorized {
-			return TokenResponse{}, errors.New("refresh token rejected")
+			return TokenResponse{}, errRefreshRejected
 		}
-		return TokenResponse{}, errors.New("token exchange failed")
+		return TokenResponse{}, errTokenExchange
 	}
 	var out TokenResponse
 	if err := json.Unmarshal(body, &out); err != nil {
-		return TokenResponse{}, errors.New("token exchange failed")
+		return TokenResponse{}, errTokenExchange
 	}
 	if strings.TrimSpace(out.AccessToken) == "" {
-		return TokenResponse{}, errors.New("token exchange failed")
+		return TokenResponse{}, errTokenExchange
 	}
 	return out, nil
 }
@@ -578,25 +577,25 @@ func postTokenJSON(ctx context.Context, httpClient *http.Client, form url.Values
 		if ctx.Err() != nil {
 			return TokenResponse{}, ctx.Err()
 		}
-		return TokenResponse{}, errors.New("token refresh failed")
+		return TokenResponse{}, errTokenRefresh
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return TokenResponse{}, errors.New("token refresh failed")
+		return TokenResponse{}, errTokenRefresh
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if resp.StatusCode == http.StatusUnauthorized {
-			return TokenResponse{}, errors.New("refresh token rejected")
+			return TokenResponse{}, errRefreshRejected
 		}
-		return TokenResponse{}, errors.New("token refresh failed")
+		return TokenResponse{}, errTokenRefresh
 	}
 	var out TokenResponse
 	if err := json.Unmarshal(body, &out); err != nil {
-		return TokenResponse{}, errors.New("token refresh failed")
+		return TokenResponse{}, errTokenRefresh
 	}
 	if strings.TrimSpace(out.AccessToken) == "" {
-		return TokenResponse{}, errors.New("token refresh failed")
+		return TokenResponse{}, errTokenRefresh
 	}
 	return out, nil
 }

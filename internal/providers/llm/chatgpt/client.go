@@ -61,7 +61,7 @@ func (c *Client) ensureToken(ctx context.Context) (TokenSet, error) {
 		return TokenSet{}, err
 	}
 	if !ok {
-		return TokenSet{}, errors.New("chatgpt subscription is not authorized")
+		return TokenSet{}, errUnauthorized
 	}
 	if !Expired(tokens, time.Now()) {
 		return tokens, nil
@@ -86,7 +86,7 @@ func (c *Client) ensureToken(ctx context.Context) (TokenSet, error) {
 			return TokenSet{}, err
 		}
 		if !ok {
-			return TokenSet{}, errors.New("chatgpt subscription is not authorized")
+			return TokenSet{}, errUnauthorized
 		}
 		return tokens, nil
 	}
@@ -131,7 +131,7 @@ func (c *Client) ensureToken(ctx context.Context) (TokenSet, error) {
 		return TokenSet{}, loadErr
 	}
 	if !ok {
-		return TokenSet{}, errors.New("chatgpt subscription is not authorized")
+		return TokenSet{}, errUnauthorized
 	}
 	return tokens, nil
 }

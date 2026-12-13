@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -113,7 +112,7 @@ func ensurePrivateDir(dir string) error {
 		return err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("OAuth token directory is not a safe directory")
+		return errOAuthDir
 	}
 	if info.Mode().Perm()&0077 == 0 {
 		return nil
@@ -266,7 +265,7 @@ func (s *tokenStore) acquire(ctx context.Context) (func(), error) {
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		lock.Close()
-		return nil, errors.New("OAuth lock file is not private")
+		return nil, errOAuthLock
 	}
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -387,7 +386,7 @@ func (s *tokenStore) LoadTokens(ctx context.Context) (TokenSet, bool, error) {
 // SaveTokens persists a credential received from the token endpoint.
 func (s *tokenStore) SaveTokens(ctx context.Context, tokens TokenSet) error {
 	if tokens.AccessToken == "" || tokens.Issuer == "" {
-		return errors.New("OAuth credential is incomplete")
+		return errOAuthCredential
 	}
 	return s.locked(ctx, func() error { return writeTokenFile(s.path(".json"), tokens) })
 }
@@ -412,7 +411,7 @@ func (s *tokenStore) LoadClient(ctx context.Context) (ClientRecord, bool, error)
 // SaveClient persists a dynamically registered client.
 func (s *tokenStore) SaveClient(ctx context.Context, record ClientRecord) error {
 	if record.ClientID == "" {
-		return errors.New("OAuth client record is incomplete")
+		return errOAuthClient
 	}
 	return s.locked(ctx, func() error { return writeTokenFile(s.path(".client.json"), record) })
 }
@@ -455,7 +454,7 @@ func (s *tokenStore) LoadMetadata(ctx context.Context) (serverMetadata, bool, er
 // SaveMetadata caches authorization-server metadata.
 func (s *tokenStore) SaveMetadata(ctx context.Context, meta serverMetadata) error {
 	if meta.Issuer == "" || meta.TokenEndpoint == "" {
-		return errors.New("OAuth metadata is incomplete")
+		return errOAuthMetadata
 	}
 	return s.locked(ctx, func() error { return writeTokenFile(s.path(".meta.json"), meta) })
 }

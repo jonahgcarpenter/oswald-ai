@@ -3,7 +3,6 @@ package searxng
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,10 +55,10 @@ func NewClient(baseURL string, log *config.Logger) (*Client, error) {
 		parsed.Scheme = strings.ToLower(parsed.Scheme)
 	}
 	if err != nil || !parsed.IsAbs() || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, errors.New("invalid SearXNG base URL: absolute HTTP(S) URL with host required")
+		return nil, errBaseURL
 	}
 	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return nil, errors.New("invalid SearXNG base URL: userinfo, query, and fragment are not allowed")
+		return nil, errBaseURLParts
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/search"
 	parsed.RawPath = ""
@@ -102,7 +101,7 @@ func (c *Client) Search(ctx context.Context, query string) (response web.SearchR
 	for attempt := 1; attempt <= 2; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, requestURL.String(), nil)
 		if err != nil {
-			return web.SearchResponse{}, errors.New("failed to build SearXNG request")
+			return web.SearchResponse{}, errBuildRequest
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "oswald-ai/web.search")
@@ -113,7 +112,7 @@ func (c *Client) Search(ctx context.Context, query string) (response web.SearchR
 			}
 			if attempt == 2 {
 				c.logRequestFailure(ctx, 0, attempt, time.Since(startedAt))
-				return web.SearchResponse{}, errors.New("SearXNG transport request failed")
+				return web.SearchResponse{}, errTransport
 			}
 			c.logRetry(ctx, 0, attempt)
 			if err := waitForRetry(ctx, defaultRetryDelay); err != nil {
@@ -142,14 +141,14 @@ func (c *Client) Search(ctx context.Context, query string) (response web.SearchR
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, web.MaxResponseBytes+1))
 	if err != nil {
-		return web.SearchResponse{}, errors.New("failed to read SearXNG response")
+		return web.SearchResponse{}, errReadResponse
 	}
 	if len(body) > web.MaxResponseBytes {
-		return web.SearchResponse{}, errors.New("SearXNG response exceeded size limit")
+		return web.SearchResponse{}, errResponseLimit
 	}
 	var backend searxngResponse
 	if err := json.Unmarshal(body, &backend); err != nil {
-		return web.SearchResponse{}, errors.New("failed to parse SearXNG response")
+		return web.SearchResponse{}, errParseResponse
 	}
 
 	candidates := make([]web.Candidate, 0, len(backend.Results))

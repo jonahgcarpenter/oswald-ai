@@ -201,7 +201,7 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 	closed := m.closed
 	m.mu.Unlock()
 	if closed {
-		return nil, errors.New("MCP manager is closed")
+		return nil, errManagerClosed
 	}
 	if srv != nil && srv.reason == "" {
 		return srv, nil

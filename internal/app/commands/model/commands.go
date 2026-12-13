@@ -85,7 +85,7 @@ func (h *handler) Execute(ctx context.Context, req commands.Request) (commands.R
 		}
 	}
 	if h.router == nil || h.pins == nil || h.defaults == nil {
-		return commands.Result{}, errors.New("model command is not configured")
+		return commands.Result{}, errNotConfigured
 	}
 	if isGlobal {
 		return h.setGlobal(ctx, req, globalProvider, globalModel), nil

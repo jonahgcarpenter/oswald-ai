@@ -9,7 +9,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -53,7 +52,7 @@ var (
 func BinaryPath() (string, error) {
 	path, err := lookPath("claude")
 	if err != nil || strings.TrimSpace(path) == "" {
-		return "", errors.New("claude CLI is not installed")
+		return "", errNotInstalled
 	}
 	return path, nil
 }
@@ -68,7 +67,7 @@ func Check(ctx context.Context) (Status, error) {
 	defer cancel()
 	out, err := runCommand(ctx, bin, []string{"auth", "status", "--json"}, nil, "")
 	if err != nil && strings.TrimSpace(out) == "" {
-		return Status{}, errors.New("claude CLI is not logged in")
+		return Status{}, errNotLoggedIn
 	}
 	var payload struct {
 		LoggedIn *bool  `json:"loggedIn"`
@@ -76,12 +75,12 @@ func Check(ctx context.Context) (Status, error) {
 	}
 	if jerr := json.Unmarshal([]byte(out), &payload); jerr != nil {
 		if err != nil {
-			return Status{}, errors.New("claude CLI is not logged in")
+			return Status{}, errNotLoggedIn
 		}
 		return Status{LoggedIn: true}, nil
 	}
 	if payload.LoggedIn != nil && !*payload.LoggedIn {
-		return Status{}, errors.New("claude CLI is not logged in")
+		return Status{}, errNotLoggedIn
 	}
 	return Status{LoggedIn: true, Plan: strings.TrimSpace(payload.Plan)}, nil
 }
@@ -176,7 +175,7 @@ func cleanEnv() []string {
 func (c *Client) Chat(ctx context.Context, req llm.ChatRequest, cb func(llm.ChatMessage)) (*llm.ChatResponse, error) {
 	model := strings.TrimSpace(req.Model)
 	if model == "" {
-		return nil, errors.New("claude subscription requires a model")
+		return nil, errModelRequired
 	}
 	if _, err := Check(ctx); err != nil {
 		return nil, err
@@ -187,11 +186,11 @@ func (c *Client) Chat(ctx context.Context, req llm.ChatRequest, cb func(llm.Chat
 	args := []string{"-p", "--output-format", "stream-json", "--model", model}
 	out, err := runCommand(ctx, c.binary, args, cleanEnv(), promptText(req))
 	if err != nil {
-		return nil, errors.New("claude subscription request failed")
+		return nil, errRequestFailed
 	}
 	text := parseStreamJSON(out)
 	if strings.TrimSpace(text) == "" {
-		return nil, errors.New("claude subscription returned no text")
+		return nil, errNoText
 	}
 	if cb != nil {
 		cb(llm.ChatMessage{Role: "assistant", Content: text})

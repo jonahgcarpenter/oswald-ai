@@ -135,7 +135,7 @@ func gatewayUsage(w io.Writer) {
 func globalPath(root string) (string, string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return "", "", errors.New("invalid configuration root")
+		return "", "", errConfigRoot
 	}
 	path, err := config.ConfigPathForProfile(abs, "default")
 	if err != nil {
@@ -315,7 +315,7 @@ func partitionRouteArgs(args []string) (flagArgs, rest []string) {
 func addRoute(root, name, platform, userID, profile string) error {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return errors.New("invalid configuration root")
+		return errConfigRoot
 	}
 	path := filepath.Join(abs, "config.yaml")
 	data, err := readConfigFile(path)
@@ -325,15 +325,15 @@ func addRoute(root, name, platform, userID, profile string) error {
 	var doc yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&doc); err != nil {
-		return errors.New("configuration file is not valid YAML")
+		return errYAML
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return errors.New("configuration file is not valid YAML")
+		return errYAML
 	}
 	rootMap := doc.Content[0]
 	gateway := mappingValue(rootMap, "gateway")
 	if gateway == nil || gateway.Kind != yaml.MappingNode {
-		return errors.New("configuration file has no gateway section")
+		return errNoSection
 	}
 	routesKey := -1
 	for i := 0; i+1 < len(gateway.Content); i += 2 {
@@ -350,7 +350,7 @@ func addRoute(root, name, platform, userID, profile string) error {
 	} else {
 		routes = gateway.Content[routesKey]
 		if routes.Kind != yaml.SequenceNode {
-			return errors.New("configuration file has no gateway section")
+			return errNoSection
 		}
 	}
 	for _, item := range routes.Content {
@@ -376,13 +376,13 @@ func addRoute(root, name, platform, userID, profile string) error {
 	encoder := yaml.NewEncoder(&out)
 	encoder.SetIndent(2)
 	if err := encoder.Encode(&doc); err != nil {
-		return errors.New("configuration file is not valid YAML")
+		return errYAML
 	}
 	if err := encoder.Close(); err != nil {
-		return errors.New("configuration file is not valid YAML")
+		return errYAML
 	}
 	if out.Len() > maxConfigBytes {
-		return errors.New("configuration file exceeds size limit")
+		return errTooLarge
 	}
 	return config.CommitConfigCandidate(abs, path, out.Bytes(), data)
 }
@@ -391,7 +391,7 @@ func addRoute(root, name, platform, userID, profile string) error {
 func removeRoute(root, name string) (bool, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return false, errors.New("invalid configuration root")
+		return false, errConfigRoot
 	}
 	path := filepath.Join(abs, "config.yaml")
 	data, err := readConfigFile(path)
@@ -401,15 +401,15 @@ func removeRoute(root, name string) (bool, error) {
 	var doc yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&doc); err != nil {
-		return false, errors.New("configuration file is not valid YAML")
+		return false, errYAML
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return false, errors.New("configuration file is not valid YAML")
+		return false, errYAML
 	}
 	rootMap := doc.Content[0]
 	gateway := mappingValue(rootMap, "gateway")
 	if gateway == nil || gateway.Kind != yaml.MappingNode {
-		return false, errors.New("configuration file has no gateway section")
+		return false, errNoSection
 	}
 	var routes *yaml.Node
 	for i := 0; i+1 < len(gateway.Content); i += 2 {
@@ -440,13 +440,13 @@ func removeRoute(root, name string) (bool, error) {
 	encoder := yaml.NewEncoder(&out)
 	encoder.SetIndent(2)
 	if err := encoder.Encode(&doc); err != nil {
-		return false, errors.New("configuration file is not valid YAML")
+		return false, errYAML
 	}
 	if err := encoder.Close(); err != nil {
-		return false, errors.New("configuration file is not valid YAML")
+		return false, errYAML
 	}
 	if out.Len() > maxConfigBytes {
-		return false, errors.New("configuration file exceeds size limit")
+		return false, errTooLarge
 	}
 	if err := config.CommitConfigCandidate(abs, path, out.Bytes(), data); err != nil {
 		return false, err
@@ -500,21 +500,21 @@ func readConfigFile(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, errors.New("configuration file not found")
+			return nil, errNotFound
 		}
-		return nil, errors.New("configuration file unavailable")
+		return nil, errUnavailable
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("configuration file unavailable")
+		return nil, errUnavailable
 	}
 	if info.Size() > maxConfigBytes {
-		return nil, errors.New("configuration file exceeds size limit")
+		return nil, errTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
 	if err != nil || len(data) > maxConfigBytes {
-		return nil, errors.New("configuration file unavailable")
+		return nil, errUnavailable
 	}
 	return data, nil
 }

@@ -2,7 +2,6 @@ package broker
 
 import (
 	"context"
-	"errors"
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
@@ -27,14 +26,8 @@ const DrainNoticeText = "Oswald is restarting, please retry in a couple of secon
 // then the server exits even if a turn is still running.
 const restartDrainTimeout = 5 * time.Minute
 
-var (
-	// ErrQueueFull indicates that the broker has reached its global work limit.
-	ErrQueueFull = errors.New("broker queue full")
-	// ErrShuttingDown indicates that the broker no longer accepts new work.
-	ErrShuttingDown = errors.New("broker is shutting down")
-	// ErrAgentWorkCanceled indicates that a stop command canceled foreground agent work.
-	ErrAgentWorkCanceled = errors.New("agent work canceled")
-)
+// Backpressure sentinels live in errors.go so every broker rejection carries
+// a fixed error_code; errors.Is matching is unchanged (same pointers).
 
 // CancelReport describes foreground agent work affected by a cancellation request.
 

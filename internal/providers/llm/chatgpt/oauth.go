@@ -2,7 +2,6 @@ package chatgpt
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -44,7 +43,7 @@ var openBrowser = func(target string) {
 // is returned; the exchange happens in Finish after the browser step.
 func Start(ctx context.Context, profileRoot, provider string, timeout time.Duration) (authURL string, expiresAt time.Time, err error) {
 	if strings.TrimSpace(provider) == "" || strings.TrimSpace(profileRoot) == "" {
-		return "", time.Time{}, errors.New("provider and profile root are required")
+		return "", time.Time{}, errRootsRequired
 	}
 	if timeout <= 0 {
 		timeout = 15 * time.Minute
@@ -75,7 +74,7 @@ func Start(ctx context.Context, profileRoot, provider string, timeout time.Durat
 func ExtractCode(input, wantState string) (string, error) {
 	trimmed := strings.TrimSpace(input)
 	if trimmed == "" {
-		return "", errors.New("authorization response is empty")
+		return "", errAuthEmpty
 	}
 	if strings.Contains(trimmed, "://") || strings.HasPrefix(trimmed, "localhost") || strings.Contains(trimmed, "code=") {
 		raw := trimmed
@@ -84,22 +83,22 @@ func ExtractCode(input, wantState string) (string, error) {
 		}
 		parsed, err := url.Parse(raw)
 		if err != nil {
-			return "", errors.New("authorization response is not a valid code or URL")
+			return "", errAuthFormat
 		}
 		q := parsed.Query()
 		if q.Get("error") != "" {
-			return "", errors.New("authorization was denied in the browser")
+			return "", errAuthDenied
 		}
 		if state := strings.TrimSpace(q.Get("state")); state != "" && state != wantState {
-			return "", errors.New("authorization callback state mismatch")
+			return "", errAuthState
 		}
 		if code := strings.TrimSpace(q.Get("code")); code != "" {
 			return code, nil
 		}
-		return "", errors.New("authorization response did not include a code")
+		return "", errAuthNoCode
 	}
 	if strings.ContainsAny(trimmed, " \t\r\n") || len(trimmed) > 4096 {
-		return "", errors.New("authorization response is not a valid code or URL")
+		return "", errAuthFormat
 	}
 	return trimmed, nil
 }
@@ -109,7 +108,7 @@ func ExtractCode(input, wantState string) (string, error) {
 // the deadline passed.
 func Finish(ctx context.Context, profileRoot, provider, codeOrURL string, httpClient *http.Client) error {
 	if strings.TrimSpace(provider) == "" || strings.TrimSpace(profileRoot) == "" {
-		return errors.New("provider and profile root are required")
+		return errRootsRequired
 	}
 	store, err := NewStore(profileRoot, provider)
 	if err != nil {
@@ -120,11 +119,11 @@ func Finish(ctx context.Context, profileRoot, provider, codeOrURL string, httpCl
 		return err
 	}
 	if !ok {
-		return errors.New("no authorization was started for this provider")
+		return errNoAuthStarted
 	}
 	if PendingExpired(pending, time.Now()) {
 		_ = store.ClearPending(ctx)
-		return errors.New("authorization handoff expired; start again")
+		return errHandoffExpired
 	}
 	code, err := ExtractCode(codeOrURL, pending.State)
 	if err != nil {
@@ -150,7 +149,7 @@ func Finish(ctx context.Context, profileRoot, provider, codeOrURL string, httpCl
 func Authorize(ctx context.Context, opts AuthorizeOptions) error {
 	provider := strings.TrimSpace(opts.Provider)
 	if provider == "" || opts.ProfileRoot == "" {
-		return errors.New("provider and profile root are required")
+		return errRootsRequired
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -205,7 +204,7 @@ func runBrowserFlow(ctx context.Context, opts AuthorizeOptions) (TokenSet, error
 		if q.Get("state") != state {
 			http.Error(w, "state mismatch", http.StatusBadRequest)
 			select {
-			case errCh <- errors.New("authorization callback state mismatch"):
+			case errCh <- errAuthState:
 			default:
 			}
 			return
@@ -213,7 +212,7 @@ func runBrowserFlow(ctx context.Context, opts AuthorizeOptions) (TokenSet, error
 		if q.Get("error") != "" {
 			http.Error(w, "authorization failed", http.StatusBadRequest)
 			select {
-			case errCh <- errors.New("authorization callback returned an error"):
+			case errCh <- errAuthCallbackErr:
 			default:
 			}
 			return
@@ -222,7 +221,7 @@ func runBrowserFlow(ctx context.Context, opts AuthorizeOptions) (TokenSet, error
 		if code == "" {
 			http.Error(w, "missing code", http.StatusBadRequest)
 			select {
-			case errCh <- errors.New("authorization callback did not include a code"):
+			case errCh <- errAuthCallbackCode:
 			default:
 			}
 			return
@@ -269,11 +268,11 @@ func runDeviceFlow(ctx context.Context, opts AuthorizeOptions) (TokenSet, error)
 		if ctx.Err() != nil {
 			return TokenSet{}, ctx.Err()
 		}
-		return TokenSet{}, errors.New("device authorization failed")
+		return TokenSet{}, errDeviceFailed
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return TokenSet{}, errors.New("device authorization failed")
+		return TokenSet{}, errDeviceFailed
 	}
-	return TokenSet{}, errors.New("device flow is not enabled for this provider")
+	return TokenSet{}, errDeviceDisabled
 }

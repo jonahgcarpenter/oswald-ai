@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"errors"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
@@ -54,7 +53,7 @@ func (s *FallbackSearcher) Search(ctx context.Context, query string) (response S
 		primary.UnresponsiveEngines = mergeNames(primary.UnresponsiveEngines, []string{"searxng"}, maxUnresponsiveEngines)
 		return primary, nil
 	}
-	return SearchResponse{}, errors.New("all web search providers failed")
+	return SearchResponse{}, errSearchFallback
 }
 
 func addCandidateStats(left, right CandidateStats) CandidateStats {

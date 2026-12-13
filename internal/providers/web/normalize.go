@@ -1,7 +1,6 @@
 package web
 
 import (
-	"errors"
 	"html"
 	"net/netip"
 	"net/url"
@@ -47,18 +46,18 @@ type Candidate struct {
 // ValidateQuery checks the bounded provider query contract.
 func ValidateQuery(query string) error {
 	if !utf8.ValidString(query) || utf8.RuneCountInString(query) > maxQueryRunes {
-		return errors.New("search query exceeded 400 characters or was invalid UTF-8")
+		return errQueryLength
 	}
 	for _, r := range query {
 		if unicode.IsControl(r) {
-			return errors.New("search query contains disallowed control characters")
+			return errQueryControl
 		}
 	}
 	if strings.TrimSpace(query) == "" {
-		return errors.New("search query was empty")
+		return errQueryEmpty
 	}
 	if len(strings.Fields(query)) > maxQueryWords {
-		return errors.New("search query exceeded 50 words")
+		return errQueryWords
 	}
 	return nil
 }
