@@ -101,7 +101,7 @@ func LooksLikeDocumentMIME(mimeType string) bool {
 // effective filename, MIME type, and size.
 func SniffDocument(name, declaredMIME string, data []byte) (string, string, error) {
 	if len(data) == 0 || len(data) > MaxDocumentBytes {
-		return "", "", fmt.Errorf("document size out of bounds")
+		return "", "", errDocSize2
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -114,14 +114,14 @@ func SniffDocument(name, declaredMIME string, data []byte) (string, string, erro
 	mime := strings.TrimSpace(strings.ToLower(strings.Split(declaredMIME, ";")[0]))
 	sniffed := http.DetectContentType(data)
 	if strings.HasPrefix(sniffed, "image/") || strings.HasPrefix(sniffed, "audio/") || strings.HasPrefix(sniffed, "video/") {
-		return "", "", fmt.Errorf("unsupported document media type")
+		return "", "", errDocMediaType
 	}
 	ext := strings.ToLower(filepath.Ext(base))
 	if _, ok := extractableDocumentExtensions[ext]; !ok {
 		if strings.HasPrefix(sniffed, "text/") && ext == "" {
 			base += ".txt"
 		} else {
-			return "", "", fmt.Errorf("unsupported document type")
+			return "", "", errDocType
 		}
 	}
 	if mime == "" || mime == "application/octet-stream" {

@@ -72,15 +72,15 @@ func LooksLikeImageMIME(mimeType string) bool {
 // with PNG, and otherwise re-encodes to JPEG before returning the LLM payload.
 func NormalizeInputImageFromBytes(header http.Header, declaredMIME string, data []byte, source string) (NormalizationResult, error) {
 	if len(data) == 0 {
-		return NormalizationResult{}, fmt.Errorf("image payload is empty")
+		return NormalizationResult{}, errImageEmpty
 	}
 	if len(data) > MaxImageBytes {
-		return NormalizationResult{}, fmt.Errorf("image payload exceeds %d bytes", MaxImageBytes)
+		return NormalizationResult{}, fmt.Errorf("image payload exceeds %d bytes: %w", MaxImageBytes, errImageSize)
 	}
 
 	detectedMIME, usedDeclaredMIME := DetectSourceMIMEType(header, declaredMIME, data)
 	if detectedMIME == "" {
-		return NormalizationResult{}, fmt.Errorf("unsupported or unknown image format")
+		return NormalizationResult{}, errImageFormat
 	}
 
 	decoded, format, err := image.Decode(bytes.NewReader(data))
@@ -96,7 +96,7 @@ func NormalizeInputImageFromBytes(header http.Header, declaredMIME string, data 
 	originalHeight := originalBounds.Dy()
 
 	if originalWidth <= 0 || originalHeight <= 0 {
-		return NormalizationResult{}, fmt.Errorf("image payload has invalid dimensions for MIME type %q", detectedMIME)
+		return NormalizationResult{}, fmt.Errorf("image payload has invalid dimensions for MIME type %q: %w", detectedMIME, errImageDims)
 	}
 
 	normalizedImage, wasResized, normalizedBytes, normalizedMIME, err := normalizeEncodedImage(decoded, MaxNormalizedImageLongEdge, MaxNormalizedImageBytes)
@@ -154,7 +154,7 @@ func resizeInputImages(images []llm.InputImage, scaleFor func(image.Image) float
 		}
 		scale := scaleFor(decoded)
 		if scale <= 0 || scale > 1 {
-			return nil, fmt.Errorf("image scale must be greater than 0 and at most 1")
+			return nil, errImageScale
 		}
 		if scale == 1 {
 			resized[i] = input
@@ -202,7 +202,7 @@ func normalizeEncodedImage(img image.Image, maxLongEdge int, maxBytes int) (imag
 		bounds := normalizedImage.Bounds()
 		longEdge := max(bounds.Dx(), bounds.Dy())
 		if longEdge <= 1 {
-			return nil, false, nil, "", fmt.Errorf("normalized image exceeds %d bytes at minimum dimensions", maxBytes)
+			return nil, false, nil, "", fmt.Errorf("normalized image exceeds %d bytes at minimum dimensions: %w", maxBytes, errImageMin)
 		}
 
 		shrink := 0.95 * sqrtRatio(maxBytes, len(normalizedBytes))

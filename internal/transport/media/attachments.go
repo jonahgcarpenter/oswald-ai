@@ -27,31 +27,31 @@ type OutputAttachment struct {
 func (a OutputAttachment) Validate() error {
 	filename := strings.TrimSpace(a.Filename)
 	if filename == "" {
-		return fmt.Errorf("attachment filename is required")
+		return errAttachNameReq
 	}
 	if filename != a.Filename {
-		return fmt.Errorf("attachment filename has leading or trailing whitespace")
+		return errAttachNameSpace
 	}
 	if filename == "." || filename == ".." || strings.ContainsAny(filename, `/\\`) {
-		return fmt.Errorf("attachment filename must be a base name")
+		return errAttachNameBase
 	}
 	if len(filename) > 255 {
-		return fmt.Errorf("attachment filename exceeds 255 bytes")
+		return errAttachNameLong
 	}
 	for _, r := range filename {
 		if unicode.IsControl(r) {
-			return fmt.Errorf("attachment filename contains control characters")
+			return errAttachNameCtrl
 		}
 	}
 	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(a.MIMEType))
 	if err != nil || mediaType == "" || !strings.Contains(mediaType, "/") {
-		return fmt.Errorf("attachment MIME type is invalid")
+		return errAttachMIME
 	}
 	if len(a.Data) == 0 {
-		return fmt.Errorf("attachment data is required")
+		return errAttachData
 	}
 	if len(a.Data) > MaxOutputAttachmentBytes {
-		return fmt.Errorf("attachment exceeds %d bytes", MaxOutputAttachmentBytes)
+		return fmt.Errorf("attachment exceeds %d bytes: %w", MaxOutputAttachmentBytes, errAttachSize)
 	}
 	return nil
 }
@@ -59,7 +59,7 @@ func (a OutputAttachment) Validate() error {
 // ValidateOutputAttachments validates per-file and aggregate transport limits.
 func ValidateOutputAttachments(attachments []OutputAttachment) error {
 	if len(attachments) > MaxOutputAttachments {
-		return fmt.Errorf("response exceeds %d attachments", MaxOutputAttachments)
+		return fmt.Errorf("response exceeds %d attachments: %w", MaxOutputAttachments, errAttachCount)
 	}
 	filenames := make(map[string]struct{}, len(attachments))
 	totalBytes := 0
@@ -68,12 +68,12 @@ func ValidateOutputAttachments(attachments []OutputAttachment) error {
 			return fmt.Errorf("attachment %d: %w", i+1, err)
 		}
 		if _, exists := filenames[attachment.Filename]; exists {
-			return fmt.Errorf("response contains duplicate filename %q", attachment.Filename)
+			return fmt.Errorf("response contains duplicate filename %q: %w", attachment.Filename, errAttachDup)
 		}
 		filenames[attachment.Filename] = struct{}{}
 		totalBytes += len(attachment.Data)
 		if totalBytes > MaxTotalOutputAttachmentBytes {
-			return fmt.Errorf("response attachments exceed %d total bytes", MaxTotalOutputAttachmentBytes)
+			return fmt.Errorf("response attachments exceed %d total bytes: %w", MaxTotalOutputAttachmentBytes, errAttachTotal)
 		}
 	}
 	return nil
