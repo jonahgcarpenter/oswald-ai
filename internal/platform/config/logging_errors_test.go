@@ -74,3 +74,52 @@ func TestSQLiteErrorCodesAndPrivacy(t *testing.T) {
 		t.Fatal("cancellation without storage error changed")
 	}
 }
+
+func TestCodedErrorCodes(t *testing.T) {
+	sentinel := NewCodedError("session_turn_text", "invalid profile exchange text")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"bare", sentinel, "session_turn_text"},
+		{"wrapped", fmt.Errorf("persist turn: %w", sentinel), "session_turn_text"},
+		{"double wrapped", fmt.Errorf("outer: %w", fmt.Errorf("persist turn: %w", sentinel)), "session_turn_text"},
+		{"joined", errors.Join(context.Canceled, sentinel), "canceled"},
+		{"zero value", &CodedError{}, "unknown_error"},
+		{"bad code", &CodedError{Code: "Has Spaces", Message: "x"}, "unknown_error"},
+		{"plain", errors.New("invalid profile exchange text"), "unknown_error"},
+	} {
+		if got := ErrorCode(tc.err); got != tc.want {
+			t.Fatalf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := ErrorCode(fmt.Errorf("persist turn: %w", sentinel)); got != "session_turn_text" {
+		t.Fatalf("wrapped coded error: got %q", got)
+	}
+	logger := NewLogger(LevelDebug)
+	record := captureLog(t, logger, func() {
+		logger.Warn("session.turn.failed", "failed to persist turn", ErrorField(fmt.Errorf("persist turn: %w", sentinel)))
+	})
+	if detailsOf(t, record)["error_code"] != "session_turn_text" {
+		t.Fatalf("missing coded error_code: %v", record)
+	}
+	for _, tc := range []struct {
+		name string
+		fn   func()
+	}{
+		{"empty code", func() { NewCodedError("", "x") }},
+		{"uppercase", func() { NewCodedError("HasUpper", "x") }},
+		{"spaces", func() { NewCodedError("has spaces", "x") }},
+		{"too long", func() { NewCodedError(strings.Repeat("a", 65), "x") }},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("%s: expected panic", tc.name)
+				}
+			}()
+			tc.fn()
+		}()
+	}
+}

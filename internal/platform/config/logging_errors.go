@@ -29,8 +29,11 @@ func HTTPStatus(err error) int {
 // ErrorCode returns a fixed, bounded classification, never arbitrary error text.
 // Cancellation alone is not a failure: callers should emit status=ok,
 // outcome=canceled. A joined SQLite failure takes precedence over cancellation.
-// Unknown errors deliberately lose their details. SafeErrorText is only for user
-// responses and must not be used as log content.
+// Domain failures typed as *CodedError classify by their fixed code; anything
+// else unrecognized stays unknown_error, which after full coverage means a bug
+// or an unexpected third-party return. Unknown errors deliberately lose their
+// details. SafeErrorText is only for user responses and must not be used as
+// log content.
 func ErrorCode(err error) string {
 	if err == nil {
 		return ""
@@ -131,6 +134,12 @@ func ErrorCode(err error) string {
 	var syscall *os.SyscallError
 	if errors.As(err, &syscall) {
 		return "system_error"
+	}
+	// Domain-typed failures classify last: anything already recognized above
+	// keeps its code, so only previously-unknown errors gain new codes.
+	var coded *CodedError
+	if errors.As(err, &coded) && coded != nil && errorCodeRE.MatchString(coded.Code) {
+		return coded.Code
 	}
 	return "unknown_error"
 }
