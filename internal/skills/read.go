@@ -48,11 +48,11 @@ func View(entries []RawEntry, name, filePath, platform string) (ViewResult, erro
 func viewCatalog(catalog []Skill, name, filePath string) (ViewResult, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return ViewResult{}, fmt.Errorf("skill name is required")
+		return ViewResult{}, errNameRequired
 	}
 	candidates := matchSkills(catalog, name)
 	if len(candidates) == 0 {
-		return ViewResult{}, fmt.Errorf("unknown skill %q", name)
+		return ViewResult{}, fmt.Errorf("unknown skill %q: %w", name, errUnknownSkill)
 	}
 	if len(candidates) > 1 {
 		paths := make([]string, 0, len(candidates))
@@ -60,7 +60,7 @@ func viewCatalog(catalog []Skill, name, filePath string) (ViewResult, error) {
 			paths = append(paths, candidate.LoadName)
 		}
 		sort.Strings(paths)
-		return ViewResult{}, fmt.Errorf("ambiguous skill name %q: use one of %s", name, strings.Join(paths, ", "))
+		return ViewResult{}, fmt.Errorf("ambiguous skill name %q: use one of %s: %w", name, strings.Join(paths, ", "), errAmbiguous)
 	}
 	skill := candidates[0]
 	result := ViewResult{Skill: skill, Supporting: supportingFiles(skill.Dir)}
@@ -123,14 +123,14 @@ func matchSkills(catalog []Skill, name string) []Skill {
 func readBody(path string) (string, bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return "", false, fmt.Errorf("skill body is unavailable")
+		return "", false, errBodyDown
 	}
 	if len(raw) > maxSkillFileBytes {
 		raw = raw[:maxSkillFileBytes]
 	}
 	_, body, ok := parseFrontmatter(string(raw))
 	if !ok {
-		return "", false, fmt.Errorf("skill body is unavailable")
+		return "", false, errBodyDown
 	}
 	if utf8.RuneCountInString(body) <= maxBodyRunes {
 		return body, false, nil
@@ -167,26 +167,26 @@ func supportingFiles(dir string) []string {
 func readSupportingFile(dir, filePath string) (string, error) {
 	clean := filepath.Clean(strings.TrimSpace(filePath))
 	if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
-		return "", fmt.Errorf("file_path must stay inside the skill directory")
+		return "", errPathInside
 	}
 	abs := filepath.Join(dir, clean)
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", fmt.Errorf("file %q not found in this skill", clean)
+			return "", fmt.Errorf("file %q not found in this skill: %w", clean, errFileMissing)
 		}
-		return "", fmt.Errorf("file %q is unavailable", clean)
+		return "", fmt.Errorf("file %q is unavailable: %w", clean, errFileDown)
 	}
 	base, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", fmt.Errorf("file %q is unavailable", clean)
+		return "", fmt.Errorf("file %q is unavailable: %w", clean, errFileDown)
 	}
 	if resolved != base && !strings.HasPrefix(resolved, base+string(filepath.Separator)) {
-		return "", fmt.Errorf("file_path must stay inside the skill directory")
+		return "", errPathInside
 	}
 	raw, err := os.ReadFile(resolved)
 	if err != nil {
-		return "", fmt.Errorf("file %q is unavailable", clean)
+		return "", fmt.Errorf("file %q is unavailable: %w", clean, errFileDown)
 	}
 	if len(raw) > maxSkillFileBytes {
 		raw = raw[:maxSkillFileBytes]

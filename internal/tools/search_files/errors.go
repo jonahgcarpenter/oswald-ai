@@ -23,4 +23,6 @@ var (
 	errLimitRange    = config.NewCodedError("tool_search_limit", "limit must be an integer between 1 and 500")
 	errFileDown      = config.NewCodedError("tool_search_unavailable", "file is unavailable")
 	errContextRange  = config.NewCodedError("tool_search_context", "context must be an integer between 0 and 10")
+	errMustBeInt     = config.NewCodedError("tool_search_integer", "value must be an integer")
+	errUnknownArg    = config.NewCodedError("tool_search_argument", "unknown argument")
 )

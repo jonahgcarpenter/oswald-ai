@@ -15,4 +15,6 @@ var (
 	errCodeRequired  = config.NewCodedError("tool_exec_code", "code is required")
 	errCodeLimit     = config.NewCodedError("tool_exec_limit", "code exceeds size limit")
 	errScanDenied    = config.NewCodedError("tool_exec_scan", "code denied by policy scan")
+	errMustBeBool    = config.NewCodedError("tool_exec_bool", "value must be a boolean")
+	errUnknownArg    = config.NewCodedError("tool_exec_argument", "unknown argument")
 )

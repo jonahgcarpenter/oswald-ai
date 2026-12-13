@@ -83,7 +83,7 @@ func renameProfile(ctx context.Context, root string, args []string, stdout, stde
 func refuseRoutedProfile(root, name string, stderr io.Writer) error {
 	cfg, err := config.LoadProfiles(root)
 	if err != nil {
-		return fmt.Errorf("could not validate gateway routes: %v", err)
+		return fmt.Errorf("could not validate gateway routes: %w", err)
 	}
 	for _, route := range cfg.ProfileRoutes {
 		if route.Profile != name {

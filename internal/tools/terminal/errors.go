@@ -16,4 +16,7 @@ var (
 	errHeartbeatShape = config.NewCodedError("tool_terminal_heartbeat", "heartbeat must be an integer >= 0")
 	errCommandNeeded  = config.NewCodedError("tool_terminal_command", "command is required")
 	errCommandLimit   = config.NewCodedError("tool_terminal_limit", "command exceeds size limit")
+	errMustBeBool     = config.NewCodedError("tool_terminal_bool", "value must be a boolean")
+	errMustBeInt      = config.NewCodedError("tool_terminal_integer", "value must be an integer")
+	errUnknownArg     = config.NewCodedError("tool_terminal_argument", "unknown argument")
 )

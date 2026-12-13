@@ -75,18 +75,18 @@ func (v *discordTargetValidator) validateDMUser(ctx context.Context, userID stri
 	}
 	payload, err := json.Marshal(map[string]string{"recipient_id": userID})
 	if err != nil {
-		return fmt.Errorf("discord deliver target cannot be verified: %v", err)
+		return fmt.Errorf("discord deliver target cannot be verified: %w", err)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, cronValidateTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, v.apiBase+"/users/@me/channels", bytes.NewReader(payload))
 	if err != nil {
-		return fmt.Errorf("discord deliver target cannot be verified: %v", err)
+		return fmt.Errorf("discord deliver target cannot be verified: %w", err)
 	}
 	v.authorize(req)
 	status, err := v.roundTripStatus(req)
 	if err != nil {
-		return fmt.Errorf("discord deliver target cannot be verified: %v", err)
+		return fmt.Errorf("discord deliver target cannot be verified: %w", err)
 	}
 	switch {
 	case status >= 200 && status < 300:
@@ -110,19 +110,19 @@ func (v *discordTargetValidator) fetchChannel(ctx context.Context, chatID string
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, v.apiBase+"/channels/"+chatID, nil)
 	if err != nil {
-		return nil, fmt.Errorf("discord deliver target cannot be verified: %v", err)
+		return nil, fmt.Errorf("discord deliver target cannot be verified: %w", err)
 	}
 	v.authorize(req)
 	resp, err := v.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("discord deliver target cannot be verified: %v", err)
+		return nil, fmt.Errorf("discord deliver target cannot be verified: %w", err)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		var channel discordChannel
 		if err := json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&channel); err != nil {
-			return nil, fmt.Errorf("discord deliver target cannot be verified: %v", err)
+			return nil, fmt.Errorf("discord deliver target cannot be verified: %w", err)
 		}
 		return &channel, nil
 	case resp.StatusCode == http.StatusNotFound:
@@ -144,12 +144,12 @@ func (v *discordTargetValidator) validateGuildMember(ctx context.Context, guildI
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, v.apiBase+"/guilds/"+guildID+"/members/"+userID, nil)
 	if err != nil {
-		return fmt.Errorf("discord deliver target cannot be verified: %v", err)
+		return fmt.Errorf("discord deliver target cannot be verified: %w", err)
 	}
 	v.authorize(req)
 	status, err := v.roundTripStatus(req)
 	if err != nil {
-		return fmt.Errorf("discord deliver target cannot be verified: %v", err)
+		return fmt.Errorf("discord deliver target cannot be verified: %w", err)
 	}
 	switch {
 	case status >= 200 && status < 300:

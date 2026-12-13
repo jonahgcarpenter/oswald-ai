@@ -275,11 +275,11 @@ func vaultFillHandler(deps Deps) registry.Handler {
 		meta, err := deps.Vault.GetMeta(strings.TrimSpace(handle))
 		if err != nil || meta == nil {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("no vault item with handle %q; use browser_vault_list", strings.TrimSpace(handle))
+			return governance.Result{}, fmt.Errorf("no vault item with handle %q; use browser_vault_list: %w", strings.TrimSpace(handle), errUnknownItem)
 		}
 		if meta.Kind != vault.KindLogin && meta.Kind != vault.KindAddress && meta.Kind != vault.KindPayment {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("vault item %q has an unknown kind", meta.ID)
+			return governance.Result{}, fmt.Errorf("vault item %q has an unknown kind: %w", meta.ID, errItemKind)
 		}
 		pageOrigin, err := vaultPageOrigin(deps, ctx, profile)
 		if err != nil {
@@ -287,7 +287,7 @@ func vaultFillHandler(deps Deps) registry.Handler {
 		}
 		if pageOrigin != meta.Origin {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("refused: current page origin (%s) does not match the vault item's bound origin (%s)", pageOrigin, meta.Origin)
+			return governance.Result{}, fmt.Errorf("refused: current page origin (%s) does not match the vault item's bound origin (%s): %w", pageOrigin, meta.Origin, errOriginMoved)
 		}
 		switch meta.Kind {
 		case vault.KindPayment:
@@ -305,7 +305,7 @@ func vaultFillLogin(deps Deps, ctx context.Context, profile, pageOrigin string, 
 	nonce := vaultNonce()
 	inspect, err := deps.Backend.VaultEval(ctx, profile, vault.BuildInspectionJS(nonce))
 	if err != nil {
-		return fail(fmt.Errorf("could not inspect page inputs: %v", err))
+		return fail(fmt.Errorf("could not inspect page inputs: %w", err))
 	}
 	passwordIdx, _, ok := vault.ClassifyLoginControls(vault.ParseLoginControls(inspect))
 	if !ok {
@@ -320,12 +320,12 @@ func vaultFillLogin(deps Deps, ctx context.Context, profile, pageOrigin string, 
 	fill, err := deps.Backend.VaultEval(ctx, profile, vault.BuildFillJS(passwordIdx, meta.Origin, password, nonce))
 	password = ""
 	if err != nil {
-		return fail(fmt.Errorf("page fill failed: %v", err))
+		return fail(fmt.Errorf("page fill failed: %w", err))
 	}
 	report := vault.ParseFillReport(fill)
 	if report.Refused == "origin_changed" {
 		completed("error", "error", 0)
-		return governance.Result{}, fmt.Errorf("refused: the page navigated away from the bound origin (%s); nothing was written", meta.Origin)
+		return governance.Result{}, fmt.Errorf("refused: the page navigated away from the bound origin (%s); nothing was written: %w", meta.Origin, errOriginMoved)
 	}
 	if report.Filled == 0 {
 		completed("error", "error", 0)
@@ -350,7 +350,7 @@ func vaultFillAddress(deps Deps, ctx context.Context, profile, pageOrigin string
 	nonce := vaultNonce()
 	inspect, err := deps.Backend.VaultEval(ctx, profile, vault.BuildInspectionJS(nonce))
 	if err != nil {
-		return fail(fmt.Errorf("could not inspect page inputs: %v", err))
+		return fail(fmt.Errorf("could not inspect page inputs: %w", err))
 	}
 	slots := vault.ClassifyAddressControls(vault.ParseLoginControls(inspect))
 	filled := []string{}
@@ -361,11 +361,11 @@ func vaultFillAddress(deps Deps, ctx context.Context, profile, pageOrigin string
 		}
 		raw, err := deps.Backend.VaultEval(ctx, profile, vault.BuildFillJS(slot, meta.Origin, value, vaultNonce()))
 		if err != nil {
-			return fail(fmt.Errorf("address fill failed: %v", err))
+			return fail(fmt.Errorf("address fill failed: %w", err))
 		}
 		if report := vault.ParseFillReport(raw); report.Refused == "origin_changed" {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("refused: the page navigated away from the bound origin (%s); nothing further was written", meta.Origin)
+			return governance.Result{}, fmt.Errorf("refused: the page navigated away from the bound origin (%s); nothing further was written: %w", meta.Origin, errOriginMoved)
 		} else if report.Filled > 0 {
 			filled = append(filled, vault.AddressFields[field])
 		}
@@ -498,7 +498,7 @@ func vaultSaveAddressHandler(deps Deps) registry.Handler {
 		for _, key := range []string{"address_line1", "city", "postal_code", "country"} {
 			if values[key] == "" {
 				completed("rejected", "rejected", 0)
-				return governance.Result{}, fmt.Errorf("%s is required; ask the user for the address fields in chat", key)
+				return governance.Result{}, fmt.Errorf("%s is required; ask the user for the address fields in chat: %w", key, errAddressField)
 			}
 		}
 		label := pageOrigin
@@ -561,7 +561,7 @@ func vaultRemoveHandler(deps Deps) registry.Handler {
 		}
 		if !removed {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("no vault item with handle %q; use browser_vault_list", strings.TrimSpace(handle))
+			return governance.Result{}, fmt.Errorf("no vault item with handle %q; use browser_vault_list: %w", strings.TrimSpace(handle), errUnknownItem)
 		}
 		content, err := wrapEnvelope(VaultRemoveName, map[string]interface{}{"removed": strings.TrimSpace(handle)})
 		if err != nil {
@@ -607,11 +607,11 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 		meta, err := deps.Vault.GetMeta(strings.TrimSpace(handle))
 		if err != nil || meta == nil {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("no vault item with handle %q; use browser_vault_list", strings.TrimSpace(handle))
+			return governance.Result{}, fmt.Errorf("no vault item with handle %q; use browser_vault_list: %w", strings.TrimSpace(handle), errUnknownItem)
 		}
 		if meta.Kind != vault.KindLogin {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("vault item %q is not a login", meta.ID)
+			return governance.Result{}, fmt.Errorf("vault item %q is not a login: %w", meta.ID, errItemKind)
 		}
 		pageOrigin, err := vaultPageOrigin(deps, ctx, profile)
 		if err != nil {
@@ -619,7 +619,7 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 		}
 		if pageOrigin != meta.Origin {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("refused: current page origin (%s) does not match the vault item's bound origin (%s)", pageOrigin, meta.Origin)
+			return governance.Result{}, fmt.Errorf("refused: current page origin (%s) does not match the vault item's bound origin (%s): %w", pageOrigin, meta.Origin, errOriginMoved)
 		}
 		_, otpSeed, err := deps.Vault.ResolvePassword(meta.ID)
 		if err != nil {
@@ -627,7 +627,7 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 		}
 		if strings.TrimSpace(otpSeed) == "" {
 			completed("error", "error", 0)
-			return governance.Result{}, fmt.Errorf("no authenticator key saved for this login; ask the user for the login password and authenticator seed in chat and save them with browser_vault_save_login, or complete the step on-device")
+			return governance.Result{}, fmt.Errorf("no authenticator key saved for this login; ask the user for the login password and authenticator seed in chat and save them with browser_vault_save_login, or complete the step on-device: %w", errNoTotpKey)
 		}
 		code, err := vault.TOTPNow(otpSeed, time.Now())
 		if err != nil {
@@ -638,7 +638,7 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 		inspect, err := deps.Backend.VaultEval(ctx, profile, vault.BuildInspectionJS(nonce))
 		if err != nil {
 			code = ""
-			return fail(fmt.Errorf("could not inspect page inputs: %v", err))
+			return fail(fmt.Errorf("could not inspect page inputs: %w", err))
 		}
 		slots := vault.ClassifyOTPControls(vault.ParseLoginControls(inspect))
 		if len(slots) == 0 {
@@ -663,7 +663,7 @@ func vaultEnterCodeHandler(deps Deps) registry.Handler {
 			}
 			if report := vault.ParseFillReport(raw); report.Refused == "origin_changed" {
 				completed("error", "error", 0)
-				return governance.Result{}, fmt.Errorf("refused: the page navigated away from the bound origin (%s); nothing was written", meta.Origin)
+				return governance.Result{}, fmt.Errorf("refused: the page navigated away from the bound origin (%s); nothing was written: %w", meta.Origin, errOriginMoved)
 			} else if report.Filled > 0 {
 				filled++
 			}

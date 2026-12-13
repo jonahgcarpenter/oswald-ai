@@ -91,10 +91,10 @@ type ToolPolicy struct {
 func (p ToolPolicy) Validate() error {
 	history := p.History.Effective()
 	if history.Mode != HistoryNone && history.Mode != HistoryMetadata && history.Mode != HistoryFull {
-		return fmt.Errorf("invalid history mode %q", history.Mode)
+		return fmt.Errorf("invalid history mode %q: %w", history.Mode, errHistMode)
 	}
 	if history.MaxArgumentBytes < 0 || history.MaxResultRunes < 0 {
-		return fmt.Errorf("history limits must not be negative")
+		return errHistLimits
 	}
 	return nil
 }
@@ -117,10 +117,10 @@ func DefaultGlobalPolicy() GlobalPolicy {
 // Validate checks the request-wide limits.
 func (p GlobalPolicy) Validate() error {
 	if p.MaxExecutions <= 0 {
-		return fmt.Errorf("max executions must be positive")
+		return errExecutions
 	}
 	if p.MaxToolIterations <= 0 {
-		return fmt.Errorf("max tool iterations must be positive")
+		return errIterations
 	}
 	return nil
 }

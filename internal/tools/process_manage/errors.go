@@ -14,5 +14,7 @@ var (
 	errOffsetRange   = config.NewCodedError("tool_process_offset", "offset must be an integer >= 0")
 	errLimitRange    = config.NewCodedError("tool_process_limit", "limit must be an integer between 1 and 2000")
 	errActionShape   = config.NewCodedError("tool_process_action", "action must be list|poll|log|wait|kill|write|submit|close|handoff")
+	errMustBeInt     = config.NewCodedError("tool_process_integer", "value must be an integer")
+	errUnknownArg    = config.NewCodedError("tool_process_argument", "unknown argument")
 	errScanDenied    = config.NewCodedError("tool_process_scan", "process input denied by policy scan")
 )

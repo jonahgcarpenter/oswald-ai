@@ -57,12 +57,12 @@ type InstallSource struct {
 func ParseInstallSource(raw string) (InstallSource, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || len(trimmed) > 1024 || strings.ContainsAny(trimmed, "\r\n\x00") || strings.ContainsAny(trimmed, " \t") {
-		return InstallSource{}, fmt.Errorf("invalid skill source")
+		return InstallSource{}, errSrcInvalid
 	}
 	if hubOwnerRE.MatchString(trimmed) && !strings.Contains(trimmed, ":") {
 		owner, repo, _ := strings.Cut(trimmed, "/")
 		if owner == "." || owner == ".." || repo == "." || repo == ".." {
-			return InstallSource{}, fmt.Errorf("invalid skill source")
+			return InstallSource{}, errSrcInvalid
 		}
 		return InstallSource{Kind: "git", URL: "https://github.com/" + trimmed + ".git"}, nil
 	}
@@ -71,18 +71,18 @@ func ParseInstallSource(raw string) (InstallSource, error) {
 		return InstallSource{Kind: "git", URL: trimmed}, nil
 	}
 	if strings.HasPrefix(lowered, "http://") {
-		return InstallSource{}, fmt.Errorf("skill git URLs must use https")
+		return InstallSource{}, errSrcGit
 	}
 	path := trimmed
 	if strings.HasPrefix(lowered, "file://") {
 		path = strings.TrimPrefix(trimmed, "file://")
 	}
 	if !filepath.IsAbs(path) {
-		return InstallSource{}, fmt.Errorf("skill paths must be absolute or file:// URLs")
+		return InstallSource{}, errSrcPaths
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() {
-		return InstallSource{}, fmt.Errorf("skill source directory is unavailable")
+		return InstallSource{}, errSrcDir
 	}
 	return InstallSource{Kind: "local", URL: filepath.Clean(path)}, nil
 }
@@ -94,7 +94,7 @@ func ValidateInstallRef(ref string) error {
 		return nil
 	}
 	if !hubSHARE.MatchString(strings.TrimSpace(ref)) {
-		return fmt.Errorf("skill --ref must be a full 40-character commit SHA")
+		return errRefSHA
 	}
 	return nil
 }
@@ -107,7 +107,7 @@ func ValidateInstallSubdir(subdir string) (string, error) {
 		return "", nil
 	}
 	if filepath.IsAbs(trimmed) || strings.Contains(trimmed, "..") || strings.ContainsRune(trimmed, 0) || len(trimmed) > 512 {
-		return "", fmt.Errorf("invalid skill subdirectory")
+		return "", errSubdir
 	}
 	return filepath.Clean(trimmed), nil
 }
@@ -117,10 +117,10 @@ func ValidateInstallSubdir(subdir string) (string, error) {
 func MetadataPath(profileRoot, name string) (string, error) {
 	key, err := validateNewName(name)
 	if err != nil {
-		return "", fmt.Errorf("invalid skill name %q", name)
+		return "", fmt.Errorf("invalid skill name %q: %w", name, errNameShape)
 	}
 	if strings.TrimSpace(profileRoot) == "" {
-		return "", fmt.Errorf("profile root is unavailable")
+		return "", errRootDown
 	}
 	return filepath.Join(profileRoot, "skills", key, metadataFileName), nil
 }
@@ -132,7 +132,7 @@ func WriteInstallMetadata(dest string, meta InstallMetadata) error {
 		return fmt.Errorf("encode skill metadata: %w", err)
 	}
 	if len(data) > maxInstallMetadata {
-		return fmt.Errorf("skill metadata exceeds size limit")
+		return errMetaLimit
 	}
 	if err := os.WriteFile(filepath.Join(dest, metadataFileName), append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("write skill metadata: %w", err)
@@ -152,11 +152,11 @@ func ReadInstallMetadata(profileRoot, name string) (InstallMetadata, error) {
 		return InstallMetadata{}, err
 	}
 	if len(data) > maxInstallMetadata+1 {
-		return InstallMetadata{}, fmt.Errorf("skill metadata exceeds size limit")
+		return InstallMetadata{}, errMetaLimit
 	}
 	var meta InstallMetadata
 	if err := json.Unmarshal(data, &meta); err != nil {
-		return InstallMetadata{}, fmt.Errorf("skill metadata is not valid")
+		return InstallMetadata{}, errMetaInvalid
 	}
 	return meta, nil
 }
@@ -167,11 +167,11 @@ func ReadInstallMetadata(profileRoot, name string) (InstallMetadata, error) {
 func ValidateBundle(dir string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil || len(data) == 0 || len(data) > maxSkillFileBytes {
-		return "", fmt.Errorf("skill bundle has no readable SKILL.md")
+		return "", errBundleSKILL
 	}
 	front, _, ok := parseFrontmatter(string(data))
 	if !ok {
-		return "", fmt.Errorf("skill SKILL.md is not valid")
+		return "", errMetaInvalid
 	}
 	name := strings.ToLower(strings.TrimSpace(front.name))
 	if name == "" {
@@ -218,7 +218,7 @@ func InstallSkill(ctx context.Context, profileRoot, raw, ref, subdir string, for
 			// revision and supports update. File clones need no network.
 			source = InstallSource{Kind: "git", URL: source.URL}
 		} else if ref != "" {
-			return InstallResult{}, fmt.Errorf("skill --ref applies to git sources only")
+			return InstallResult{}, errRefScope
 		}
 	}
 	staging, err := os.MkdirTemp("", "oswald-skill-*")
@@ -242,7 +242,7 @@ func InstallSkill(ctx context.Context, profileRoot, raw, ref, subdir string, for
 	case "local":
 		checkout = source.URL
 	default:
-		return InstallResult{}, fmt.Errorf("invalid skill source")
+		return InstallResult{}, errSrcInvalid
 	}
 	bundleDir := checkout
 	if cleanSubdir != "" {
@@ -291,13 +291,13 @@ func InstallSkill(ctx context.Context, profileRoot, raw, ref, subdir string, for
 func existingSkillState(profileRoot, name string, source InstallSource, subdir, ref string) (InstallResult, bool, error) {
 	meta, err := ReadInstallMetadata(profileRoot, name)
 	if err != nil {
-		return InstallResult{}, false, fmt.Errorf("skill %q is already installed but unmanaged (use --force to replace)", name)
+		return InstallResult{}, false, fmt.Errorf("skill %q is already installed but unmanaged (use --force to replace): %w", name, errUnmanaged)
 	}
 	if meta.Source != source.Kind || meta.URL != source.URL || meta.Subdir != subdir {
-		return InstallResult{}, false, fmt.Errorf("skill %q is already installed from a different source (use --force to replace)", name)
+		return InstallResult{}, false, fmt.Errorf("skill %q is already installed from a different source (use --force to replace): %w", name, errSourceConflict)
 	}
 	if ref != "" && ref != meta.Revision {
-		return InstallResult{}, false, fmt.Errorf("skill %q is installed at another revision (use skills update to move it)", name)
+		return InstallResult{}, false, fmt.Errorf("skill %q is installed at another revision (use skills update to move it): %w", name, errVersionConflict)
 	}
 	return InstallResult{Name: name, Revision: meta.Revision, Pinned: meta.Pinned, AlreadyInstalled: true}, true, nil
 }
@@ -311,7 +311,7 @@ func UpdateSkill(ctx context.Context, profileRoot, name, ref string, force bool)
 	_ = force
 	key, err := validateNewName(name)
 	if err != nil {
-		return InstallResult{}, fmt.Errorf("invalid skill name %q", name)
+		return InstallResult{}, fmt.Errorf("invalid skill name %q: %w", name, errNameShape)
 	}
 	name = key
 	if err := ValidateInstallRef(ref); err != nil {
@@ -321,15 +321,15 @@ func UpdateSkill(ctx context.Context, profileRoot, name, ref string, force bool)
 	meta, err := ReadInstallMetadata(profileRoot, name)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return InstallResult{}, fmt.Errorf("skill %q is not a managed install", name)
+			return InstallResult{}, fmt.Errorf("skill %q is not a managed install: %w", name, errNotManaged)
 		}
 		return InstallResult{}, err
 	}
 	if meta.Pinned && ref == "" {
-		return InstallResult{}, fmt.Errorf("skill %q is pinned; choose a new commit explicitly", name)
+		return InstallResult{}, fmt.Errorf("skill %q is pinned; choose a new commit explicitly: %w", name, errPinned)
 	}
 	if meta.Source != "git" {
-		return InstallResult{}, fmt.Errorf("skill %q is not a git install; reinstall it to refresh", name)
+		return InstallResult{}, fmt.Errorf("skill %q is not a git install; reinstall it to refresh: %w", name, errNotGit)
 	}
 	dest := filepath.Join(profileRoot, "skills", name)
 	staging, err := os.MkdirTemp("", "oswald-skill-*")
@@ -393,12 +393,12 @@ func UpdateSkill(ctx context.Context, profileRoot, name, ref string, force bool)
 func RemoveSkill(profileRoot, name string, full bool) error {
 	key, err := validateNewName(name)
 	if err != nil {
-		return fmt.Errorf("invalid skill name %q", name)
+		return fmt.Errorf("invalid skill name %q: %w", name, errNameShape)
 	}
 	name = key
 	dest := filepath.Join(profileRoot, "skills", name)
 	if _, err := os.Lstat(dest); err != nil {
-		return fmt.Errorf("unknown skill %q", name)
+		return fmt.Errorf("unknown skill %q: %w", name, errUnknownSkill)
 	}
 	if err := os.RemoveAll(dest); err != nil {
 		return fmt.Errorf("remove skill: %w", err)
@@ -454,21 +454,21 @@ func copySkillTree(src, dest string) error {
 			return os.MkdirAll(target, 0700)
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
-			return fmt.Errorf("skill bundle contains a symlink")
+			return errBundleSymlink
 		}
 		if !entry.Type().IsRegular() {
-			return fmt.Errorf("skill bundle file is not a regular file")
+			return errBundleRegular
 		}
 		count++
 		if count > maxHubFiles {
-			return fmt.Errorf("skill bundle exceeds file limit")
+			return errBundleLimit
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		if len(data) > maxHubFileBytes {
-			return fmt.Errorf("skill bundle file exceeds size limit")
+			return errBundleSize
 		}
 		return os.WriteFile(target, data, 0600)
 	})
@@ -509,9 +509,9 @@ func hubGitRun(ctx context.Context, dir string, timeout time.Duration, args ...s
 	if err != nil {
 		_ = output
 		if runCtx.Err() == context.DeadlineExceeded {
-			return "", fmt.Errorf("skill fetch timed out")
+			return "", errFetchTimeout
 		}
-		return "", fmt.Errorf("skill fetch failed")
+		return "", errFetchFailed
 	}
 	return strings.TrimSpace(string(output)), nil
 }
@@ -534,10 +534,10 @@ func hubGitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
 	}
 	head, err := hubGitRun(ctx, dir, hubRevTimeout, "rev-parse", "HEAD")
 	if err != nil || !hubSHARE.MatchString(head) {
-		return "", fmt.Errorf("skill fetch failed")
+		return "", errFetchFailed
 	}
 	if ref != "" && head != ref {
-		return "", fmt.Errorf("skill ref mismatch")
+		return "", errRefMismatch
 	}
 	return head, nil
 }
@@ -556,11 +556,11 @@ func hubGitLsRemote(ctx context.Context, url string) (string, error) {
 	cmd.Env = hubGitEnv(tmp)
 	output, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("skill fetch failed")
+		return "", errFetchFailed
 	}
 	fields := strings.Fields(string(output))
 	if len(fields) == 0 || !hubSHARE.MatchString(fields[0]) {
-		return "", fmt.Errorf("skill fetch failed")
+		return "", errFetchFailed
 	}
 	return fields[0], nil
 }

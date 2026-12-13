@@ -105,17 +105,17 @@ func (v *imessageTargetValidator) chatExists(ctx context.Context, chatGUID strin
 	}
 	endpoint, err := v.blueBubblesEndpoint("/api/v1/chat/" + chatGUID)
 	if err != nil {
-		return fmt.Errorf("imessage deliver target cannot be verified: %v", err)
+		return fmt.Errorf("imessage deliver target cannot be verified: %w", err)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, cronValidateTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return fmt.Errorf("imessage deliver target cannot be verified: %v", err)
+		return fmt.Errorf("imessage deliver target cannot be verified: %w", err)
 	}
 	resp, err := v.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("imessage deliver target cannot be verified: %v", err)
+		return fmt.Errorf("imessage deliver target cannot be verified: %w", err)
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 512))

@@ -20,4 +20,8 @@ var (
 	errImageRedirect = config.NewCodedError("tool_read_image", "cannot read images/binary — use vision_analyze for images")
 	errGIFRedirect   = config.NewCodedError("tool_read_gif", "cannot read GIFs — vision_analyze loads the first frame")
 	errAudioRedirect = config.NewCodedError("tool_read_audio", "cannot read audio — use ffprobe for metadata and ffmpeg to trim or transcode; you cannot listen to audio or transcribe it")
+	errMustBeInt     = config.NewCodedError("tool_read_integer", "value must be an integer")
+	errUnknownArg    = config.NewCodedError("tool_read_argument", "unknown argument")
+	errFileSuggest   = config.NewCodedError("tool_read_suggest", "file not found")
+	errOffsetRange2  = config.NewCodedError("tool_read_offset_range", "offset exceeds file length")
 )

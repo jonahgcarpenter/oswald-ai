@@ -30,7 +30,7 @@ func (dg *Gateway) connectAndListen() error {
 
 	var helloPayload Payload
 	if err := conn.ReadJSON(&helloPayload); err != nil || helloPayload.Op != 10 {
-		return fmt.Errorf("Expected HELLO payload: %v", err)
+		return fmt.Errorf("Expected HELLO payload: %w", err)
 	}
 
 	var hello HelloEvent

@@ -18,4 +18,8 @@ var (
 	errNewType       = config.NewCodedError("tool_patch_new_type", "new_string must be a string")
 	errFileNotFound  = config.NewCodedError("tool_patch_not_found", "file not found")
 	errFileDown      = config.NewCodedError("tool_patch_unavailable", "file is unavailable")
+	errMustBeBool    = config.NewCodedError("tool_patch_bool", "value must be a boolean")
+	errUnknownArg    = config.NewCodedError("tool_patch_argument", "unknown argument")
+	errMultiMatch    = config.NewCodedError("tool_patch_multi", "old_string matches multiple locations")
+	errClosestMatch  = config.NewCodedError("tool_patch_closest", "old_string not found")
 )

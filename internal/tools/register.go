@@ -309,11 +309,11 @@ func registerBrowserTools(reg *registry.Registry, cfg *config.Config, cache *ima
 	for _, name := range names {
 		policy, ok := policies[name]
 		if !ok {
-			return fmt.Errorf("missing browser policy for %s", name)
+			return fmt.Errorf("missing browser policy for %s: %w", name, errBrowserPolicy)
 		}
 		handler, ok := handlers[name]
 		if !ok {
-			return fmt.Errorf("missing browser handler for %s", name)
+			return fmt.Errorf("missing browser handler for %s: %w", name, errBrowserHandler)
 		}
 		if err := reg.RegisterHandler(name, policy, registry.Handler(handler)); err != nil {
 			return fmt.Errorf("register %s tool: %w", name, err)

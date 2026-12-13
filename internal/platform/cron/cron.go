@@ -369,7 +369,7 @@ func (s *Store) loadJobs() ([]Job, error) {
 	// hand, so any legacy or foreign entry fails closed with guidance.
 	var raw []json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, fmt.Errorf("jobs.json needs manual update (unsupported shape): %v", err)
+		return nil, fmt.Errorf("jobs.json needs manual update (unsupported shape): %w", err)
 	}
 	jobs := make([]Job, 0, len(raw))
 	for i, item := range raw {
@@ -377,7 +377,7 @@ func (s *Store) loadJobs() ([]Job, error) {
 		dec := json.NewDecoder(bytes.NewReader(item))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&job); err != nil {
-			return nil, fmt.Errorf("jobs.json needs manual update (entry %d unsupported): %v", i, err)
+			return nil, fmt.Errorf("jobs.json needs manual update (entry %d unsupported): %w", i, err)
 		}
 		if strings.TrimSpace(job.ID) == "" || strings.TrimSpace(job.Schedule.Kind) == "" {
 			return nil, fmt.Errorf("jobs.json needs manual update (entry %d unsupported): missing id or schedule", i)
