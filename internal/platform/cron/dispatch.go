@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
 // AgentCall is one scheduled agent turn. Model pins the turn to an explicit
@@ -44,7 +46,7 @@ type AgentFunc func(ctx context.Context, call AgentCall) (AgentResult, error)
 // ErrShuttingDown reports a turn that never ran because the server is
 // draining for a restart. The dispatcher records it without burning retries
 // or failure-streak accounting.
-var ErrShuttingDown = errors.New("server is shutting down")
+var ErrShuttingDown = config.NewCodedError("cron_shutting_down", "server is shutting down")
 
 // Sender delivers finished job output to a conversation. DeliverMention
 // carries a groupchat mention (address plus header line); senders that tap
@@ -209,10 +211,10 @@ func (d *Dispatcher) assemblePrompt(ctx context.Context, job *Job) (string, erro
 func (d *Dispatcher) RunOne(ctx context.Context, job Job, waitBound time.Duration) (Execution, string, error) {
 	started := d.now()
 	if d == nil || d.Store == nil {
-		return Execution{}, "", errors.New("cron dispatcher is unavailable")
+		return Execution{}, "", errDispatcherDown
 	}
 	if !d.Store.TryClaim(job.ID) {
-		return Execution{}, "", errors.New("job is already running")
+		return Execution{}, "", errAlreadyRunning
 	}
 	defer d.Store.Release(job.ID)
 	if job.NoAgent {
@@ -391,7 +393,7 @@ func deliverMentioned(ctx context.Context, sender Sender, profile, sessionKey st
 // transport session key, and the groupchat mention (empty for DMs).
 func (d *Dispatcher) resolveTarget(job *Job) (Sender, string, Mention, error) {
 	if job == nil {
-		return nil, "", Mention{}, errors.New("cron job is unavailable")
+		return nil, "", Mention{}, errJobDown
 	}
 	platform, err := normalizePlatform(job.Deliver.Platform)
 	if err != nil {
@@ -400,11 +402,11 @@ func (d *Dispatcher) resolveTarget(job *Job) (Sender, string, Mention, error) {
 	chatID := strings.TrimSpace(job.Deliver.ChatID)
 	userID := strings.TrimSpace(job.Deliver.UserID)
 	if chatID == "" {
-		return nil, "", Mention{}, errors.New("deliver chat_id is required")
+		return nil, "", Mention{}, errDeliverChat
 	}
 	sender, ok := d.Senders[platform]
 	if !ok || sender == nil {
-		return nil, "", Mention{}, errors.New("no live sender for deliver platform " + platform)
+		return nil, "", Mention{}, fmt.Errorf("no live sender for deliver platform %s: %w", platform, errDeliverSender)
 	}
 	// A chat addressed at the user themselves (or the dm marker) routes as
 	// a DM and never mentions.

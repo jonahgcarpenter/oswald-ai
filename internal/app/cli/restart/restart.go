@@ -10,7 +10,6 @@ package restart
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -43,7 +42,7 @@ var resolveServerPID = func() (int, error) {
 	if isServerPID(1) {
 		return 1, nil
 	}
-	return 0, errors.New("server not found in local PID namespace")
+	return 0, errNoServer
 }
 
 // Run signals the local server. Exit codes mirror the parent cli convention.

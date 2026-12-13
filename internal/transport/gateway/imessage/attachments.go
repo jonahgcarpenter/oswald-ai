@@ -200,7 +200,7 @@ func mediaCatchAll(filename, contentType string) bool {
 
 func (g *Gateway) fetchMediaBytes(attachment attachment) ([]byte, error) {
 	if strings.TrimSpace(attachment.GUID) == "" {
-		return nil, fmt.Errorf("attachment GUID is empty")
+		return nil, errAttachGUID
 	}
 	endpoint, err := buildBlueBubblesAttachmentEndpoint(g.BlueBubblesURL, attachment.GUID, g.BlueBubblesPassword)
 	if err != nil {
@@ -216,17 +216,17 @@ func (g *Gateway) fetchMediaBytes(attachment attachment) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("download BlueBubbles attachment failed with status %d", resp.StatusCode)
+		return nil, fmt.Errorf("download BlueBubbles attachment failed with status %d: %w", resp.StatusCode, errAttachDownload)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, media.MaxMediaBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read BlueBubbles attachment: %w", err)
 	}
 	if len(body) > media.MaxMediaBytes {
-		return nil, fmt.Errorf("attachment exceeds %d bytes", media.MaxMediaBytes)
+		return nil, fmt.Errorf("attachment exceeds %d bytes: %w", media.MaxMediaBytes, errAttachTooLarge)
 	}
 	if len(body) == 0 {
-		return nil, fmt.Errorf("attachment is empty")
+		return nil, errAttachEmpty
 	}
 	return body, nil
 }
@@ -279,7 +279,7 @@ func (g *Gateway) fetchAttachmentImage(attachment attachment, scoped ...*config.
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		log.Debug("gateway.attachment.fetch_failed", "failed to fetch imessage attachment", config.F("http_status", resp.StatusCode), config.F("response_bytes", len(body)), config.F("status", "degraded"))
-		return llm.InputImage{}, fmt.Errorf("download BlueBubbles attachment failed with status %d", resp.StatusCode)
+		return llm.InputImage{}, fmt.Errorf("download BlueBubbles attachment failed with status %d: %w", resp.StatusCode, errAttachDownload)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, media.MaxImageBytes+1))
@@ -287,7 +287,7 @@ func (g *Gateway) fetchAttachmentImage(attachment attachment, scoped ...*config.
 		return llm.InputImage{}, fmt.Errorf("read BlueBubbles attachment: %w", err)
 	}
 	if len(body) > media.MaxImageBytes {
-		return llm.InputImage{}, fmt.Errorf("attachment exceeds %d bytes", media.MaxImageBytes)
+		return llm.InputImage{}, fmt.Errorf("attachment exceeds %d bytes: %w", media.MaxImageBytes, errAttachTooLarge)
 	}
 
 	result, err := media.NormalizeInputImageFromBytes(resp.Header, attachment.MimeType, body, attachment.TransferName)
@@ -367,7 +367,7 @@ func (g *Gateway) loadDocuments(attachments []attachment, userID string, scoped 
 
 func (g *Gateway) fetchDocumentBytes(attachment attachment) ([]byte, error) {
 	if strings.TrimSpace(attachment.GUID) == "" {
-		return nil, fmt.Errorf("attachment GUID is empty")
+		return nil, errAttachGUID
 	}
 	endpoint, err := buildBlueBubblesAttachmentEndpoint(g.BlueBubblesURL, attachment.GUID, g.BlueBubblesPassword)
 	if err != nil {
@@ -383,17 +383,17 @@ func (g *Gateway) fetchDocumentBytes(attachment attachment) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("download BlueBubbles attachment failed with status %d", resp.StatusCode)
+		return nil, fmt.Errorf("download BlueBubbles attachment failed with status %d: %w", resp.StatusCode, errAttachDownload)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, media.MaxDocumentBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read BlueBubbles attachment: %w", err)
 	}
 	if len(body) > media.MaxDocumentBytes {
-		return nil, fmt.Errorf("attachment exceeds %d bytes", media.MaxDocumentBytes)
+		return nil, fmt.Errorf("attachment exceeds %d bytes: %w", media.MaxDocumentBytes, errAttachTooLarge)
 	}
 	if len(body) == 0 {
-		return nil, fmt.Errorf("attachment is empty")
+		return nil, errAttachEmpty
 	}
 	return body, nil
 }
@@ -467,7 +467,7 @@ func (g *Gateway) postCommandAttachment(chatGUID, selectedMessageGUID string, at
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("BlueBubbles attachment send failed with status %d", resp.StatusCode)
+		return "", fmt.Errorf("BlueBubbles attachment send failed with status %d: %w", resp.StatusCode, errAttachSend)
 	}
 	var result sendTextResponse
 	if err := json.NewDecoder(io.LimitReader(resp.Body, replyLookupBodyLimit)).Decode(&result); err != nil {

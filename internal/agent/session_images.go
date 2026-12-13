@@ -74,7 +74,7 @@ func planGeneratedImage(args map[string]interface{}, sources, selected []request
 	if raw, exists := args["image_url"]; exists {
 		selector, ok := raw.(string)
 		if !ok || selector == "" || selector != strings.TrimSpace(selector) {
-			return image, -1, fmt.Errorf("image_url must be an image path or HTTPS URL")
+			return image, -1, errImageURLPath
 		}
 		var source requestctx.InputImage
 		for _, candidate := range sources {
@@ -86,7 +86,7 @@ func planGeneratedImage(args map[string]interface{}, sources, selected []request
 		if source.ID == "" {
 			u, err := url.Parse(selector)
 			if !filepath.IsAbs(selector) && (err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil) {
-				return image, -1, fmt.Errorf("image_url must be a managed image path or HTTPS URL")
+				return image, -1, errImageURLManaged
 			}
 		} else {
 			image.ParentSourceImageID = source.ID
@@ -99,7 +99,7 @@ func planGeneratedImage(args map[string]interface{}, sources, selected []request
 		}
 	}
 	if len(selected) >= 4 {
-		return image, -1, fmt.Errorf("at most four logical images can be generated per request; edit an existing generated image using its image_url path or ask for another request")
+		return image, -1, errImageLimit
 	}
 	return image, -1, nil
 }

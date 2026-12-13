@@ -70,7 +70,7 @@ func (w *Workspace) ScratchDir() string {
 // rejecting symlink escapes along the way.
 func (w *Workspace) EnsureScratch() (string, error) {
 	if w == nil || w.root == "" {
-		return "", errors.New("workspace is unavailable")
+		return "", errWorkspaceUnavailable
 	}
 	if err := validateRoot(w.root); err != nil {
 		return "", err
@@ -90,14 +90,14 @@ func (w *Workspace) EnsureScratch() (string, error) {
 // form (workspace-relative when inside, absolute when outside).
 func (w *Workspace) Resolve(raw string) (string, string, error) {
 	if w == nil || w.root == "" {
-		return "", "", errors.New("workspace is unavailable")
+		return "", "", errWorkspaceUnavailable
 	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", "", errors.New("path is required")
+		return "", "", errPathRequired
 	}
 	if len(trimmed) > 4096 || strings.ContainsRune(trimmed, 0) {
-		return "", "", errors.New("path is invalid")
+		return "", "", errPathInvalid
 	}
 	cwd := w.root
 	var abs string
@@ -154,7 +154,7 @@ func (w *Workspace) ResolveDir(raw string) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		if w == nil || w.root == "" {
-			return "", errors.New("workspace is unavailable")
+			return "", errWorkspaceUnavailable
 		}
 		return w.root, nil
 	}
@@ -163,14 +163,14 @@ func (w *Workspace) ResolveDir(raw string) (string, error) {
 		return "", err
 	}
 	if rel, rerr := filepath.Rel(w.root, abs); rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", errors.New("path escapes the working directory")
+		return "", errPathEscape
 	}
 	info, err := os.Lstat(abs)
 	if err != nil {
-		return "", errors.New("working directory does not exist")
+		return "", errWorkspaceDirMissing
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("working directory is not a directory")
+		return "", errWorkspaceDirNotDir
 	}
 	return abs, nil
 }
@@ -251,7 +251,7 @@ func WriteRegularFile(abs, content string) error {
 	// Refuse to overwrite symlinks.
 	if info, err := os.Lstat(abs); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return errors.New("refuses to overwrite special file")
+			return errRefuseSpecial
 		}
 	}
 	if err := os.Rename(name, abs); err != nil {
@@ -285,7 +285,7 @@ func ReadRegularFile(abs string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, errNotRegular
 	}
 	// Bound single reads at 8 MiB; pagination handles the rest.
 	const maxBytes = 8 << 20
@@ -295,7 +295,7 @@ func ReadRegularFile(abs string) ([]byte, error) {
 		n, err := f.Read(chunk)
 		if n > 0 {
 			if len(buf)+n > maxBytes+1 {
-				return nil, errors.New("file exceeds size limit")
+				return nil, errFileTooLarge
 			}
 			buf = append(buf, chunk[:n]...)
 		}
@@ -354,7 +354,7 @@ func RepairCache(root, profile string, log *config.Logger) {
 func validateRoot(root string) error {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return errors.New("workspace root is unavailable")
+		return errWorkspaceRoot
 	}
 	path := string(filepath.Separator)
 	for _, part := range strings.Split(strings.TrimPrefix(abs, path), path) {
@@ -364,13 +364,13 @@ func validateRoot(root string) error {
 		path = filepath.Join(path, part)
 		info, err := os.Lstat(path)
 		if err != nil {
-			return errors.New("workspace root is unavailable")
+			return errWorkspaceRoot
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("workspace root is unavailable")
+			return errWorkspaceRoot
 		}
 		if path == abs && info.Mode().Perm()&0077 != 0 {
-			return errors.New("workspace root is unavailable")
+			return errWorkspaceRoot
 		}
 	}
 	return nil
@@ -399,7 +399,7 @@ func MkdirPrivateAll(dir string) error {
 			return err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("workspace directory is unsafe")
+			return errWorkspaceDirUnsafe
 		}
 	}
 	return nil
@@ -413,7 +413,7 @@ func resolveNoEscape(cwd, abs string) (string, error) {
 		if _, err := os.Lstat(target); err == nil {
 			break
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return "", errors.New("path is unavailable")
+			return "", errPathUnavailable
 		}
 		parent := filepath.Dir(target)
 		if parent == target {
@@ -427,13 +427,13 @@ func resolveNoEscape(cwd, abs string) (string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			resolvedBase = target
 		} else {
-			return "", errors.New("path is unavailable")
+			return "", errPathUnavailable
 		}
 	}
 	if target != abs {
 		rel, err := filepath.Rel(target, abs)
 		if err != nil {
-			return "", errors.New("path is unavailable")
+			return "", errPathUnavailable
 		}
 		if rel == "." {
 			abs = resolvedBase
@@ -448,7 +448,7 @@ func resolveNoEscape(cwd, abs string) (string, error) {
 	// Reject a symlink whose target points outside the workspace even when
 	// the lexical path looked contained.
 	if info, err := os.Lstat(abs); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return "", errors.New("path is unavailable")
+		return "", errPathUnavailable
 	}
 	return abs, nil
 }

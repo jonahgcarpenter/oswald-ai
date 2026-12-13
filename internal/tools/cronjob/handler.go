@@ -3,7 +3,6 @@ package cronjob
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -46,20 +45,20 @@ func NewCronjobManageHandler(ws *workspace.Workspace, store *cron.Store, validat
 			return governance.Result{}, err
 		}
 		if ws == nil || ws.Root() == "" || store == nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, errors.New("workspace: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := rejectUnknown(args, "action", "job_id", "name", "schedule", "prompt", "skills", "script", "no_agent", "deliver_platform", "deliver_chat_id", "deliver_user_id", "enabled_toolsets", "mcp_servers", "repeat_times", "paused", "paused_reason", "model", "provider", "base_url"); err != nil {
 			return governance.Result{}, err
 		}
 		if _, has := args["provider"]; has {
-			return governance.Result{}, errors.New("provider override is user-owned; omit unless the user explicitly asked")
+			return governance.Result{}, errProviderOwned
 		}
 		if _, has := args["base_url"]; has {
-			return governance.Result{}, errors.New("base_url override is user-owned; omit unless the user explicitly asked")
+			return governance.Result{}, errBaseURLOwned
 		}
 		action, _ := stringArg(args, "action")
 		switch strings.TrimSpace(action) {
@@ -83,7 +82,7 @@ func NewCronjobManageHandler(ws *workspace.Workspace, store *cron.Store, validat
 		case "create":
 			if _, ok := args["repeat_times"]; ok {
 				if _, err := intArg(args, "repeat_times", 0); err != nil {
-					return governance.Result{}, errors.New("repeat_times must be an integer >= 0")
+					return governance.Result{}, errRepeatShape
 				}
 			}
 			input, err := decodeCronInput(ctx, args, validators, modelValidator)
@@ -177,7 +176,7 @@ func NewCronjobManageHandler(ws *workspace.Workspace, store *cron.Store, validat
 			}
 			return governance.Result{Content: fmt.Sprintf("status: %s delivered=%t", ex.Status, ex.Delivered), Outcome: governance.OutcomeProductive}, nil
 		default:
-			return governance.Result{}, errors.New("action must be create|list|update|pause|resume|remove|run")
+			return governance.Result{}, errActionShape
 		}
 	}
 }
@@ -186,7 +185,7 @@ func decodeCronInput(ctx context.Context, args map[string]interface{}, validator
 	var job cron.Job
 	rawSchedule, _ := stringArg(args, "schedule")
 	if strings.TrimSpace(rawSchedule) == "" {
-		return cron.Job{}, errors.New("schedule is required")
+		return cron.Job{}, errScheduleNeeded
 	}
 	sched, _, err := cron.ParseSchedule(rawSchedule, time.Now().UTC())
 	if err != nil {
@@ -222,7 +221,7 @@ func decodeCronInput(ctx context.Context, args map[string]interface{}, validator
 	if raw, ok := args["mcp_servers"]; ok {
 		items, isList := raw.([]interface{})
 		if !isList {
-			return cron.Job{}, errors.New("mcp_servers must be an array of server names")
+			return cron.Job{}, errMCPServers
 		}
 		servers := stringSlice(items)
 		if err := cron.ValidateMCPServers(servers); err != nil {
@@ -243,7 +242,7 @@ func decodeCronInput(ctx context.Context, args map[string]interface{}, validator
 		job.Model = parsed
 	}
 	if job.NoAgent && job.Model != nil {
-		return cron.Job{}, errors.New("model requires agent")
+		return cron.Job{}, errModelAgent
 	}
 	return job, nil
 }
@@ -279,11 +278,11 @@ func parseModelInput(raw interface{}) (*cron.JobModel, bool, error) {
 			fields[key] = val
 		}
 	default:
-		return nil, false, errors.New("model must be {provider, model} or null")
+		return nil, false, errModelShape
 	}
 	for key := range fields {
 		if key != "provider" && key != "model" {
-			return nil, false, fmt.Errorf("unknown model field %q", key)
+			return nil, false, fmt.Errorf("unknown model field %q: %w", key, errUnknownModelField)
 		}
 	}
 	providerRaw, _ := fields["provider"].(string)
@@ -389,7 +388,7 @@ func validateDeliverTarget(ctx context.Context, validators map[string]cron.Targe
 	}
 	validator, ok := validators[strings.ToLower(strings.TrimSpace(target.Platform))]
 	if !ok || validator == nil {
-		return fmt.Errorf("deliver platform %q is not configured for delivery in this deployment", target.Platform)
+		return fmt.Errorf("deliver platform %q is not configured for delivery in this deployment: %w", target.Platform, errDeliverUnconfig)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, cronValidateTimeout)
 	defer cancel()
@@ -408,7 +407,7 @@ func deliverFromContext(ctx context.Context) (cron.Deliver, error) {
 	if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
 		return cron.NormalizeDeliver(cron.Deliver{Platform: parts[0], ChatID: parts[1]})
 	}
-	return cron.Deliver{}, errors.New("deliver target is required: pass deliver_platform and deliver_chat_id")
+	return cron.Deliver{}, errDeliverTarget
 }
 
 func applyCronUpdate(ctx context.Context, runner *cron.Runner, job *cron.Job, args map[string]interface{}, validators map[string]cron.TargetValidator, modelValidator cron.ModelValidator) error {
@@ -453,7 +452,7 @@ func applyCronUpdate(ctx context.Context, runner *cron.Runner, job *cron.Job, ar
 	}
 	if _, present := args["repeat_times"]; present {
 		if v, err := intArg(args, "repeat_times", 0); err != nil || v < 0 {
-			return errors.New("repeat_times must be an integer >= 0")
+			return errRepeatShape
 		} else if v == 0 {
 			job.Repeat.Times = nil
 		} else {
@@ -486,7 +485,7 @@ func applyCronUpdate(ctx context.Context, runner *cron.Runner, job *cron.Job, ar
 				}
 			}
 			if !ok {
-				return errors.New("unknown toolset " + toolset)
+				return fmt.Errorf("unknown toolset %s: %w", toolset, errToolsetUnknown)
 			}
 		}
 		job.EnabledToolsets = refs
@@ -494,7 +493,7 @@ func applyCronUpdate(ctx context.Context, runner *cron.Runner, job *cron.Job, ar
 	if raw, ok := args["mcp_servers"]; ok {
 		items, isList := raw.([]interface{})
 		if !isList {
-			return errors.New("mcp_servers must be an array of server names")
+			return errMCPServers
 		}
 		servers := stringSlice(items)
 		if err := cron.ValidateMCPServers(servers); err != nil {
@@ -506,7 +505,7 @@ func applyCronUpdate(ctx context.Context, runner *cron.Runner, job *cron.Job, ar
 		script, _ := raw.(string)
 		if strings.TrimSpace(script) != "" && runner != nil {
 			if _, err := runner.ResolveScript(script); err != nil {
-				return errors.New("script path must exist inside the scripts directory")
+				return errScriptInside
 			}
 		}
 		job.Script = strings.TrimSpace(script)
@@ -529,13 +528,13 @@ func applyCronUpdate(ctx context.Context, runner *cron.Runner, job *cron.Job, ar
 		job.Model = parsed
 	}
 	if job.NoAgent && job.Model != nil {
-		return errors.New("model requires agent")
+		return errModelAgent
 	}
 	if job.NoAgent && job.Script == "" {
-		return errors.New("no_agent requires script")
+		return errNoAgentScript
 	}
 	if job.Prompt == "" && !job.NoAgent {
-		return errors.New("prompt is required")
+		return errPromptRequired
 	}
 	if job.Prompt != "" {
 		if err := cron.ScanPrompt(job.Prompt); err != nil {
@@ -569,7 +568,7 @@ func rejectUnknown(args map[string]interface{}, allowed ...string) error {
 	}
 	for k := range args {
 		if !keep[k] {
-			return fmt.Errorf("unknown argument %q", k)
+			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}
 	return nil
@@ -592,17 +591,17 @@ func intArg(args map[string]interface{}, key string, def int) (int, error) {
 		return int(v), nil
 	case float64:
 		if v != float64(int(v)) {
-			return 0, fmt.Errorf("%s must be an integer", key)
+			return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 		}
 		return int(v), nil
 	case json.Number:
 		n, err := v.Int64()
 		if err != nil {
-			return 0, fmt.Errorf("%s must be an integer", key)
+			return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 		}
 		return int(n), nil
 	default:
-		return 0, fmt.Errorf("%s must be an integer", key)
+		return 0, fmt.Errorf("%s must be an integer: %w", key, errMustBeInt)
 	}
 }
 
@@ -613,7 +612,7 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 	}
 	v, ok := raw.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", key)
+		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return v, nil
 }

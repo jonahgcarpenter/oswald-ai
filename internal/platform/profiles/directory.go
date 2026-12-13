@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	"errors"
 	"sync"
 	"time"
 
@@ -80,7 +79,7 @@ func (d *Directory) RequiresMention(platform string) bool {
 }
 
 // ErrUnmappedIdentity indicates rejection without creating an account or profile.
-var ErrUnmappedIdentity = errors.New("gateway identity has no configured profile")
+var ErrUnmappedIdentity = config.NewCodedError("profiles_unmapped", "gateway identity has no configured profile")
 
 // Directory resolves trusted gateway identities to operator-managed profiles.
 // The live configuration is read per call under a read lock; config reload
@@ -113,18 +112,18 @@ func (d *Directory) get() *config.Config {
 // delegate configs rotate separately through the reload applier.
 func (d *Directory) Swap(cfg *config.Config) error {
 	if cfg == nil || cfg.ProfileRoot == "" || cfg.ProfileName != "default" {
-		return errors.New("invalid global profile configuration")
+		return errConfigInvalid
 	}
 	routes := map[string]string{}
 	for _, route := range cfg.ProfileRoutes {
 		key := route.Platform + ":" + route.UserID
 		if _, exists := routes[key]; exists {
-			return errors.New("duplicate profile route")
+			return errRouteDuplicate
 		}
 		routes[key] = route.Profile
 	}
 	if d == nil {
-		return errors.New("profile directory is unavailable")
+		return errDirUnavailable
 	}
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
@@ -135,12 +134,12 @@ func (d *Directory) Swap(cfg *config.Config) error {
 // NewDirectory validates route targets before any gateways begin accepting work.
 func NewDirectory(cfg *config.Config, log *config.Logger) (*Directory, error) {
 	if cfg == nil || cfg.ProfileRoot == "" || cfg.ProfileName != "default" {
-		return nil, errors.New("invalid global profile configuration")
+		return nil, errConfigInvalid
 	}
 	directory := &Directory{global: cfg, routes: map[string]string{}, log: log}
 	for _, route := range cfg.ProfileRoutes {
 		if route.Profile != "default" && cfg.Profiles[route.Profile] == nil {
-			return nil, errors.New("undefined profile route target")
+			return nil, errRouteTarget
 		}
 		identifier := route.UserID
 		if route.Platform != "*" && identifier != "*" {
@@ -152,7 +151,7 @@ func NewDirectory(cfg *config.Config, log *config.Logger) (*Directory, error) {
 		}
 		key := route.Platform + ":" + identifier
 		if _, exists := directory.routes[key]; exists {
-			return nil, errors.New("duplicate profile route")
+			return nil, errRouteDuplicate
 		}
 		directory.routes[key] = route.Profile
 	}
@@ -166,7 +165,7 @@ func NewDirectory(cfg *config.Config, log *config.Logger) (*Directory, error) {
 		}
 		sum := sha256.Sum256([]byte(candidate.key))
 		if owner, exists := seen[sum]; exists && owner != candidate.name {
-			return nil, errors.New("duplicate openai api key")
+			return nil, errAPIKeyDuplicate
 		}
 		seen[sum] = candidate.name
 	}

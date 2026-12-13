@@ -15,15 +15,15 @@ import (
 // costs nothing and keeps dispatch honest if the entry point ever changes.
 func validatedTasks(tasks []tooldelegate.Task) ([]tooldelegate.Task, error) {
 	if len(tasks) == 0 {
-		return nil, fmt.Errorf("delegate: no tasks to dispatch")
+		return nil, errNoTasks
 	}
 	out := make([]tooldelegate.Task, 0, len(tasks))
 	for i, task := range tasks {
 		if strings.TrimSpace(task.Goal) == "" {
-			return nil, fmt.Errorf("delegate: tasks[%d] has an empty goal", i)
+			return nil, fmt.Errorf("delegate: tasks[%d] has an empty goal: %w", i, errEmptyGoal)
 		}
 		if len(task.Images) > tooldelegate.MaxImagesPerTask {
-			return nil, fmt.Errorf("delegate: tasks[%d] exceeds %d images", i, tooldelegate.MaxImagesPerTask)
+			return nil, fmt.Errorf("delegate: tasks[%d] exceeds %d images: %w", i, tooldelegate.MaxImagesPerTask, errImageLimit)
 		}
 		out = append(out, task)
 	}

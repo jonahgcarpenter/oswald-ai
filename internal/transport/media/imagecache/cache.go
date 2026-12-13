@@ -34,7 +34,7 @@ var userName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var imageName = regexp.MustCompile(`^[a-f0-9]{32}\.(png|jpg|gif|webp)$`)
 var imageExtensions = [...]string{".png", ".jpg", ".gif", ".webp"}
 
-var errUnsafeDirectory = errors.New("image cache directory is not private")
+var errUnsafeDirectory = errCachePrivate
 
 // Counts describes successful sweep removals.
 type Counts struct {
@@ -98,7 +98,7 @@ func RepairProfile(root, profile string) {
 
 func (c *Cache) rootPath() (string, error) {
 	if c == nil || c.root == "" {
-		return "", errors.New("image cache root is empty")
+		return "", errCacheRoot
 	}
 	return filepath.Abs(c.root)
 }
@@ -107,7 +107,7 @@ func (c *Cache) rootPath() (string, error) {
 // file operations use the returned descriptor, not the checked pathname.
 func (c *Cache) directory(ctx context.Context, user string, create bool) (int, string, error) {
 	if !userName.MatchString(user) {
-		return -1, "", errors.New("invalid user ID")
+		return -1, "", errCacheUser
 	}
 	root, err := c.rootPath()
 	if err != nil {
@@ -116,7 +116,7 @@ func (c *Cache) directory(ctx context.Context, user string, create bool) (int, s
 	path := filepath.Join(root, user, "cache", "media")
 	if c.profile != "" {
 		if user != c.profile {
-			return -1, "", errors.New("image cache profile mismatch")
+			return -1, "", errCacheProfile
 		}
 		profileFD, err := openDirectory(ctx, root, false, 1)
 		if err != nil {
@@ -179,7 +179,7 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 
 func validate(data []byte, declared string) (string, string, error) {
 	if len(data) == 0 || len(data) > media.MaxOutputAttachmentBytes {
-		return "", "", errors.New("image size out of bounds")
+		return "", "", errCacheSize
 	}
 	mime := http.DetectContentType(data)
 	ext := ""
@@ -193,14 +193,14 @@ func validate(data []byte, declared string) (string, string, error) {
 	case "image/webp":
 		ext = ".webp"
 	default:
-		return "", "", errors.New("unsupported image signature")
+		return "", "", errCacheSignature
 	}
 	if declared != "" && strings.TrimSpace(strings.ToLower(strings.Split(declared, ";")[0])) != mime {
-		return "", "", errors.New("image MIME mismatch")
+		return "", "", errCacheMIME
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || config.Width > 8192 || config.Height > 8192 || format != map[string]string{".png": "png", ".jpg": "jpeg", ".gif": "gif", ".webp": "webp"}[ext] {
-		return "", "", errors.New("invalid image dimensions or encoding")
+		return "", "", errCacheDimensions
 	}
 	return mime, ext, nil
 }
@@ -264,7 +264,7 @@ func (c *Cache) Save(ctx context.Context, userID string, data []byte, mime strin
 // same asset ID. Callers must use a distinct asset ID for distinct images.
 func (c *Cache) SaveAsset(ctx context.Context, userID, assetID string, data []byte, mime string) (string, error) {
 	if assetID == "" || len(assetID) > 4096 {
-		return "", errors.New("invalid asset ID")
+		return "", errCacheAsset
 	}
 	_, ext, err := validate(data, mime)
 	if err != nil {
@@ -302,7 +302,7 @@ func (c *Cache) SaveAsset(ctx context.Context, userID, assetID string, data []by
 		}
 		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 			f.Close()
-			return "", errors.New("unsafe cached asset")
+			return "", errCacheUnsafe
 		}
 		now := c.now()
 		if !info.ModTime().After(now) && now.Sub(info.ModTime()) < lifetime && info.Size() <= media.MaxOutputAttachmentBytes {
@@ -372,7 +372,7 @@ func (c *Cache) Resolve(ctx context.Context, userID, path string) ([]byte, strin
 	defer unix.Close(fd)
 	name := filepath.Base(path)
 	if !filepath.IsAbs(path) || filepath.Clean(path) != filepath.Join(dir, name) || !imageName.MatchString(name) {
-		return nil, "", errors.New("path is not a user cache image")
+		return nil, "", errCachePath
 	}
 	fileFD, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -386,7 +386,7 @@ func (c *Cache) Resolve(ctx context.Context, userID, path string) ([]byte, strin
 	}
 	now := c.now()
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > media.MaxOutputAttachmentBytes || info.ModTime().After(now) || now.Sub(info.ModTime()) >= lifetime {
-		return nil, "", errors.New("unsafe or expired image")
+		return nil, "", errCacheExpired
 	}
 	data, err := io.ReadAll(io.LimitReader(f, media.MaxOutputAttachmentBytes+1))
 	if err != nil {
@@ -397,7 +397,7 @@ func (c *Cache) Resolve(ctx context.Context, userID, path string) ([]byte, strin
 	}
 	mime, ext, err := validate(data, "")
 	if err != nil || !strings.HasSuffix(name, ext) {
-		return nil, "", errors.New("invalid cached image")
+		return nil, "", errCacheInvalid
 	}
 	return data, mime, nil
 }

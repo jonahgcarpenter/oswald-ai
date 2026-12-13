@@ -29,7 +29,7 @@ var _ sdkauth.OAuthHandler = (*oauthRuntime)(nil)
 
 func newOAuthRuntime(profileRoot string, cfg ServerConfig) (*oauthRuntime, error) {
 	if cfg.OAuth == nil {
-		return nil, fmt.Errorf("server has no OAuth configuration")
+		return nil, errServerNoOAuth
 	}
 	oauth := *cfg.OAuth
 	oauth.Scopes = append([]string(nil), cfg.OAuth.Scopes...)
@@ -41,7 +41,7 @@ func newOAuthRuntime(profileRoot string, cfg ServerConfig) (*oauthRuntime, error
 }
 
 func (h *oauthRuntime) needAuthError() error {
-	return fmt.Errorf("MCP server %q requires OAuth login (run `oswald mcp auth %s`)", h.serverName, h.serverName)
+	return fmt.Errorf("MCP server %q requires OAuth login (run `oswald mcp auth %s`): %w", h.serverName, h.serverName, errLoginRequired)
 }
 
 // TokenSource returns a static source for the stored credential, refreshing
@@ -107,7 +107,7 @@ func (h *oauthRuntime) Authorize(ctx context.Context, req *http.Request, resp *h
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if resp != nil && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
-		return fmt.Errorf("MCP server %q rejected the request", h.serverName)
+		return fmt.Errorf("MCP server %q rejected the request: %w", h.serverName, errRequestRejected)
 	}
 	// A later insufficient_scope challenge names scopes beyond the stored
 	// grant. The service never starts an interactive flow; fail closed into

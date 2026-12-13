@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"math"
@@ -123,19 +122,19 @@ func encodeMessageToolCalls(batch ToolHistoryBatch, batchIndex int) (string, []s
 func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input SessionTurnWrite) (result StoredSessionTurn, resultErr error) {
 	defer s.measure("memory.profile.turn.complete", time.Now(), &resultErr)
 	if len(input.Images) > 4 {
-		return result, errors.New("unsupported profile turn artifacts")
+		return result, errTurnArtifacts
 	}
 	if !utf8.ValidString(input.UserText) || !utf8.ValidString(input.AssistantText) || len(input.UserText) > 128*1024 || len(input.AssistantText) > 128*1024 || strings.TrimSpace(input.AssistantText) == "" {
-		return result, errors.New("invalid profile exchange text")
+		return result, errTurnText
 	}
 	if input.Pressure.Tokens < 0 || input.Pressure.Limit <= 0 || input.Pressure.Version == "" || len(input.Pressure.Version) > 1024 {
-		return result, errors.New("invalid profile exchange pressure")
+		return result, errTurnPressure
 	}
 	if !utf8.ValidString(input.AssistantFinishReason) || len(input.AssistantFinishReason) > 64 {
-		return result, errors.New("invalid profile exchange finish reason")
+		return result, errTurnFinishReason
 	}
 	if !utf8.ValidString(input.AssistantReasoning) || !utf8.ValidString(input.AssistantReasoningContent) {
-		return result, errors.New("invalid profile exchange reasoning")
+		return result, errTurnReasoning
 	}
 	reasoning := input.AssistantReasoning
 	if runeCount := utf8.RuneCountInString(reasoning); runeCount > 32768 {
@@ -146,75 +145,75 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 		reasoningContent = string([]rune(reasoningContent)[:32768])
 	}
 	if input.AssistantTokenCount < 0 {
-		return result, errors.New("invalid profile exchange token count")
+		return result, errTurnTokenCount
 	}
 	platformMessageID := strings.TrimSpace(input.UserPlatformMessageID)
 	if !utf8.ValidString(platformMessageID) || len(platformMessageID) > 512 {
-		return result, errors.New("invalid profile exchange platform message id")
+		return result, errTurnPlatformMessageID
 	}
 	model := strings.TrimSpace(input.Model)
 	if !utf8.ValidString(model) || len(model) > 256 {
-		return result, errors.New("invalid profile exchange model")
+		return result, errTurnModel
 	}
 	for _, field := range []string{input.BillingProvider, input.BillingBaseURL} {
 		if !utf8.ValidString(field) || len(field) > 512 {
-			return result, errors.New("invalid profile exchange billing scope")
+			return result, errTurnBillingScope
 		}
 	}
 	if input.ModelConfig != "" && (!utf8.ValidString(input.ModelConfig) || len(input.ModelConfig) > 8192 || !json.Valid([]byte(input.ModelConfig))) {
-		return result, errors.New("invalid profile exchange model config")
+		return result, errTurnModelConfig
 	}
 	chatID := strings.TrimSpace(input.ChatID)
 	chatType := strings.TrimSpace(input.ChatType)
 	chatDisplayName := strings.TrimSpace(input.ChatDisplayName)
 	platform := strings.TrimSpace(input.Platform)
 	if !utf8.ValidString(chatID) || len(chatID) > 512 || !utf8.ValidString(chatType) || len(chatType) > 32 {
-		return result, errors.New("invalid profile exchange chat identity")
+		return result, errTurnChatIdentity
 	}
 	if chatType != "" && chatType != "dm" && chatType != "group" {
-		return result, errors.New("invalid profile exchange chat type")
+		return result, errTurnChatType
 	}
 	if !utf8.ValidString(chatDisplayName) || utf8.RuneCountInString(chatDisplayName) > 256 {
-		return result, errors.New("invalid profile exchange chat display name")
+		return result, errTurnChatDisplayName
 	}
 	if !utf8.ValidString(platform) || len(platform) > 64 {
-		return result, errors.New("invalid profile exchange platform")
+		return result, errTurnPlatform
 	}
 	transportProfile := strings.TrimSpace(input.TransportProfile)
 	if transportProfile != "" && transportProfile != "default" && !config.ValidProfileName(transportProfile) {
-		return result, errors.New("invalid profile exchange transport profile")
+		return result, errTurnTransportProfile
 	}
 	platformUserID := strings.TrimSpace(input.PlatformUserID)
 	if !utf8.ValidString(platformUserID) || len(platformUserID) > 512 {
-		return result, errors.New("invalid profile exchange platform user id")
+		return result, errTurnPlatformUserID
 	}
 	platformDisplayName := strings.TrimSpace(input.PlatformDisplayName)
 	if !utf8.ValidString(platformDisplayName) || utf8.RuneCountInString(platformDisplayName) > 256 {
-		return result, errors.New("invalid profile exchange platform display name")
+		return result, errTurnPlatformDisplayName
 	}
 	systemPromptHash := strings.TrimSpace(input.SystemPromptHash)
 	if systemPromptHash != "" && (len(systemPromptHash) != 64 || !isHexDigest(systemPromptHash)) {
-		return result, errors.New("invalid profile exchange system prompt hash")
+		return result, errTurnSystemPromptHash
 	}
 	if systemPromptHash != "" && !utf8.ValidString(input.SystemPromptText) {
-		return result, errors.New("invalid profile exchange system prompt text")
+		return result, errTurnSystemPromptText
 	}
 	if systemPromptHash == "" && input.SystemPromptText != "" {
-		return result, errors.New("invalid profile exchange system prompt text")
+		return result, errTurnSystemPromptText
 	}
 	if len(input.SystemPromptText) > 1024*1024 {
-		return result, errors.New("invalid profile exchange system prompt text")
+		return result, errTurnSystemPromptText
 	}
 	if !utf8.ValidString(input.ActivityDescription) || utf8.RuneCountInString(input.ActivityDescription) > 256 {
-		return result, errors.New("invalid profile exchange activity description")
+		return result, errTurnActivity
 	}
 	for _, batch := range input.History.Batches {
 		if !utf8.ValidString(batch.AssistantContent) || len(batch.AssistantContent) > 128*1024 {
-			return result, errors.New("invalid profile exchange tool content")
+			return result, errTurnToolContent
 		}
 		for _, call := range batch.Calls {
 			if !utf8.ValidString(call.Result) {
-				return result, errors.New("invalid profile exchange tool result")
+				return result, errTurnToolResult
 			}
 		}
 	}
@@ -227,11 +226,11 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 		toolNames = successfulToolHistoryNames(input.History)
 	}
 	if len(toolNames) > 50 {
-		return result, errors.New("too many profile exchange tools")
+		return result, errTurnTools
 	}
 	for _, name := range toolNames {
 		if len(name) > 128 {
-			return result, errors.New("invalid profile exchange tool name")
+			return result, errTurnToolName
 		}
 	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
@@ -296,7 +295,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	for _, image := range input.Images {
 		data, err := base64.StdEncoding.DecodeString(image.Data)
 		if err != nil || len(data) > 280*1024 || image.ImageID == "" || len(image.ImageID) > 64 || image.Version <= 0 {
-			return result, errors.New("invalid profile image")
+			return result, errTurnImage
 		}
 		// Preserve the model-visible selector so a later explicit edit of the
 		// delivered path retains logical identity and its version high-water.
@@ -318,7 +317,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 		return result, err
 	}
 	if len(encoded) > 256*1024 {
-		return result, errors.New("profile exchange metadata exceeds limit")
+		return result, errTurnMetadataSize
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO state_meta(key,value) VALUES(?,?)`, exchangeKey(id, turnID), string(encoded)); err != nil {
 		return result, err
@@ -358,7 +357,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 func decodeProfileExchange(encoded string) (profileExchangeState, error) {
 	var state profileExchangeState
 	if len(encoded) > 256*1024 || json.Unmarshal([]byte(encoded), &state) != nil || state.Version != 1 || state.UserMessageID <= 0 || (state.Delivery != "pending" && state.Delivery != "failed" && state.Delivery != "delivered") {
-		return state, errors.New("invalid profile exchange metadata")
+		return state, errTurnMetadata
 	}
 	return state, nil
 }

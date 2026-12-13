@@ -95,7 +95,7 @@ func TestRegistryUnknownToolListsMatchingPrefixHandlers(t *testing.T) {
 		registerTestTool(t, reg, name)
 	}
 	_, err := reg.Execute(context.Background(), "files.missing", nil)
-	want := `no handler registered for tool "files.missing"; available tools in prefix "files": files.delete, files.list, files.read, files.search`
+	want := `no handler registered for tool "files.missing"; available tools in prefix "files": files.delete, files.list, files.read, files.search: no handler registered for tool`
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v want=%q", err, want)
 	}
@@ -107,7 +107,7 @@ func TestRegistryUnknownToolWithoutPrefixListsAllHandlers(t *testing.T) {
 		registerTestTool(t, reg, name)
 	}
 	_, err := reg.Execute(context.Background(), "delete", nil)
-	want := `no handler registered for tool "delete"; available tools: files.delete, files.read, web.search`
+	want := `no handler registered for tool "delete"; available tools: files.delete, files.read, web.search: no handler registered for tool`
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v want=%q", err, want)
 	}
@@ -118,7 +118,7 @@ func TestRegistryUnknownToolWithEmptyPrefixMatchListsNone(t *testing.T) {
 	registerTestTool(t, reg, "files.read")
 	registerTestTool(t, reg, "web.search")
 	_, err := reg.Execute(context.Background(), "missing.write", nil)
-	want := `no handler registered for tool "missing.write"; available tools in prefix "missing": none`
+	want := `no handler registered for tool "missing.write"; available tools in prefix "missing": none: no handler registered for tool`
 	if err == nil || err.Error() != want {
 		t.Fatalf("error=%v want=%q", err, want)
 	}

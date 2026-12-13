@@ -63,7 +63,7 @@ func (h *handler) Execute(ctx context.Context, req commands.Request) (commands.R
 		return commands.Result{Text: "Compacting requires an authenticated identity.", Outcome: commands.Outcome{Status: "rejected", ReasonCode: "authentication_required"}}, nil
 	}
 	if h.store == nil || h.summarizer == nil {
-		return commands.Result{}, fmt.Errorf("compact is not configured")
+		return commands.Result{}, errNotConfigured
 	}
 	session, err := h.store.ResolveSessionContext(ctx, req.Principal.CanonicalUserID, req.SessionKey, 24*time.Hour)
 	if err != nil {

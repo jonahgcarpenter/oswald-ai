@@ -25,10 +25,10 @@ const (
 // returned absolute path explicitly.
 func NodeBinPath(profileRoot, plugin, bin string) (string, error) {
 	if !ValidPluginKey(plugin) {
-		return "", fmt.Errorf("invalid plugin key")
+		return "", errKeyInvalid
 	}
 	if strings.TrimSpace(profileRoot) == "" {
-		return "", fmt.Errorf("plugin home is unavailable")
+		return "", errHomeDown
 	}
 	return nodeBinPathIn(PluginCodeDir(profileRoot, plugin), bin)
 }
@@ -37,24 +37,24 @@ func NodeBinPath(profileRoot, plugin, bin string) (string, error) {
 // the profile code home for live installs, a staged temp dir for updates.
 func nodeBinPathIn(dir, bin string) (string, error) {
 	if strings.TrimSpace(bin) == "" || len(bin) > 64 || !npmBinRE.MatchString(bin) {
-		return "", fmt.Errorf("invalid plugin binary")
+		return "", errBinaryInvalid
 	}
 	candidate := filepath.Join(dir, "node_modules", ".bin", bin)
 	info, err := os.Lstat(candidate)
 	if err != nil {
-		return "", fmt.Errorf("plugin binary is not installed")
+		return "", errBinaryMissing
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		resolved, err := filepath.EvalSymlinks(candidate)
 		if err != nil {
-			return "", fmt.Errorf("plugin binary is unavailable")
+			return "", errBinaryDown
 		}
 		if rel, err := filepath.Rel(dir, resolved); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-			return "", fmt.Errorf("plugin binary escapes its home")
+			return "", errBinaryEscape
 		}
 		candidate = resolved
 	} else if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("plugin binary is unavailable")
+		return "", errBinaryDown
 	}
 	return candidate, nil
 }
@@ -68,7 +68,7 @@ func InstallNodeDeps(ctx context.Context, profileRoot string, manifest Manifest,
 		return err
 	}
 	if strings.TrimSpace(manifest.NodePackage) == "" {
-		return fmt.Errorf("plugin %q declares no node dependencies", manifest.Name)
+		return fmt.Errorf("plugin %q declares no node dependencies: %w", manifest.Name, errNodeDeps)
 	}
 	return InstallNodePackage(ctx, profileRoot, manifest.Name, DefaultNodeBin(manifest),
 		manifest.NodePackage+"@"+manifest.NodeVersion, "", log)
@@ -79,15 +79,15 @@ func InstallNodeDeps(ctx context.Context, profileRoot string, manifest Manifest,
 // the expected binary for post-install verification; empty skips it.
 func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir string, log *config.Logger) error {
 	if !ValidPluginKey(key) {
-		return fmt.Errorf("invalid plugin key")
+		return errKeyInvalid
 	}
 	if strings.TrimSpace(spec) == "" {
-		return fmt.Errorf("plugin node spec is required")
+		return errNodeSpec
 	}
 	isLive := dir == ""
 	if isLive {
 		if strings.TrimSpace(profileRoot) == "" {
-			return fmt.Errorf("plugin home is unavailable")
+			return errHomeDown
 		}
 		dir = PluginCodeDir(profileRoot, key)
 	}
@@ -121,9 +121,9 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 			log.Server("plugin.node").Warn("plugin.node.install_failed", "plugin node install failed", config.F("plugin", key), config.F("reason_code", reason), config.ErrorField(err))
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("plugin node install timed out")
+			return errNodeTimeout
 		}
-		return fmt.Errorf("plugin node install failed")
+		return errNodeFailed
 	}
 	if log != nil {
 		log.Server("plugin.node").Debug("plugin.node.installed", "installed plugin node dependencies", config.F("plugin", key))
@@ -131,7 +131,7 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 	// Verify the expected binary resolves inside the install directory.
 	if bin != "" {
 		if _, err := nodeBinPathIn(dir, bin); err != nil {
-			return fmt.Errorf("plugin binary is not installed")
+			return errBinaryMissing
 		}
 	}
 	if isLive {
@@ -148,17 +148,17 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 // lockfile.
 func InstallNodeLockfile(ctx context.Context, profileRoot, key, dir string, log *config.Logger) error {
 	if !ValidPluginKey(key) {
-		return fmt.Errorf("invalid plugin key")
+		return errKeyInvalid
 	}
 	isLive := dir == ""
 	if isLive {
 		if strings.TrimSpace(profileRoot) == "" {
-			return fmt.Errorf("plugin home is unavailable")
+			return errHomeDown
 		}
 		dir = PluginCodeDir(profileRoot, key)
 	}
 	if !hasLockfileSidecar(dir) {
-		return fmt.Errorf("plugin %q carries no lockfile", key)
+		return fmt.Errorf("plugin %q carries no lockfile: %w", key, errNoLockfile)
 	}
 	var cacheDir, tmpDir string
 	var err error
@@ -186,9 +186,9 @@ func InstallNodeLockfile(ctx context.Context, profileRoot, key, dir string, log 
 			log.Server("plugin.node").Warn("plugin.node.install_failed", "plugin node install failed", config.F("plugin", key), config.F("reason_code", reason), config.ErrorField(err))
 		}
 		if runCtx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("plugin node install timed out")
+			return errNodeTimeout
 		}
-		return fmt.Errorf("plugin node install failed")
+		return errNodeFailed
 	}
 	if log != nil {
 		log.Server("plugin.node").Debug("plugin.node.installed", "installed plugin node dependencies", config.F("plugin", key))

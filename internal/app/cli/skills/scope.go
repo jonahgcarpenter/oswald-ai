@@ -50,7 +50,7 @@ func resolveScope(root, flagProfile string, mutating bool) (string, string, erro
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return "", "", fmt.Errorf("invalid configuration root")
+		return "", "", errConfigRoot
 	}
 	path, err := config.ConfigPathForProfile(abs, name)
 	if err != nil {

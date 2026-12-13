@@ -134,7 +134,7 @@ func resolveTarget(root, profile string, mutating bool) (*target, error) {
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, fmt.Errorf("invalid configuration root")
+		return nil, errConfigRoot
 	}
 	path, err := config.ConfigPathForProfile(abs, name)
 	if err != nil {
@@ -286,7 +286,7 @@ func unsetCmd(t *target, args []string, stdout, stderr io.Writer) int {
 func boundedInt(raw string, min, max int, leaf string) (int, error) {
 	n, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil || n < min || n > max {
-		return 0, fmt.Errorf("invalid %s (want %d-%d)", leaf, min, max)
+		return 0, fmt.Errorf("invalid %s (want %d-%d): %w", leaf, min, max, errRangeValue)
 	}
 	return n, nil
 }

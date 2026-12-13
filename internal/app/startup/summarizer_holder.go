@@ -2,7 +2,6 @@ package startup
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 
@@ -59,7 +58,7 @@ func (h *summarizerHolder) target() summarizerTarget {
 func (h *summarizerHolder) Summarize(ctx context.Context, turns []memory.SessionTurn) (string, *llm.ChatResponse, error) {
 	target := h.target()
 	if target == nil {
-		return "", nil, errors.New("markdown summarizer is unavailable")
+		return "", nil, errSummarizerDown
 	}
 	return target.Summarize(ctx, turns)
 }

@@ -60,7 +60,7 @@ func runCreate(ctx context.Context, root, name string) (err error) {
 		return err
 	}
 	if _, err := os.Lstat(dir); err == nil {
-		return fmt.Errorf("profile %q already exists", name)
+		return fmt.Errorf("profile %q already exists: %w", name, errExists)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

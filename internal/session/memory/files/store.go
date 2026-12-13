@@ -20,7 +20,6 @@ import (
 const separator = "§"
 
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
-var errMissingUserDir = errors.New("user directory missing")
 
 // Operation changes one delimiter-separated entry. Replace and remove select
 // exactly one entry containing OldText.
@@ -67,7 +66,7 @@ func (s *Store) Apply(ctx context.Context, userID, target string, ops []Operatio
 		return "", err
 	}
 	if len(ops) == 0 || len(ops) > 20 {
-		return "", errors.New("operations must contain 1 to 20 items")
+		return "", errOpsRange
 	}
 	var result string
 	err = s.locked(ctx, userID, true, []string{name + ".lock"}, func(dir string) error {
@@ -84,12 +83,12 @@ func (s *Store) Apply(ctx context.Context, userID, target string, ops []Operatio
 				return err
 			}
 			if !utf8.ValidString(op.Content) || !utf8.ValidString(op.OldText) {
-				return errors.New("invalid UTF-8")
+				return errInvalidUTF8
 			}
 			switch op.Action {
 			case "add":
 				if op.OldText != "" {
-					return errors.New("add cannot specify old_text")
+					return errAddOldText
 				}
 				content := strings.TrimSpace(op.Content)
 				if err := validEntry(content); err != nil {
@@ -98,19 +97,19 @@ func (s *Store) Apply(ctx context.Context, userID, target string, ops []Operatio
 				entries = append(entries, content)
 			case "replace", "remove":
 				if !utf8.ValidString(op.OldText) || strings.TrimSpace(op.OldText) == "" {
-					return errors.New("old_text must be nonempty UTF-8")
+					return errOldTextEmpty
 				}
 				index := -1
 				for i, entry := range entries {
 					if strings.Contains(entry, op.OldText) {
 						if index != -1 {
-							return errors.New("ambiguous old_text")
+							return errOldTextAmbiguous
 						}
 						index = i
 					}
 				}
 				if index == -1 {
-					return errors.New("old_text not found")
+					return errOldTextNotFound
 				}
 				if op.Action == "replace" {
 					content := strings.TrimSpace(op.Content)
@@ -120,17 +119,17 @@ func (s *Store) Apply(ctx context.Context, userID, target string, ops []Operatio
 					entries[index] = content
 				} else {
 					if op.Content != "" {
-						return errors.New("remove cannot specify content")
+						return errRemoveContent
 					}
 					entries = append(entries[:index], entries[index+1:]...)
 				}
 			default:
-				return errors.New("invalid action")
+				return errInvalidAction
 			}
 		}
 		result = strings.Join(entries, "\n§\n")
 		if utf8.RuneCountInString(result) > limit {
-			return fmt.Errorf("target exceeds %d runes; current entries (%d/%d chars): %s", limit, utf8.RuneCountInString(current), limit, current)
+			return fmt.Errorf("target exceeds %d runes; current entries (%d/%d chars): %s: %w", limit, utf8.RuneCountInString(current), limit, current, errTarget)
 		}
 		return writeFile(ctx, dir, name, result)
 	})
@@ -182,17 +181,17 @@ func targetFile(target string) (string, int, error) {
 	case "memory":
 		return "MEMORY.md", 2200, nil
 	default:
-		return "", 0, errors.New("target must be user or memory")
+		return "", 0, errTarget
 	}
 }
 
 func validEntry(entry string) error {
 	if !utf8.ValidString(entry) || strings.TrimSpace(entry) == "" {
-		return errors.New("entry must be nonempty UTF-8")
+		return errEntryEmpty
 	}
 	for _, line := range strings.Split(entry, "\n") {
 		if strings.TrimSuffix(line, "\r") == separator {
-			return errors.New("entry contains delimiter")
+			return errEntryDelimiter
 		}
 	}
 	return nil
@@ -226,14 +225,14 @@ func readFile(dir, name string, limit int) (string, error) {
 		return "", err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return "", errors.New("not a regular file")
+		return "", errNotRegular
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(limit*4+1)))
 	if err != nil {
 		return "", err
 	}
 	if len(data) > limit*4 || !utf8.Valid(data) || utf8.RuneCount(data) > limit {
-		return "", errors.New("invalid or oversized file")
+		return "", errOversized
 	}
 	return string(data), nil
 }
@@ -330,10 +329,10 @@ func (s *Store) withDir(ctx context.Context, userID string, create bool, fn func
 		return err
 	}
 	if !safeID.MatchString(userID) {
-		return errors.New("invalid user ID")
+		return errInvalidUserID
 	}
 	if s == nil || s.root == "" {
-		return errors.New("file store root is empty")
+		return errRootEmpty
 	}
 	root, err := filepath.Abs(s.root)
 	if err != nil {
@@ -342,11 +341,11 @@ func (s *Store) withDir(ctx context.Context, userID string, create bool, fn func
 	dir := filepath.Join(root, userID, "memories")
 	if s.profile != "" {
 		if userID != s.profile {
-			return errors.New("file memory profile mismatch")
+			return errProfileMismatch
 		}
 		info, err := os.Lstat(root)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("profile root is unavailable or unsafe")
+			return errRootUnsafe
 		}
 		dir = filepath.Join(root, "memories")
 	}
@@ -371,10 +370,10 @@ func (s *Store) withDir(ctx context.Context, userID string, create bool, fn func
 			return err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("unsafe store directory")
+			return errStoreUnsafe
 		}
 		if (path == dir || path == filepath.Dir(dir)) && info.Mode().Perm()&0077 != 0 {
-			return errors.New("store directory is not private")
+			return errStorePrivate
 		}
 	}
 	return fn(dir)
@@ -408,7 +407,7 @@ func acquireLock(ctx context.Context, dir, name string) (*os.File, error) {
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		lock.Close()
-		return nil, errors.New("unsafe lock file")
+		return nil, errLockUnsafe
 	}
 	for {
 		if err := ctx.Err(); err != nil {

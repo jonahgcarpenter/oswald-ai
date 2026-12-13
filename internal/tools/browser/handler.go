@@ -2,7 +2,6 @@ package browser
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -51,7 +50,7 @@ func NewHandlers(deps Deps) map[string]registry.Handler {
 func profileFromContext(ctx context.Context) (string, error) {
 	principal, ok := requestctx.PrincipalFromContext(ctx)
 	if !ok || !principal.Authenticated() {
-		return "", errors.New("browser tools require an authenticated request")
+		return "", errAuthRequired
 	}
 	return principal.CanonicalUserID, nil
 }
@@ -63,7 +62,7 @@ func rejectUnknownArgs(args map[string]interface{}, allowed ...string) error {
 	}
 	for key := range args {
 		if !allowedSet[key] {
-			return fmt.Errorf("unsupported browser argument %q", key)
+			return fmt.Errorf("unsupported browser argument %q: %w", key, errUnknownArg)
 		}
 	}
 	return nil
@@ -81,7 +80,7 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 	}
 	value, ok := raw.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", key)
+		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return value, nil
 }
@@ -109,7 +108,7 @@ func navigateHandler(deps Deps) registry.Handler {
 		rawURL, ok := stringArg(args, "url")
 		if !ok || strings.TrimSpace(rawURL) == "" || !utf8.ValidString(rawURL) || len(rawURL) > 2048 {
 			completed("rejected", "rejected", 0, 0, len([]rune(rawURL)))
-			return governance.Result{}, errors.New("url must be a non-empty string up to 2048 characters")
+			return governance.Result{}, errURLShape
 		}
 		profile, err := profileFromContext(ctx)
 		if err != nil {
@@ -229,7 +228,7 @@ func clickHandler(deps Deps) registry.Handler {
 		ref, ok := stringArg(args, "ref")
 		if !ok || strings.TrimSpace(ref) == "" {
 			completed("rejected", "rejected", 0, 0)
-			return governance.Result{}, errors.New("ref must be a non-empty element reference")
+			return governance.Result{}, errRefShape
 		}
 		profile, err := profileFromContext(ctx)
 		if err != nil {
@@ -279,12 +278,12 @@ func typeHandler(deps Deps) registry.Handler {
 		ref, ok := stringArg(args, "ref")
 		if !ok || strings.TrimSpace(ref) == "" {
 			completed("rejected", "rejected", 0, 0)
-			return governance.Result{}, errors.New("ref must be a non-empty element reference")
+			return governance.Result{}, errRefShape
 		}
 		text, ok := stringArg(args, "text")
 		if !ok {
 			completed("rejected", "rejected", 0, 0)
-			return governance.Result{}, errors.New("text must be a string")
+			return governance.Result{}, errTextType
 		}
 		profile, err := profileFromContext(ctx)
 		if err != nil {
@@ -335,7 +334,7 @@ func scrollHandler(deps Deps) registry.Handler {
 		direction, ok := stringArg(args, "direction")
 		if !ok || (direction != "up" && direction != "down") {
 			completed("rejected", "rejected", 0, 0)
-			return governance.Result{}, errors.New("direction must be up or down")
+			return governance.Result{}, errDirectionShape
 		}
 		profile, err := profileFromContext(ctx)
 		if err != nil {
@@ -444,7 +443,7 @@ func pressHandler(deps Deps) registry.Handler {
 		key, ok := stringArg(args, "key")
 		if !ok || strings.TrimSpace(key) == "" {
 			completed("rejected", "rejected", 0, 0)
-			return governance.Result{}, errors.New("key must be a non-empty key name")
+			return governance.Result{}, errKeyShape
 		}
 		profile, err := profileFromContext(ctx)
 		if err != nil {
@@ -553,7 +552,7 @@ func visionHandler(deps Deps) registry.Handler {
 		principalCheck, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principalCheck.Authenticated() || principalCheck.Gateway == "openai" {
 			completed("rejected", "rejected", 0)
-			return governance.Result{}, errors.New("browser vision requires an authenticated image-capable request")
+			return governance.Result{}, errVisionAuth
 		}
 		if err := rejectUnknownArgs(args, "question", "annotate"); err != nil {
 			completed("rejected", "rejected", 0)
@@ -563,7 +562,7 @@ func visionHandler(deps Deps) registry.Handler {
 		question = strings.TrimSpace(question)
 		if !ok || question == "" || !utf8.ValidString(question) || len([]rune(question)) > 2000 {
 			completed("rejected", "rejected", 0)
-			return governance.Result{}, errors.New("question must contain 1 to 2000 characters")
+			return governance.Result{}, errQuestionLength
 		}
 		annotate, err := boolArg(args, "annotate", false)
 		if err != nil {
@@ -588,12 +587,12 @@ func visionHandler(deps Deps) registry.Handler {
 		}
 		if deps.Cache == nil {
 			completed("error", "error", len(shot.PNG))
-			return governance.Result{}, errors.New("browser vision cache is unavailable")
+			return governance.Result{}, errVisionCache
 		}
 		path, err := deps.Cache.Save(ctx, profile, shot.PNG, "image/png")
 		if err != nil {
 			completed("error", "error", len(shot.PNG))
-			return governance.Result{}, errors.New("browser vision image could not be stored")
+			return governance.Result{}, errVisionStore
 		}
 		normalized, err := media.NormalizeVisionImage(ctx, shot.PNG, "image/png", nil)
 		if err != nil {
@@ -632,14 +631,14 @@ func dialogHandler(deps Deps) registry.Handler {
 		action, ok := stringArg(args, "action")
 		if !ok || (strings.TrimSpace(action) != "accept" && strings.TrimSpace(action) != "dismiss") {
 			completed("rejected", "rejected", 0, 0)
-			return governance.Result{}, errors.New("action must be accept or dismiss")
+			return governance.Result{}, errDialogAction
 		}
 		var promptText, dialogID string
 		if raw, exists := args["prompt_text"]; exists {
 			text, ok := raw.(string)
 			if !ok {
 				completed("rejected", "rejected", 0, 0)
-				return governance.Result{}, errors.New("prompt_text must be a string")
+				return governance.Result{}, errPromptText
 			}
 			promptText = text
 		}
@@ -647,7 +646,7 @@ func dialogHandler(deps Deps) registry.Handler {
 			id, ok := raw.(string)
 			if !ok {
 				completed("rejected", "rejected", 0, 0)
-				return governance.Result{}, errors.New("dialog_id must be a string")
+				return governance.Result{}, errDialogShape
 			}
 			dialogID = id
 		}
@@ -705,7 +704,7 @@ func consoleHandler(deps Deps) registry.Handler {
 			expression, ok := raw.(string)
 			if !ok || strings.TrimSpace(expression) == "" {
 				completed("rejected", "rejected", 0, 0)
-				return governance.Result{}, errors.New("expression must be a non-empty string")
+				return governance.Result{}, errExprShape
 			}
 			agentLog.Debug("agent.tool.browser.console.start", "starting browser eval", config.F("tool_name", ConsoleName))
 			eval, err := deps.Backend.Eval(ctx, profile, expression)

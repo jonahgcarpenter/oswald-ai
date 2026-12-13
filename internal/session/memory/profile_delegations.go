@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 )
 
@@ -96,10 +95,10 @@ func (s *ProfileStore) InsertDelegation(ctx context.Context, row DelegationRow) 
 	started := time.Now()
 	defer s.measure("memory.profile.delegation.complete", started, &resultErr)
 	if s == nil || s.db == nil {
-		return errors.New("profile store is unavailable")
+		return errDelegationStore
 	}
 	if row.ID == "" || row.OriginSession == "" || row.TaskJSON == "" {
-		return errors.New("invalid delegation scope")
+		return errDelegationScope
 	}
 	if row.State == "" {
 		row.State = DelegationRunning
@@ -119,7 +118,7 @@ func (s *ProfileStore) ClaimDelegation(ctx context.Context, id string, pid, star
 	started := time.Now()
 	defer s.measure("memory.profile.delegation.complete", started, &resultErr)
 	if s == nil || s.db == nil || pid <= 0 {
-		return false, errors.New("profile store is unavailable")
+		return false, errDelegationStore
 	}
 	res, err := s.db.SQL().ExecContext(ctx, `UPDATE async_delegations SET owner_pid=?,owner_started_at=?,updated_at=? WHERE delegation_id=? AND state=? AND (owner_pid IS NULL OR owner_pid=0)`, pid, startedAt, s.now().Unix(), id, DelegationRunning)
 	if err != nil {
@@ -138,12 +137,12 @@ func (s *ProfileStore) FinishDelegation(ctx context.Context, id string, ownerPID
 	started := time.Now()
 	defer s.measure("memory.profile.delegation.complete", started, &resultErr)
 	if s == nil || s.db == nil {
-		return errors.New("profile store is unavailable")
+		return errDelegationStore
 	}
 	switch state {
 	case DelegationCompleted, DelegationFailed, DelegationInterrupted, DelegationStalled, DelegationUnknown:
 	default:
-		return errors.New("invalid delegation state")
+		return errDelegationState
 	}
 	now := float64(s.now().UnixNano()) / 1e9
 	_, resultErr = s.db.SQL().ExecContext(ctx, `UPDATE async_delegations SET state=?,result_json=?,completed_at=?,updated_at=? WHERE delegation_id=? AND owner_pid=?`, state, resultJSON, now, now, id, ownerPID)
@@ -162,7 +161,7 @@ func (s *ProfileStore) ClaimDelivery(ctx context.Context, id, token string, now 
 		}
 	}()
 	if s == nil || s.db == nil || token == "" {
-		return false, errors.New("profile store is unavailable")
+		return false, errDelegationStore
 	}
 	res, err := s.db.SQL().ExecContext(ctx, `UPDATE async_delegations SET delivery_claim=?,delivery_claimed_at=? WHERE delegation_id=? AND delivery_state=?`, token, now, id, DelegationDeliveryPending)
 	if err != nil {
@@ -180,7 +179,7 @@ func (s *ProfileStore) MarkDelivered(ctx context.Context, id string, now float64
 	started := time.Now()
 	defer s.measure("memory.profile.delegation.delivery", started, &resultErr)
 	if s == nil || s.db == nil {
-		return errors.New("profile store is unavailable")
+		return errDelegationStore
 	}
 	_, resultErr = s.db.SQL().ExecContext(ctx, `UPDATE async_delegations SET delivery_state=?,delivered_at=?,delivery_claim=NULL,delivery_claimed_at=NULL,updated_at=? WHERE delegation_id=?`, DelegationDeliveryDelivered, now, now, id)
 	return resultErr
@@ -192,7 +191,7 @@ func (s *ProfileStore) NoteDeliveryAttempt(ctx context.Context, id string, attem
 	started := time.Now()
 	defer s.measure("memory.profile.delegation.delivery", started, &resultErr)
 	if s == nil || s.db == nil {
-		return errors.New("profile store is unavailable")
+		return errDelegationStore
 	}
 	_, resultErr = s.db.SQL().ExecContext(ctx, `UPDATE async_delegations SET delivery_attempts=?,delivery_claim=NULL,delivery_claimed_at=NULL,updated_at=? WHERE delegation_id=?`, attempts, now, id)
 	return resultErr
@@ -203,7 +202,7 @@ func (s *ProfileStore) FailDelivery(ctx context.Context, id string, attempts int
 	started := time.Now()
 	defer s.measure("memory.profile.delegation.delivery", started, &resultErr)
 	if s == nil || s.db == nil {
-		return errors.New("profile store is unavailable")
+		return errDelegationStore
 	}
 	_, resultErr = s.db.SQL().ExecContext(ctx, `UPDATE async_delegations SET delivery_state=?,delivery_attempts=?,delivery_claim=NULL,delivery_claimed_at=NULL,updated_at=? WHERE delegation_id=?`, DelegationDeliveryFailed, attempts, now, id)
 	return resultErr
@@ -221,7 +220,7 @@ func (s *ProfileStore) ListDueDeliveries(ctx context.Context, limit int) (rows [
 		}
 	}()
 	if s == nil || s.db == nil {
-		return nil, errors.New("profile store is unavailable")
+		return nil, errDelegationStore
 	}
 	if limit <= 0 || limit > 100 {
 		limit = 100
@@ -253,7 +252,7 @@ func (s *ProfileStore) PruneDelegations(ctx context.Context, olderThanUnix int64
 		}
 	}()
 	if s == nil || s.db == nil {
-		return 0, errors.New("profile store is unavailable")
+		return 0, errDelegationStore
 	}
 	res, err := s.db.SQL().ExecContext(ctx, `DELETE FROM async_delegations WHERE delivery_state IN (?,?) AND updated_at<?`, DelegationDeliveryDelivered, DelegationDeliveryFailed, olderThanUnix)
 	if err != nil {
@@ -285,7 +284,7 @@ func (s *ProfileStore) ReapOrphanedDelegations(ctx context.Context, alive func(p
 	started := time.Now()
 	defer s.measure("memory.profile.delegation.complete", started, &resultErr)
 	if s == nil || s.db == nil {
-		return 0, errors.New("profile store is unavailable")
+		return 0, errDelegationStore
 	}
 	rows, err := s.db.SQL().QueryContext(ctx, `SELECT delegation_id,origin_session,origin_ui_session_id,COALESCE(parent_session_id,''),state,dispatched_at,completed_at,updated_at,COALESCE(event_json,''),COALESCE(result_json,''),delivery_state,delivery_attempts,delivered_at,owner_pid,owner_started_at,COALESCE(task_json,''),delivery_claim,delivery_claimed_at,origin_session_id FROM async_delegations WHERE state=?`, DelegationRunning)
 	if err != nil {

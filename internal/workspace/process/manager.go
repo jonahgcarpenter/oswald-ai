@@ -112,7 +112,7 @@ func NewManager(profileRoot string) *Manager {
 
 func (m *Manager) baseDir() (string, error) {
 	if m == nil || m.root == "" {
-		return "", errors.New("process manager is unavailable")
+		return "", errManagerUnavailable
 	}
 	return filepath.Join(m.root, "cache", "processes"), nil
 }
@@ -123,7 +123,7 @@ func (m *Manager) procDir(id string) (string, error) {
 		return "", err
 	}
 	if !validID(id) {
-		return "", errors.New("unknown session")
+		return "", errUnknownSession
 	}
 	return filepath.Join(base, id), nil
 }
@@ -159,10 +159,10 @@ func commandPreview(command string) string {
 // Spawn starts a tracked background shell process.
 func (m *Manager) Spawn(ownerRequest, command, workdir, scratch string, timeoutSecs int) (Info, error) {
 	if m == nil || m.root == "" {
-		return Info{}, errors.New("process manager is unavailable")
+		return Info{}, errManagerUnavailable
 	}
 	if strings.TrimSpace(command) == "" {
-		return Info{}, errors.New("command is required")
+		return Info{}, errCommandRequired
 	}
 	base, err := m.baseDir()
 	if err != nil {
@@ -178,7 +178,7 @@ func (m *Manager) Spawn(ownerRequest, command, workdir, scratch string, timeoutS
 	}
 	shell := "/bin/sh"
 	if _, err := os.Stat(shell); err != nil {
-		return Info{}, errors.New("shell is unavailable")
+		return Info{}, errShellUnavailable
 	}
 	out, err := os.OpenFile(filepath.Join(dir, "output.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
@@ -210,7 +210,7 @@ func (m *Manager) Spawn(ownerRequest, command, workdir, scratch string, timeoutS
 	}
 	if err := cmd.Start(); err != nil {
 		out.Close()
-		return Info{}, errors.New("command failed to start")
+		return Info{}, errCommandStart
 	}
 	live := &liveProc{cmd: cmd, stdin: stdin, file: out, done: make(chan struct{}), info: info}
 	live.info.PID = cmd.Process.Pid
@@ -274,7 +274,7 @@ func (m *Manager) watch(id, dir string, live *liveProc, timeoutSecs int) {
 func (m *Manager) Resolve(prefix string) (string, error) {
 	prefix = strings.TrimSpace(prefix)
 	if prefix == "" {
-		return "", errors.New("session_id is required")
+		return "", errSessionRequired
 	}
 	ids, err := m.knownIDs()
 	if err != nil {
@@ -289,10 +289,10 @@ func (m *Manager) Resolve(prefix string) (string, error) {
 		}
 	}
 	if count == 0 {
-		return "", errors.New("unknown session")
+		return "", errUnknownSession
 	}
 	if count > 1 {
-		return "", fmt.Errorf("ambiguous session prefix (%d matches)", count)
+		return "", fmt.Errorf("ambiguous session prefix (%d matches): %w", count, errAmbiguousPrefix)
 	}
 	return match, nil
 }
@@ -348,7 +348,7 @@ func (m *Manager) Load(id string) (Info, error) {
 	}
 	info, err := readMeta(dir)
 	if err != nil {
-		return Info{}, errors.New("unknown session")
+		return Info{}, errUnknownSession
 	}
 	if info.Status == StatusRunning {
 		info.Status = StatusKilled
@@ -458,7 +458,7 @@ func (m *Manager) Wait(id string, timeoutSecs int) (Info, error) {
 	case <-live.done:
 		return m.Load(full)
 	case <-time.After(time.Duration(timeoutSecs) * time.Second):
-		return Info{}, errors.New("wait timed out")
+		return Info{}, errWaitTimeout
 	}
 }
 
@@ -497,7 +497,7 @@ func (m *Manager) Write(id, data string) error {
 	live, ok := m.running[full]
 	m.mu.Unlock()
 	if !ok {
-		return errors.New("process is not running")
+		return errNotRunning
 	}
 	live.mu.Lock()
 	defer live.mu.Unlock()
@@ -520,7 +520,7 @@ func (m *Manager) Close(id string) error {
 	live, ok := m.running[full]
 	m.mu.Unlock()
 	if !ok {
-		return errors.New("process is not running")
+		return errNotRunning
 	}
 	live.mu.Lock()
 	defer live.mu.Unlock()
@@ -530,7 +530,7 @@ func (m *Manager) Close(id string) error {
 // Handoff transfers ownership to the parent scope. Cap 3 per owner request.
 func (m *Manager) Handoff(id, ownerRequest, purpose string) (Info, error) {
 	if strings.TrimSpace(purpose) == "" {
-		return Info{}, errors.New("handoff requires a purpose sentence")
+		return Info{}, errHandoffPurpose
 	}
 	full, err := m.Resolve(id)
 	if err != nil {
@@ -539,7 +539,7 @@ func (m *Manager) Handoff(id, ownerRequest, purpose string) (Info, error) {
 	m.mu.Lock()
 	if m.handoffs[ownerRequest] >= 3 {
 		m.mu.Unlock()
-		return Info{}, errors.New("handoff cap reached for this request")
+		return Info{}, errHandoffCap
 	}
 	m.handoffs[ownerRequest]++
 	live, ok := m.running[full]
@@ -560,7 +560,7 @@ func (m *Manager) Handoff(id, ownerRequest, purpose string) (Info, error) {
 	}
 	info, err := readMeta(dir)
 	if err != nil {
-		return Info{}, errors.New("unknown session")
+		return Info{}, errUnknownSession
 	}
 	info.Persist = true
 	info.Owner = "handoff"
@@ -591,7 +591,7 @@ func (m *Manager) SetPersist(id string, persist bool) error {
 	}
 	info, err := readMeta(dir)
 	if err != nil {
-		return errors.New("unknown session")
+		return errUnknownSession
 	}
 	info.Persist = persist
 	return writeMeta(dir, info)

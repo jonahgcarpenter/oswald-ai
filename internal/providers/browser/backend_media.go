@@ -285,7 +285,7 @@ func truncateLines(s string, limit int) string {
 
 func spillSnapshot(profileRoot, content string) (string, error) {
 	if strings.TrimSpace(profileRoot) == "" {
-		return "", fmt.Errorf("no profile root for snapshot spill")
+		return "", errNoSpillRoot
 	}
 	if len(content) > fullSnapshotCap {
 		content = content[:fullSnapshotCap]
@@ -308,11 +308,11 @@ func spillSnapshot(profileRoot, content string) (string, error) {
 func parseRef(ref string) (int, error) {
 	m := refRE.FindStringSubmatch(strings.TrimSpace(ref))
 	if m == nil {
-		return 0, fmt.Errorf("ref must look like @e5")
+		return 0, errRefShape
 	}
 	var n int
 	if _, err := fmt.Sscanf(m[1], "%d", &n); err != nil || n < 1 {
-		return 0, fmt.Errorf("ref must look like @e5")
+		return 0, errRefShape
 	}
 	return n, nil
 }

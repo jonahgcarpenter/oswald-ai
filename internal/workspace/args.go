@@ -3,7 +3,6 @@ package workspace
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -36,9 +35,9 @@ func CheckSyntax(path, oldContent, newContent string) error {
 		}
 		var v interface{}
 		if err := json.Unmarshal([]byte(newContent), &v); err != nil {
-			return fmt.Errorf("json syntax error: %s", TruncateRunes(err.Error(), 300))
+			return fmt.Errorf("json syntax error: %s: %w", TruncateRunes(err.Error(), 300), errJSONSyntaxDetail)
 		}
-		return errors.New("json syntax error")
+		return errJSONSyntax
 	case ".yaml", ".yml":
 		var oldV interface{}
 		oldErr := yaml.Unmarshal([]byte(oldContent), &oldV)
@@ -47,7 +46,7 @@ func CheckSyntax(path, oldContent, newContent string) error {
 			if oldErr != nil || (strings.TrimSpace(oldContent) != "" && oldV == nil) {
 				return nil
 			}
-			return fmt.Errorf("yaml syntax error: %s", TruncateRunes(err.Error(), 300))
+			return fmt.Errorf("yaml syntax error: %s: %w", TruncateRunes(err.Error(), 300), errYAMLSyntaxDetail)
 		}
 		return nil
 	case ".py":
@@ -70,9 +69,9 @@ func checkPythonSyntax(oldContent, newContent string) error {
 	// Re-run once to capture the message for the new content.
 	msg := pythonCompileError(newContent)
 	if msg == "" {
-		return errors.New("python syntax error")
+		return errPythonSyntax
 	}
-	return fmt.Errorf("python syntax error: %s", TruncateRunes(msg, 500))
+	return fmt.Errorf("python syntax error: %s: %w", TruncateRunes(msg, 500), errPythonSyntaxDetail)
 }
 
 func pythonCompiles(src string) bool {

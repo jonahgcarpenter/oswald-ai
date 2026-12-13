@@ -126,14 +126,14 @@ func CreationTimeAt(dirfd int, name string, fallback, now time.Time) time.Time {
 func Sweep(ctx context.Context, spec Spec, now time.Time) (Counts, error) {
 	var counts Counts
 	if spec.TTL <= 0 {
-		return counts, errors.New("prune TTL must be positive")
+		return counts, errTTLPositive
 	}
 	if err := ctx.Err(); err != nil {
 		return counts, err
 	}
 	dir := filepath.Clean(spec.Dir)
 	if dir == "" || dir == "." || dir == "/" {
-		return counts, errors.New("prune directory is invalid")
+		return counts, errDirInvalid
 	}
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -143,7 +143,7 @@ func Sweep(ctx context.Context, spec Spec, now time.Time) (Counts, error) {
 		return counts, err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return counts, errors.New("prune directory is unsafe")
+		return counts, errDirUnsafe
 	}
 
 	type fileEntry struct {

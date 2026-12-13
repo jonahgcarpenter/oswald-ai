@@ -14,7 +14,7 @@ import (
 
 func (s *ProfileStore) SessionWindow(ctx context.Context, owner, sessionID string, anchorID int64, window int) (before []SearchMessage, anchor *SearchMessage, after []SearchMessage, err error) {
 	if owner != s.profile {
-		return nil, nil, nil, errors.New("invalid profile search scope")
+		return nil, nil, nil, errSearchScope
 	}
 	if window < 1 {
 		window = 1
@@ -23,21 +23,21 @@ func (s *ProfileStore) SessionWindow(ctx context.Context, owner, sessionID strin
 		window = 20
 	}
 	if anchorID <= 0 {
-		return nil, nil, nil, errors.New("anchor message is required")
+		return nil, nil, nil, errAnchorRequired
 	}
 	id, err := s.resolveSearchSession(ctx, owner, sessionID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if id == "" {
-		return nil, nil, nil, errors.New("session not found in this profile")
+		return nil, nil, nil, errSessionNotFound
 	}
 	anchor, err = s.messageByID(ctx, owner, id, anchorID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	if anchor == nil {
-		return nil, nil, nil, errors.New("anchor message not found in this profile")
+		return nil, nil, nil, errAnchorNotFound
 	}
 	before, err = s.windowMessages(ctx, owner, id, anchorID, window, false)
 	if err != nil {
@@ -55,14 +55,14 @@ func (s *ProfileStore) SessionWindow(ctx context.Context, owner, sessionID strin
 
 func (s *ProfileStore) SessionWindowRemainder(ctx context.Context, owner, sessionID string, firstID, lastID int64) (before, after int, err error) {
 	if owner != s.profile || firstID <= 0 || lastID < firstID {
-		return 0, 0, errors.New("invalid profile search window")
+		return 0, 0, errSearchWindow
 	}
 	id, err := s.resolveSearchSession(ctx, owner, sessionID)
 	if err != nil {
 		return 0, 0, err
 	}
 	if id == "" {
-		return 0, 0, errors.New("session not found in this profile")
+		return 0, 0, errSessionNotFound
 	}
 	var boundaries int
 	err = s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(SUM(m.id<?),0),COALESCE(SUM(m.id>?),0) FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.session_id=? AND `+searchEligible+` AND (m.id IN (?,?) OR m.id<? OR m.id>?)`, firstID, lastID, id, owner, firstID, lastID, firstID, lastID).Scan(&boundaries, &before, &after)
@@ -74,7 +74,7 @@ func (s *ProfileStore) SessionWindowRemainder(ctx context.Context, owner, sessio
 		want = 1
 	}
 	if boundaries-before-after != want {
-		return 0, 0, errors.New("window boundaries not found in session")
+		return 0, 0, errWindowBoundaries
 	}
 	return before, after, nil
 }
@@ -127,17 +127,17 @@ func (s *ProfileStore) windowMessages(ctx context.Context, owner, sessionID stri
 
 func (s *ProfileStore) SessionTranscript(ctx context.Context, owner, sessionID string, head, tail int) (first, last []SearchMessage, count int, err error) {
 	if owner != s.profile {
-		return nil, nil, 0, errors.New("invalid profile search scope")
+		return nil, nil, 0, errSearchScope
 	}
 	id, err := s.resolveSearchSession(ctx, owner, sessionID)
 	if err != nil {
 		return nil, nil, 0, err
 	}
 	if id == "" {
-		return nil, nil, 0, errors.New("session not found in this profile")
+		return nil, nil, 0, errSessionNotFound
 	}
 	if head < 1 || tail < 0 || head > 100 || tail > 100 {
-		return nil, nil, 0, errors.New("invalid transcript bounds")
+		return nil, nil, 0, errTranscriptBounds
 	}
 	if err := s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.session_id=? AND `+searchEligible, id, owner).Scan(&count); err != nil {
 		return nil, nil, 0, err
@@ -194,14 +194,14 @@ func (s *ProfileStore) transcriptChunk(ctx context.Context, owner, sessionID str
 
 func (s *ProfileStore) SessionAllMessages(ctx context.Context, owner, sessionID string) ([]SearchMessage, error) {
 	if owner != s.profile {
-		return nil, errors.New("invalid profile search scope")
+		return nil, errSearchScope
 	}
 	id, err := s.resolveSearchSession(ctx, owner, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	if id == "" {
-		return nil, errors.New("session not found in this profile")
+		return nil, errSessionNotFound
 	}
 	rows, err := s.db.SQL().QueryContext(ctx, `SELECT `+searchMessageColumns+searchMessageJoin+`WHERE m.session_id=? AND `+searchEligible+` ORDER BY m.id ASC LIMIT ?`, id, owner, maxGroupMergeMessages)
 	if err != nil {

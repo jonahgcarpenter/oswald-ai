@@ -3,7 +3,6 @@ package execcode
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -32,29 +31,29 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 			return governance.Result{}, err
 		}
 		if ws == nil || ws.Root() == "" {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		if _, ok := requestctx.PrincipalFromContext(ctx); !ok {
-			return governance.Result{}, errors.New("workspace: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := rejectUnknown(args, "code", "reset"); err != nil {
 			return governance.Result{}, err
 		}
 		code, ok := stringArg(args, "code")
 		if !ok || strings.TrimSpace(code) == "" {
-			return governance.Result{}, errors.New("code is required")
+			return governance.Result{}, errCodeRequired
 		}
 		if len(code) > 200<<10 {
-			return governance.Result{}, errors.New("code exceeds size limit")
+			return governance.Result{}, errCodeLimit
 		}
 		if reason, blocked := workspace.ScanConfinedWrite(code, ws.Root(), ws.Root(), false); blocked {
-			return governance.Result{}, errors.New(reason)
+			return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 		}
 		if reason, blocked := workspace.ScanProtectedRead(code, ws.Root(), ws.Root(), false); blocked {
-			return governance.Result{}, errors.New(reason)
+			return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 		}
 		if reason, blocked := workspace.ScanEnvRetarget(code, false); blocked {
-			return governance.Result{}, errors.New(reason)
+			return governance.Result{}, fmt.Errorf("%s: %w", reason, errScanDenied)
 		}
 		reset, err := boolArg(args, "reset", false)
 		if err != nil {
@@ -62,28 +61,28 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 		}
 		scratch, serr := ws.EnsureScratch()
 		if serr != nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		if reset {
 			_ = os.RemoveAll(filepath.Join(scratch, "__pycache__"))
 		}
 		python, err := exec.LookPath("python3")
 		if err != nil {
-			return governance.Result{}, errors.New("python3 is unavailable")
+			return governance.Result{}, errNoPython
 		}
 		tmp, err := os.CreateTemp(scratch, "execute-*.py")
 		if err != nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		name := tmp.Name()
 		defer os.Remove(name)
 		if _, err := tmp.WriteString(code); err != nil {
 			tmp.Close()
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		tmp.Close()
 		if err := os.Chmod(name, 0600); err != nil {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		runCtx, cancel := context.WithTimeout(ctx, secondsToDuration(executeCodeTimeoutSecs))
 		defer cancel()
@@ -122,7 +121,7 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 			if exitErr, ok := runErr.(*exec.ExitError); ok {
 				return exitCodeResult(exitErr.ExitCode(), output), nil
 			}
-			return governance.Result{}, errors.New("python execution failed to start")
+			return governance.Result{}, errStartFailed
 		}
 		return governance.Result{
 			Content: fmt.Sprintf("exit_code: 0\n%s", output),
@@ -162,7 +161,7 @@ func rejectUnknown(args map[string]interface{}, allowed ...string) error {
 	}
 	for k := range args {
 		if !keep[k] {
-			return fmt.Errorf("unknown argument %q", k)
+			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}
 	return nil
@@ -180,7 +179,7 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 	}
 	v, ok := raw.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", key)
+		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return v, nil
 }

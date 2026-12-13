@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -78,7 +77,7 @@ func NewServicesFromConfig(cfg *config.Config, links identity.Resolver, runtimeD
 	}
 
 	if len(services) == 0 {
-		return nil, fmt.Errorf("no gateways are configured correctly")
+		return nil, errNoGateways
 	}
 
 	gatewayLog.Debug("gateway.bootstrap.enabled", "resolved enabled gateways",
@@ -98,12 +97,12 @@ func OpenAIEnabled(cfg *config.Config) bool {
 func validateBlueBubblesConfig(portValue, urlValue string) (string, string, error) {
 	portNumber, err := strconv.Atoi(strings.TrimSpace(portValue))
 	if err != nil || portNumber < 1 || portNumber > 65535 {
-		return "", "", fmt.Errorf("BLUEBUBBLES_LISTEN_PORT must be an integer from 1 through 65535")
+		return "", "", errListenPort
 	}
 	baseURL := strings.TrimSpace(urlValue)
 	parsed, err := url.Parse(baseURL)
 	if err != nil || !parsed.IsAbs() || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", "", fmt.Errorf("BLUEBUBBLES_URL must be an absolute HTTP or HTTPS URL without credentials, query, or fragment")
+		return "", "", errBluebubblesURL
 	}
 	return strconv.Itoa(portNumber), strings.TrimRight(baseURL, "/"), nil
 }

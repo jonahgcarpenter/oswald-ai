@@ -2,7 +2,6 @@ package broker
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -140,14 +139,14 @@ func normalizeUserIDs(userIDs []string) []string {
 func (b *Broker) RunUsersExclusive(ctx context.Context, canonicalUserIDs []string, operation func() error) error {
 	userIDs := normalizeUserIDs(canonicalUserIDs)
 	if len(userIDs) == 0 {
-		return fmt.Errorf("broker exclusive operation requires a canonical user ID")
+		return errCanonicalUser
 	}
 	return b.runOperationForUsers(ctx, LaneKey{CanonicalUserID: userIDs[0], UserExclusive: true}, userIDs, operation)
 }
 
 func (b *Broker) runOperationForUsers(ctx context.Context, key LaneKey, userIDs []string, operation func() error) error {
 	if operation == nil {
-		return fmt.Errorf("broker lane operation is required")
+		return errLaneOp
 	}
 	done := make(chan error, 1)
 	w := &work{key: key, run: operation, finish: func(err error) { done <- err }, exclusive: key.UserExclusive}

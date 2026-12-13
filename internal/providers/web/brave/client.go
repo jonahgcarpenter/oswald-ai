@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,7 +77,7 @@ type Client struct {
 func NewClient(apiKey string, log *config.Logger) (*Client, error) {
 	apiKey = strings.TrimSpace(apiKey)
 	if apiKey == "" {
-		return nil, errors.New("Brave API key is required")
+		return nil, errAPIKey
 	}
 	httpClient := &http.Client{
 		Timeout: braveHTTPTimeout,
@@ -92,16 +91,16 @@ func NewClient(apiKey string, log *config.Logger) (*Client, error) {
 func newBraveClient(endpoint, apiKey string, httpClient *http.Client, limiter attemptLimiter, log *config.Logger) (*Client, error) {
 	parsed, err := url.Parse(endpoint)
 	if err != nil || !parsed.IsAbs() || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return nil, errors.New("invalid Brave endpoint")
+		return nil, errEndpoint
 	}
 	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return nil, errors.New("invalid Brave endpoint")
+		return nil, errEndpoint
 	}
 	if strings.TrimSpace(apiKey) == "" {
-		return nil, errors.New("Brave API key is required")
+		return nil, errAPIKey
 	}
 	if httpClient == nil {
-		return nil, errors.New("Brave HTTP client is required")
+		return nil, errHTTPClient
 	}
 	if limiter == nil {
 		limiter = noopLimiter{}
@@ -125,7 +124,7 @@ func (c *Client) Search(ctx context.Context, query string) (response web.SearchR
 		EnableLocal: false, EnableSourceMetadata: false,
 	})
 	if err != nil {
-		return web.SearchResponse{}, errors.New("failed to encode Brave request")
+		return web.SearchResponse{}, errEncode
 	}
 
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -134,7 +133,7 @@ func (c *Client) Search(ctx context.Context, query string) (response web.SearchR
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint.String(), bytes.NewReader(payload))
 		if err != nil {
-			return web.SearchResponse{}, errors.New("failed to build Brave request")
+			return web.SearchResponse{}, errBuildRequest
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Content-Type", "application/json")
@@ -148,7 +147,7 @@ func (c *Client) Search(ctx context.Context, query string) (response web.SearchR
 				return web.SearchResponse{}, fmt.Errorf("Brave request canceled: %w", ctxErr)
 			}
 			c.logFailure(ctx, 0, attempt, "transport", time.Since(startedAt))
-			return web.SearchResponse{}, errors.New("Brave transport request failed")
+			return web.SearchResponse{}, errTransport
 		}
 		if resp.StatusCode == http.StatusOK {
 			response, bodyBytes, err := decodeBraveResponse(resp.Body)
@@ -174,23 +173,23 @@ func (c *Client) Search(ctx context.Context, query string) (response web.SearchR
 			return web.SearchResponse{}, fmt.Errorf("Brave request canceled: %w", err)
 		}
 	}
-	return web.SearchResponse{}, errors.New("Brave search failed")
+	return web.SearchResponse{}, errSearchFailed
 }
 
 func decodeBraveResponse(body io.Reader) (web.SearchResponse, int, error) {
 	data, err := io.ReadAll(io.LimitReader(body, web.MaxResponseBytes+1))
 	if err != nil {
-		return web.SearchResponse{}, 0, errors.New("failed to read Brave response")
+		return web.SearchResponse{}, 0, errRead
 	}
 	if len(data) > web.MaxResponseBytes {
-		return web.SearchResponse{}, len(data), errors.New("Brave response exceeded size limit")
+		return web.SearchResponse{}, len(data), errLimit
 	}
 	var backend braveContextResponse
 	if err := json.Unmarshal(data, &backend); err != nil {
-		return web.SearchResponse{}, len(data), errors.New("failed to parse Brave response")
+		return web.SearchResponse{}, len(data), errParse
 	}
 	if backend.Grounding == nil || backend.Grounding.Generic == nil {
-		return web.SearchResponse{}, len(data), errors.New("failed to parse Brave response")
+		return web.SearchResponse{}, len(data), errParse
 	}
 	candidates := make([]web.Candidate, 0, len(*backend.Grounding.Generic))
 	for _, result := range *backend.Grounding.Generic {

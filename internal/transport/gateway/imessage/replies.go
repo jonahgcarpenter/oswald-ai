@@ -17,7 +17,7 @@ import (
 const replyLookupTimeout = 5 * time.Second
 const replyLookupBodyLimit = 1 << 20
 
-var errInvalidReplyResponse = errors.New("invalid reply response")
+var errInvalidReplyResponse = config.NewCodedError("transport_imessage_reply_invalid", "invalid reply response")
 
 // Select the newest conversational message in the anchored thread that is
 // strictly older than the incoming reply, then let the caller check authorship.
@@ -251,7 +251,7 @@ func (g *Gateway) fetchReplyMessage(ctx context.Context, guid, chatGUID string) 
 	}
 	if err == nil && len(rows) > 0 {
 		if len(rows) != 1 {
-			return messageLookupData{}, errors.New("ambiguous reply lookup")
+			return messageLookupData{}, errAmbiguousReply
 		}
 		return rows[0], nil
 	}
@@ -267,7 +267,7 @@ func (g *Gateway) fetchReplyMessage(ctx context.Context, guid, chatGUID string) 
 		return messageLookupData{}, err
 	}
 	if response.Error != nil {
-		return messageLookupData{}, errors.New("reply lookup provider error")
+		return messageLookupData{}, errReplyProvider
 	}
 	return response.Data, nil
 }
@@ -389,7 +389,7 @@ func (g *Gateway) replyLookupHTTP(ctx context.Context, method, endpoint string, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("reply lookup HTTP status %d", resp.StatusCode)
+		return fmt.Errorf("reply lookup HTTP status %d: %w", resp.StatusCode, errReplyStatus)
 	}
 	encoded, err := io.ReadAll(io.LimitReader(resp.Body, replyLookupBodyLimit+1))
 	if err != nil {

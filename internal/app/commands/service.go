@@ -2,17 +2,18 @@ package commands
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
 var (
 	// ErrDuplicateCommand is returned when two handlers register the same command name.
-	ErrDuplicateCommand = errors.New("duplicate command")
+	ErrDuplicateCommand = config.NewCodedError("app_command_duplicate", "duplicate command")
 	// ErrDuplicateAlias is returned when two handlers register the same alias.
-	ErrDuplicateAlias = errors.New("duplicate command alias")
+	ErrDuplicateAlias = config.NewCodedError("app_command_alias", "duplicate command alias")
 )
 
 // Service parses and dispatches slash commands.
@@ -39,10 +40,10 @@ func NewServiceWithCommands(commands ...Command) (*Service, error) {
 		}
 		definition := normalizeDefinition(handler.Definition())
 		if definition.Name == "" {
-			return nil, fmt.Errorf("command definition missing name")
+			return nil, errNoName
 		}
 		if definition.OutOfBand && definition.UserExclusive {
-			return nil, fmt.Errorf("out-of-band command %s cannot be user-exclusive", definition.Name)
+			return nil, fmt.Errorf("out-of-band command %s cannot be user-exclusive: %w", definition.Name, errOOBExclusive)
 		}
 		if _, exists := service.handlers[definition.Name]; exists {
 			return nil, fmt.Errorf("%w: %s", ErrDuplicateCommand, definition.Name)
@@ -52,7 +53,7 @@ func NewServiceWithCommands(commands ...Command) (*Service, error) {
 		}
 		resolver, resolvesTargets := handler.(FenceTargetResolver)
 		if definition.OutOfBand && resolvesTargets {
-			return nil, fmt.Errorf("out-of-band command %s cannot resolve fence targets", definition.Name)
+			return nil, fmt.Errorf("out-of-band command %s cannot resolve fence targets: %w", definition.Name, errOOBFence)
 		}
 		handler = applyMiddleware(handler, command.Middleware)
 		service.handlers[definition.Name] = handler
@@ -80,7 +81,7 @@ func NewServiceWithCommands(commands ...Command) (*Service, error) {
 // Execute parses and runs a command attempt. Unknown attempts return a user-facing result.
 func (s *Service) Execute(ctx context.Context, req Request) (Result, error) {
 	if !req.Principal.Valid() {
-		return Result{}, fmt.Errorf("command request has no valid principal")
+		return Result{}, errNoPrincipal
 	}
 	parsed, ok := Parse(req.Raw)
 	if !ok || parsed.Name == "" {
@@ -124,7 +125,7 @@ func (s *Service) CanonicalName(name string) string {
 // additional canonical users that must be fenced during execution.
 func (s *Service) ResolveFenceTargets(ctx context.Context, req Request) ([]string, error) {
 	if !req.Principal.Valid() {
-		return nil, fmt.Errorf("command request has no valid principal")
+		return nil, errNoPrincipal
 	}
 	parsed, ok := Parse(req.Raw)
 	if !ok || parsed.Name == "" {

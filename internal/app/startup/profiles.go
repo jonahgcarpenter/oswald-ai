@@ -3,6 +3,7 @@ package startup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -47,7 +48,7 @@ type profileProcessor struct{ agents map[string]*agent.Agent }
 func (p *profileProcessor) Process(ctx context.Context, request agent.Request) (*agent.Response, error) {
 	engine := p.agents[request.Principal.CanonicalUserID]
 	if engine == nil || !request.Principal.Authenticated() {
-		return nil, errors.New("profile processor is unavailable")
+		return nil, errProcessorDown
 	}
 	return engine.Process(ctx, request)
 }
@@ -192,10 +193,10 @@ func wireCronDispatchers(names []string, cronStores map[string]*cron.Store, cron
 				return cron.AgentResult{}, result.Err
 			}
 			if result.Response == nil {
-				return cron.AgentResult{}, errors.New("empty agent response")
+				return cron.AgentResult{}, errEmptyResponse
 			}
 			if result.Response.Error != "" {
-				return cron.AgentResult{Text: result.Response.Response}, errors.New(result.Response.Error)
+				return cron.AgentResult{Text: result.Response.Response}, fmt.Errorf("%s: %w", result.Response.Error, errAgentFailed)
 			}
 			return cron.AgentResult{Text: result.Response.Response, Attachments: result.Response.Attachments}, nil
 		case <-ctx.Done():
@@ -205,7 +206,7 @@ func wireCronDispatchers(names []string, cronStores map[string]*cron.Store, cron
 	newGeneration := func(ctx context.Context, profile, session string) error {
 		store, ok := stores[profile]
 		if !ok || store == nil {
-			return errors.New("profile store is unavailable")
+			return errStoreDown
 		}
 		return store.NewSessionContext(ctx, profile, session)
 	}

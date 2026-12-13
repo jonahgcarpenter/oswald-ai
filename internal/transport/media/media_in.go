@@ -3,7 +3,6 @@ package media
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -67,7 +66,7 @@ func LooksLikeMediaMIME(mimeType string) bool {
 // payload is size-checked only (operator trust boundary, like stdio commands).
 func SniffMedia(name, declaredMIME string, data []byte) (string, string, error) {
 	if len(data) == 0 || len(data) > MaxMediaBytes {
-		return "", "", fmt.Errorf("media size out of bounds")
+		return "", "", errMediaSize
 	}
 	base := safeBaseName(name, "media")
 	ext := strings.ToLower(filepath.Ext(base))
@@ -75,7 +74,7 @@ func SniffMedia(name, declaredMIME string, data []byte) (string, string, error) 
 	if !LooksLikeMediaMIME(mime) {
 		mapped, ok := mediaMIMEForExtension(ext)
 		if !ok {
-			return "", "", fmt.Errorf("unsupported media type")
+			return "", "", errMediaType
 		}
 		mime = mapped
 	}
@@ -90,7 +89,7 @@ func SniffMedia(name, declaredMIME string, data []byte) (string, string, error) 
 // declaration or content sniffing. The agent decides what to do with it.
 func SniffAttachment(name, declaredMIME string, data []byte) (string, string, error) {
 	if len(data) == 0 || len(data) > MaxMediaBytes {
-		return "", "", fmt.Errorf("attachment size out of bounds")
+		return "", "", errDocSize
 	}
 	base := safeBaseName(name, "attachment")
 	ext := strings.ToLower(filepath.Ext(base))

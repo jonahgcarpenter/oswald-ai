@@ -236,7 +236,7 @@ func clearPluginEntryForProfile(globalRoot, profileRoot, key string) error {
 			}
 		}
 		if found == "" {
-			return fmt.Errorf("unknown profile")
+			return errUnknownProfile
 		}
 		profile = found
 	}
@@ -246,7 +246,7 @@ func clearPluginEntryForProfile(globalRoot, profileRoot, key string) error {
 	} else {
 		profileCfg = cfg.Profiles[profile]
 		if profileCfg == nil {
-			return fmt.Errorf("unknown profile %q", profile)
+			return fmt.Errorf("unknown profile %q: %w", profile, errUnknownProfile)
 		}
 	}
 	if _, ok := profileCfg.PluginEntries[key]; ok {

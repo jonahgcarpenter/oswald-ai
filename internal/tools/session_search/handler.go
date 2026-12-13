@@ -2,7 +2,6 @@ package session_search
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -63,7 +62,7 @@ func NewHandler(store *memory.ProfileStore, peerMaps ...map[string]*memory.Profi
 		}
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, errors.New("session_search: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		owner := principal.CanonicalUserID
 		ownerStore := peers[owner]
@@ -71,7 +70,7 @@ func NewHandler(store *memory.ProfileStore, peerMaps ...map[string]*memory.Profi
 			ownerStore = store
 		}
 		if ownerStore == nil || ownerStore.Profile() != owner {
-			return governance.Result{}, errors.New("session_search: profile store unavailable")
+			return governance.Result{}, errStoreDown
 		}
 		if err := rejectUnknownFields(args); err != nil {
 			return governance.Result{}, err
@@ -88,12 +87,12 @@ func NewHandler(store *memory.ProfileStore, peerMaps ...map[string]*memory.Profi
 		}
 		if hasSession {
 			if hasQuery {
-				return governance.Result{}, errors.New("session_search: use either query or session_id, not both")
+				return governance.Result{}, errQueryXorID
 			}
 			return read(ctx, ownerStore, peers, owner, liveSessionID, sessionID)
 		}
 		if hasAnchor {
-			return governance.Result{}, errors.New("session_search: around_message_id requires session_id")
+			return governance.Result{}, errAroundNeedsID
 		}
 		if hasQuery {
 			parsed, err := parseDiscovery(args)
@@ -122,29 +121,29 @@ func rejectUnknownFields(args map[string]interface{}) error {
 		switch key {
 		case "query", "sort", "detail", "after", "before", "session_id", "role_filter":
 			if _, ok := args[key].(string); !ok {
-				return fmt.Errorf("session_search: %s must be a string", key)
+				return fmt.Errorf("session_search: %s must be a string: %w", key, errMustBeString)
 			}
 		case "limit", "around_message_id", "window":
 			if _, ok := intArg(args, key); !ok {
-				return fmt.Errorf("session_search: %s must be an integer", key)
+				return fmt.Errorf("session_search: %s must be an integer: %w", key, errMustBeInt)
 			}
 		case "exclude_session_ids":
 			if _, ok := args[key].([]interface{}); !ok {
-				return errors.New("session_search: exclude_session_ids must be an array")
+				return errExcludeType
 			}
 		default:
-			return fmt.Errorf("session_search: unknown argument %q", key)
+			return fmt.Errorf("session_search: unknown argument %q: %w", key, errUnknownArg)
 		}
 	}
 	if value, ok := stringArg(args, "session_id"); ok && strings.TrimSpace(value) == "" {
-		return errors.New("session_search: session_id must not be blank")
+		return errSessionBlank
 	}
 	if raw, exists := stringArg(args, "role_filter"); exists {
 		for _, role := range strings.Split(raw, ",") {
 			switch strings.TrimSpace(role) {
 			case "user", "assistant", "tool":
 			default:
-				return errors.New("session_search: role_filter must contain user, assistant, or tool")
+				return errRoleFilter
 			}
 		}
 	}
@@ -156,7 +155,7 @@ func parseDiscovery(args map[string]interface{}) (discoveryArgs, error) {
 	parsed.Query, _ = stringArg(args, "query")
 	parsed.Query = strings.TrimSpace(parsed.Query)
 	if parsed.Query == "" {
-		return parsed, errors.New("session_search: query must not be blank")
+		return parsed, errQueryBlank
 	}
 	parsed.Limit = intArgDefault(args, "limit", discoveryDefaultLimit)
 	if parsed.Limit < 1 {
@@ -167,13 +166,13 @@ func parseDiscovery(args map[string]interface{}) (discoveryArgs, error) {
 	}
 	if sort, ok := stringArg(args, "sort"); ok && sort != "" {
 		if sort != "newest" && sort != "oldest" {
-			return parsed, errors.New("session_search: sort must be newest or oldest")
+			return parsed, errSortShape
 		}
 		parsed.Sort = sort
 	}
 	if detail, ok := stringArg(args, "detail"); ok && detail != "" {
 		if detail != "adaptive" && detail != "full" {
-			return parsed, errors.New("session_search: detail must be adaptive or full")
+			return parsed, errDetailShape
 		}
 		parsed.Detail = detail
 	}
@@ -181,36 +180,36 @@ func parseDiscovery(args map[string]interface{}) (discoveryArgs, error) {
 	if after, ok := stringArg(args, "after"); ok && strings.TrimSpace(after) != "" {
 		bound, err := parseBoundary(after, now)
 		if err != nil {
-			return parsed, fmt.Errorf("session_search: invalid after value")
+			return parsed, errAfterValue
 		}
 		parsed.After = &bound
 	}
 	if before, ok := stringArg(args, "before"); ok && strings.TrimSpace(before) != "" {
 		bound, err := parseBoundary(before, now)
 		if err != nil {
-			return parsed, fmt.Errorf("session_search: invalid before value")
+			return parsed, errBeforeValue
 		}
 		parsed.Before = &bound
 	}
 	if raw, exists := args["exclude_session_ids"]; exists {
 		items, ok := raw.([]interface{})
 		if !ok {
-			return parsed, errors.New("session_search: exclude_session_ids must be an array")
+			return parsed, errExcludeType
 		}
 		if len(items) > maxExclude {
-			return parsed, errors.New("session_search: too many exclude_session_ids")
+			return parsed, errExcludeLimit
 		}
 		for _, item := range items {
 			value, ok := item.(string)
 			if !ok || strings.TrimSpace(value) == "" {
-				return parsed, errors.New("session_search: exclude_session_ids must be nonempty strings")
+				return parsed, errExcludeEntry
 			}
 			parsed.Exclude = append(parsed.Exclude, value)
 		}
 	}
 	parsed.Roles = roleSet(args)
 	if parsed.After != nil && parsed.Before != nil && !parsed.After.Before(*parsed.Before) {
-		return parsed, errors.New("session_search: after must precede before")
+		return parsed, errAfterBefore
 	}
 	return parsed, nil
 }
@@ -238,7 +237,7 @@ func roleSet(args map[string]interface{}) map[string]bool {
 func parseBoundary(value string, now time.Time) (time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return time.Time{}, errors.New("empty boundary")
+		return time.Time{}, errBoundaryEmpty
 	}
 	if duration, ok := relativeDuration(value); ok {
 		return now.Add(-duration), nil
@@ -251,7 +250,7 @@ func parseBoundary(value string, now time.Time) (time.Time, error) {
 	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
 		return parsed.UTC(), nil
 	}
-	return time.Time{}, errors.New("unsupported boundary")
+	return time.Time{}, errBoundaryUnsupported
 }
 
 func relativeDuration(value string) (time.Duration, bool) {
@@ -414,11 +413,11 @@ func findSessionStores(ctx context.Context, ownerStore *memory.ProfileStore, pee
 func checkGroupRead(ctx context.Context, ownerStore *memory.ProfileStore, owner, liveSessionID, key string) (source, group string, err error) {
 	source, group, parsed := memory.ParseGroupSessionKey(key)
 	if !parsed {
-		return "", "", errors.New("session_search: session not found in this group")
+		return "", "", errGroupNotFound
 	}
 	scopeSource, scopeGroup, ok := liveGroupScope(ctx, ownerStore, owner, liveSessionID)
 	if !ok || scopeSource != source || scopeGroup != group {
-		return "", "", errors.New("session_search: session not found in this group")
+		return "", "", errGroupNotFound
 	}
 	return source, group, nil
 }
@@ -426,7 +425,7 @@ func checkGroupRead(ctx context.Context, ownerStore *memory.ProfileStore, owner,
 func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID string, anchor int64, window int) (governance.Result, error) {
 	matches := findSessionStores(ctx, ownerStore, peers, owner, sessionID)
 	if len(matches) == 0 {
-		return governance.Result{}, errors.New("session_search: session not found")
+		return governance.Result{}, errSessionNotFound
 	}
 	target := matches[0]
 	if source, group, ok := parseGroupKey(target.Key); ok {
@@ -436,7 +435,7 @@ func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[stri
 		return scrollGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group, target, anchor, window)
 	}
 	if target.Profile != owner {
-		return governance.Result{}, errors.New("session_search: session not found in this group")
+		return governance.Result{}, errGroupNotFound
 	}
 	if liveSessionID != "" {
 		shared, err := target.Store.SharesLineage(ctx, target.Profile, liveSessionID, target.SessionID)
@@ -444,7 +443,7 @@ func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[stri
 			return governance.Result{}, fmt.Errorf("session_search: resolve session lineage: %w", err)
 		}
 		if shared {
-			return governance.Result{}, errors.New("session_search: scroll rejected: anchor lives in the current session lineage (already in your active context)")
+			return governance.Result{}, errScrollLineage
 		}
 	}
 	before, anchorMessage, after, err := target.Store.SessionWindow(ctx, target.Profile, target.SessionID, anchor, window)
@@ -465,7 +464,7 @@ func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[stri
 func read(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID string) (governance.Result, error) {
 	matches := findSessionStores(ctx, ownerStore, peers, owner, sessionID)
 	if len(matches) == 0 {
-		return governance.Result{}, errors.New("session_search: session not found")
+		return governance.Result{}, errSessionNotFound
 	}
 	target := matches[0]
 	if source, group, ok := parseGroupKey(target.Key); ok {
@@ -475,7 +474,7 @@ func read(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string
 		return readGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group)
 	}
 	if target.Profile != owner {
-		return governance.Result{}, errors.New("session_search: session not found in this group")
+		return governance.Result{}, errGroupNotFound
 	}
 	if liveSessionID != "" {
 		shared, err := target.Store.SharesLineage(ctx, target.Profile, liveSessionID, target.SessionID)
@@ -483,7 +482,7 @@ func read(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string
 			return governance.Result{}, fmt.Errorf("session_search: resolve session lineage: %w", err)
 		}
 		if shared {
-			return governance.Result{}, errors.New("session_search: read rejected: session is the current lineage (already in your active context)")
+			return governance.Result{}, errReadLineage
 		}
 	}
 	first, last, count, err := target.Store.SessionTranscript(ctx, target.Profile, target.SessionID, readHead, readTail)

@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,7 +29,7 @@ func SplitConfigPath(path string) ([]string, error) {
 		}
 	}
 	if len(segments) == 0 {
-		return nil, errors.New("path is required")
+		return nil, errManagedPathRequired
 	}
 	return segments, nil
 }
@@ -40,18 +39,18 @@ func SplitConfigPath(path string) ([]string, error) {
 func ConfigPathForProfile(root, profile string) (string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return "", errors.New("invalid configuration root")
+		return "", errManagedRootInvalid
 	}
 	if profile == "" || profile == "default" {
 		return filepath.Join(abs, "config.yaml"), nil
 	}
 	if !ValidProfileName(profile) {
-		return "", fmt.Errorf("invalid profile name %q", profile)
+		return "", fmt.Errorf("invalid profile name %q: %w", profile, errProfileName)
 	}
 	dir := filepath.Join(abs, "profiles", profile)
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("unknown profile %q", profile)
+		return "", fmt.Errorf("unknown profile %q: %w", profile, errUnknownProfile)
 	}
 	return filepath.Join(dir, "config.yaml"), nil
 }
@@ -60,18 +59,18 @@ func ConfigPathForProfile(root, profile string) (string, error) {
 func EnvPathForProfile(root, profile string) (string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return "", errors.New("invalid configuration root")
+		return "", errManagedRootInvalid
 	}
 	if profile == "" || profile == "default" {
 		return filepath.Join(abs, ".env"), nil
 	}
 	if !ValidProfileName(profile) {
-		return "", fmt.Errorf("invalid profile name %q", profile)
+		return "", fmt.Errorf("invalid profile name %q: %w", profile, errProfileName)
 	}
 	dir := filepath.Join(abs, "profiles", profile)
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("unknown profile %q", profile)
+		return "", fmt.Errorf("unknown profile %q: %w", profile, errUnknownProfile)
 	}
 	return filepath.Join(dir, ".env"), nil
 }
@@ -81,13 +80,13 @@ func EnvPathForProfile(root, profile string) (string, error) {
 func GlobalRootForProfile(profileRoot, profile string) (string, error) {
 	abs, err := filepath.Abs(profileRoot)
 	if err != nil {
-		return "", errors.New("invalid configuration root")
+		return "", errManagedRootInvalid
 	}
 	if profile == "" || profile == "default" {
 		return abs, nil
 	}
 	if filepath.Base(filepath.Dir(abs)) != "profiles" {
-		return "", errors.New("invalid configuration root")
+		return "", errManagedRootInvalid
 	}
 	return filepath.Dir(filepath.Dir(abs)), nil
 }
@@ -137,7 +136,7 @@ func ShowConfigFile(configPath, profile string, sub []string) (string, error) {
 // are kept as the undo target.
 func SetConfigValue(root, profile string, segments []string, raw string) error {
 	if len(segments) == 0 {
-		return errors.New("path is required")
+		return errManagedPathRequired
 	}
 	configPath, err := ConfigPathForProfile(root, profile)
 	if err != nil {
@@ -160,7 +159,7 @@ func SetConfigValue(root, profile string, segments []string, raw string) error {
 // UnsetConfigValue clears one leaf path with the same safe write semantics.
 func UnsetConfigValue(root, profile string, segments []string) error {
 	if len(segments) == 0 {
-		return errors.New("path is required")
+		return errManagedPathRequired
 	}
 	configPath, err := ConfigPathForProfile(root, profile)
 	if err != nil {
@@ -244,7 +243,7 @@ func ListEnvNames(envPath string) ([]string, error) {
 // SetEnvValue validates and atomically writes one dotenv variable.
 func SetEnvValue(root, profile, name, value string) error {
 	if !envNameRE.MatchString(name) {
-		return fmt.Errorf("invalid variable name %q", name)
+		return fmt.Errorf("invalid variable name %q: %w", name, errVariableName)
 	}
 	envPath, err := EnvPathForProfile(root, profile)
 	if err != nil {
@@ -257,7 +256,7 @@ func SetEnvValue(root, profile, name, value string) error {
 	values[name] = value
 	candidate, err := godotenv.Marshal(values)
 	if err != nil {
-		return errors.New("environment file is not valid")
+		return errManagedEnvInvalid
 	}
 	if !strings.HasSuffix(candidate, "\n") {
 		candidate += "\n"
@@ -267,7 +266,7 @@ func SetEnvValue(root, profile, name, value string) error {
 	}
 	if orig != nil {
 		if err := SaveLastKnownGood(envPath, orig); err != nil {
-			return errors.New("environment file unavailable")
+			return errManagedEnvMissing
 		}
 	}
 	return AtomicWritePrivateFile(envPath, []byte(candidate))
@@ -276,7 +275,7 @@ func SetEnvValue(root, profile, name, value string) error {
 // UnsetEnvValue removes one dotenv variable with the same safe semantics.
 func UnsetEnvValue(root, profile, name string) error {
 	if !envNameRE.MatchString(name) {
-		return fmt.Errorf("invalid variable name %q", name)
+		return fmt.Errorf("invalid variable name %q: %w", name, errVariableName)
 	}
 	envPath, err := EnvPathForProfile(root, profile)
 	if err != nil {
@@ -287,12 +286,12 @@ func UnsetEnvValue(root, profile, name string) error {
 		return err
 	}
 	if _, ok := values[name]; !ok {
-		return fmt.Errorf("unknown variable %q", name)
+		return fmt.Errorf("unknown variable %q: %w", name, errUnknownVariable)
 	}
 	delete(values, name)
 	candidate, err := godotenv.Marshal(values)
 	if err != nil {
-		return errors.New("environment file is not valid")
+		return errManagedEnvInvalid
 	}
 	if candidate != "" && !strings.HasSuffix(candidate, "\n") {
 		candidate += "\n"
@@ -302,7 +301,7 @@ func UnsetEnvValue(root, profile, name string) error {
 	}
 	if orig != nil {
 		if err := SaveLastKnownGood(envPath, orig); err != nil {
-			return errors.New("environment file unavailable")
+			return errManagedEnvMissing
 		}
 	}
 	return AtomicWritePrivateFile(envPath, []byte(candidate))
@@ -327,33 +326,33 @@ func StageValidateConfig(root, targetPath string, candidate []byte) error {
 // StageValidateEnv stages a candidate .env the same way.
 func StageValidateEnv(root, targetPath string, candidate []byte) error {
 	if len(candidate) > MaxConfigBytes {
-		return errors.New("environment file exceeds size limit")
+		return errManagedEnvTooLarge
 	}
 	if _, err := godotenv.Unmarshal(string(candidate)); len(candidate) > 0 && err != nil {
-		return errors.New("environment file is not valid")
+		return errManagedEnvInvalid
 	}
 	return stageValidate(root, targetPath, candidate, true)
 }
 
 func stageValidate(root, targetPath string, candidate []byte, isEnv bool) error {
 	if len(candidate) > MaxConfigBytes {
-		return errors.New("configuration file exceeds size limit")
+		return errManagedTooLarge
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	target, err := filepath.Abs(targetPath)
 	if err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	staging, err := os.MkdirTemp("", "oswald-config-*")
 	if err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	if err := os.Chmod(staging, 0700); err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	put := func(src, dst string) error {
 		if src == target {
@@ -364,10 +363,10 @@ func stageValidate(root, targetPath string, candidate []byte, isEnv bool) error 
 			if os.IsNotExist(err) {
 				return nil
 			}
-			return errors.New("configuration file unavailable")
+			return errManagedUnavailable
 		}
 		if len(data) > MaxConfigBytes {
-			return errors.New("configuration file exceeds size limit")
+			return errManagedTooLarge
 		}
 		return os.WriteFile(dst, data, 0600)
 	}
@@ -384,7 +383,7 @@ func stageValidate(root, targetPath string, candidate []byte, isEnv bool) error 
 		}
 		dstDir := filepath.Join(staging, "profiles", entry.Name())
 		if err := os.MkdirAll(dstDir, 0700); err != nil {
-			return errors.New("configuration file unavailable")
+			return errManagedUnavailable
 		}
 		if err := put(filepath.Join(abs, "profiles", entry.Name(), "config.yaml"), filepath.Join(dstDir, "config.yaml")); err != nil {
 			return err
@@ -393,7 +392,7 @@ func stageValidate(root, targetPath string, candidate []byte, isEnv bool) error 
 		// document, matching startup's optional read.
 		if _, err := os.Stat(filepath.Join(dstDir, "config.yaml")); os.IsNotExist(err) {
 			if err := os.WriteFile(filepath.Join(dstDir, "config.yaml"), []byte("{}\n"), 0600); err != nil {
-				return errors.New("configuration file unavailable")
+				return errManagedUnavailable
 			}
 		}
 		if err := put(filepath.Join(abs, "profiles", entry.Name(), ".env"), filepath.Join(dstDir, ".env")); err != nil {
@@ -407,14 +406,14 @@ func stageValidate(root, targetPath string, candidate []byte, isEnv bool) error 
 			dstDir := filepath.Join(staging, "profiles", parts[1])
 			if _, err := os.Stat(dstDir); os.IsNotExist(err) {
 				if err := os.MkdirAll(dstDir, 0700); err != nil {
-					return errors.New("configuration file unavailable")
+					return errManagedUnavailable
 				}
 				name := parts[2]
 				if name != "config.yaml" && name != ".env" {
-					return errors.New("configuration file unavailable")
+					return errManagedUnavailable
 				}
 				if err := os.WriteFile(filepath.Join(dstDir, name), candidate, 0600); err != nil {
-					return errors.New("configuration file unavailable")
+					return errManagedUnavailable
 				}
 			}
 		}
@@ -441,10 +440,10 @@ func readManagedDocRaw(configPath, profile string) ([]byte, *yaml.Node, error) {
 	var doc yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&doc); err != nil {
-		return nil, nil, errors.New("configuration file is not valid YAML")
+		return nil, nil, errManagedYAML
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, nil, errors.New("configuration file is not valid YAML")
+		return nil, nil, errManagedYAML
 	}
 	return data, doc.Content[0], nil
 }
@@ -455,17 +454,17 @@ func readManagedBounded(path string) ([]byte, error) {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("configuration file unavailable")
+		return nil, errManagedUnavailable
 	}
 	if info.Size() > MaxConfigBytes {
-		return nil, errors.New("configuration file exceeds size limit")
+		return nil, errManagedTooLarge
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, errors.New("configuration file unavailable")
+		return nil, errManagedUnavailable
 	}
 	if len(data) > MaxConfigBytes {
-		return nil, errors.New("configuration file exceeds size limit")
+		return nil, errManagedTooLarge
 	}
 	return data, nil
 }
@@ -481,17 +480,17 @@ func readManagedEnvRaw(envPath string) ([]byte, map[string]string, error) {
 		if os.IsNotExist(err) {
 			return nil, map[string]string{}, nil
 		}
-		return nil, nil, errors.New("environment file unavailable")
+		return nil, nil, errManagedEnvMissing
 	}
 	if len(data) > MaxConfigBytes {
-		return nil, nil, errors.New("environment file exceeds size limit")
+		return nil, nil, errManagedEnvTooLarge
 	}
 	if len(data) == 0 {
 		return data, map[string]string{}, nil
 	}
 	values, err := godotenv.Unmarshal(string(data))
 	if err != nil {
-		return nil, nil, errors.New("environment file is not valid")
+		return nil, nil, errManagedEnvInvalid
 	}
 	return data, values, nil
 }
@@ -500,11 +499,11 @@ func navigateManaged(node *yaml.Node, segments []string) (*yaml.Node, error) {
 	current := node
 	for _, segment := range segments {
 		if current == nil || current.Kind != yaml.MappingNode {
-			return nil, fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+			return nil, fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 		}
 		next := mappingManagedChild(current, segment)
 		if next == nil {
-			return nil, fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+			return nil, fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 		}
 		current = next
 	}
@@ -513,7 +512,7 @@ func navigateManaged(node *yaml.Node, segments []string) (*yaml.Node, error) {
 
 func assignManaged(node *yaml.Node, segments []string, value *yaml.Node) error {
 	if node.Kind != yaml.MappingNode {
-		return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+		return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 	}
 	current := node
 	for _, segment := range segments[:len(segments)-1] {
@@ -523,7 +522,7 @@ func assignManaged(node *yaml.Node, segments []string, value *yaml.Node) error {
 			next = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 			current.Content = append(current.Content, key, next)
 		} else if next.Kind != yaml.MappingNode {
-			return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+			return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 		}
 		current = next
 	}
@@ -541,7 +540,7 @@ func assignManaged(node *yaml.Node, segments []string, value *yaml.Node) error {
 
 func removeManaged(node *yaml.Node, segments []string) error {
 	if node.Kind != yaml.MappingNode {
-		return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+		return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 	}
 	if len(segments) == 1 {
 		for i := 0; i+1 < len(node.Content); i += 2 {
@@ -550,14 +549,14 @@ func removeManaged(node *yaml.Node, segments []string) error {
 				return nil
 			}
 		}
-		return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+		return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 	}
 	current, err := navigateManaged(node, segments[:len(segments)-1])
 	if err != nil {
 		return err
 	}
 	if current.Kind != yaml.MappingNode {
-		return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+		return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 	}
 	leaf := segments[len(segments)-1]
 	for i := 0; i+1 < len(current.Content); i += 2 {
@@ -566,7 +565,7 @@ func removeManaged(node *yaml.Node, segments []string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("unknown path %q", strings.Join(segments, "."))
+	return fmt.Errorf("unknown path %q: %w", strings.Join(segments, "."), errUnknownPath)
 }
 
 func mappingManagedChild(node *yaml.Node, key string) *yaml.Node {
@@ -605,13 +604,13 @@ func marshalManaged(node *yaml.Node) ([]byte, error) {
 	encoder.SetIndent(2)
 	doc := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{node}}
 	if err := encoder.Encode(doc); err != nil {
-		return nil, errors.New("configuration file is not valid YAML")
+		return nil, errManagedYAML
 	}
 	if err := encoder.Close(); err != nil {
-		return nil, errors.New("configuration file is not valid YAML")
+		return nil, errManagedYAML
 	}
 	if out.Len() > MaxConfigBytes {
-		return nil, errors.New("configuration file exceeds size limit")
+		return nil, errManagedTooLarge
 	}
 	return out.Bytes(), nil
 }

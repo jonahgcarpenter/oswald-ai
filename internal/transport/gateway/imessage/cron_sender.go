@@ -2,7 +2,7 @@ package imessage
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -76,7 +76,7 @@ func (s cronSender) resolveChatGUID(sessionKey string) (string, error) {
 	if remembered, ok := lookupCronChat(key); ok {
 		return remembered, nil
 	}
-	return "", errors.New("no live chat binding for origin session " + key)
+	return "", fmt.Errorf("no live chat binding for origin session %s: %w", key, errCronBinding)
 }
 
 // DeliverMention sends a tappable mention bubble (single multipart part, so
@@ -85,7 +85,7 @@ func (s cronSender) resolveChatGUID(sessionKey string) (string, error) {
 // fails the body follows up as plain text so content is never lost.
 func (s cronSender) DeliverMention(ctx context.Context, profile, sessionKey string, mention cron.Mention, text string, attachments []media.OutputAttachment) error {
 	if s.gateway == nil {
-		return errors.New("imessage gateway is unavailable")
+		return errGatewayDown
 	}
 	guid, err := s.resolveChatGUID(sessionKey)
 	if err != nil {
@@ -147,7 +147,7 @@ type cronSender struct {
 // turns answer no user message, so there is nothing to thread to.
 func (s cronSender) Deliver(ctx context.Context, _, sessionKey, text string, attachments []media.OutputAttachment) error {
 	if s.gateway == nil {
-		return errors.New("imessage gateway is unavailable")
+		return errGatewayDown
 	}
 	guid, err := s.resolveChatGUID(sessionKey)
 	if err != nil {

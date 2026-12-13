@@ -16,7 +16,7 @@ import (
 func (s *ProfileStore) activeSession(ctx context.Context, tx *sql.Tx, owner, key string, generation int) (string, error) {
 	source, err := s.scope(owner, key)
 	if err != nil || generation <= 0 {
-		return "", errors.New("invalid active profile session scope")
+		return "", errSessionScope
 	}
 	var id string
 	err = tx.QueryRowContext(ctx, `SELECT s.id FROM sessions s JOIN conversation_generations g
@@ -53,7 +53,7 @@ func (s *ProfileStore) ResolveSessionContext(ctx context.Context, owner, key str
 		return result, err
 	}
 	if result.Generation <= 0 {
-		return result, errors.New("invalid profile session generation")
+		return result, errSessionGeneration
 	}
 	id, err := s.activeSession(ctx, tx, owner, key, result.Generation)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -157,11 +157,11 @@ func (s *ProfileStore) fileSnapshot(ctx context.Context, tx *sql.Tx, id string) 
 		Memory  *string `json:"memory"`
 	}
 	if len(encoded) > 32*1024 || json.Unmarshal([]byte(encoded), &required) != nil || required.Version != 1 || required.User == nil || required.Memory == nil {
-		return snapshot, false, errors.New("invalid profile file snapshot")
+		return snapshot, false, errFileSnapshot
 	}
 	snapshot = profileFileSnapshot{Version: required.Version, User: *required.User, Memory: *required.Memory}
 	if !validFileSnapshot(snapshot.User, snapshot.Memory) {
-		return snapshot, false, errors.New("invalid profile file snapshot")
+		return snapshot, false, errFileSnapshot
 	}
 	return snapshot, true, nil
 }
@@ -194,7 +194,7 @@ func (s *ProfileStore) SessionFileMemory(ctx context.Context, owner, key string,
 func (s *ProfileStore) UpdateSessionFileMemory(ctx context.Context, owner, key string, generation int, user, notes string) (_ string, _ string, resultErr error) {
 	defer s.measure("memory.profile.snapshot.complete", time.Now(), &resultErr)
 	if !validFileSnapshot(user, notes) {
-		return "", "", errors.New("invalid profile file snapshot")
+		return "", "", errFileSnapshot
 	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {
@@ -224,7 +224,7 @@ func (s *ProfileStore) UpdateSessionFileMemory(ctx context.Context, owner, key s
 func (s *ProfileStore) BindSessionFileMemory(ctx context.Context, owner, key string, generation int, user, notes string) (_ string, _ string, resultErr error) {
 	defer s.measure("memory.profile.snapshot.complete", time.Now(), &resultErr)
 	if !validFileSnapshot(user, notes) {
-		return "", "", errors.New("invalid profile file snapshot")
+		return "", "", errFileSnapshot
 	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {
@@ -261,7 +261,7 @@ func (s *ProfileStore) mergeSessionOrigin(ctx context.Context, tx *sql.Tx, id, o
 	record := map[string]any{}
 	if encoded.Valid && strings.TrimSpace(encoded.String) != "" {
 		if err := json.Unmarshal([]byte(encoded.String), &record); err != nil {
-			return errors.New("invalid session origin record")
+			return errOriginRecord
 		}
 	}
 	set := func(key, value string) {
@@ -278,7 +278,7 @@ func (s *ProfileStore) mergeSessionOrigin(ctx context.Context, tx *sql.Tx, id, o
 	record["profile"] = owner
 	merged, err := json.Marshal(record)
 	if err != nil || len(merged) > 8192 {
-		return errors.New("invalid session origin record")
+		return errOriginRecord
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE sessions SET origin_json=? WHERE id=?`, string(merged), id)
 	return err

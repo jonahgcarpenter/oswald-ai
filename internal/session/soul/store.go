@@ -32,7 +32,7 @@ func (s *Store) Read(ctx context.Context, owner string) (string, error) {
 		return "", err
 	}
 	if s == nil || s.profileRoot == "" || owner != s.profile || !safeID.MatchString(owner) {
-		return "", errors.New("soul profile mismatch")
+		return "", errProfileMismatch
 	}
 	if err := validateProfileRoot(s.profileRoot); err != nil {
 		return "", err
@@ -110,7 +110,7 @@ func validateProfileRoot(root string) error {
 			return err
 		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || (path == abs && info.Mode().Perm()&0077 != 0) {
-			return errors.New("unsafe profile soul directory")
+			return errUnsafeDir
 		}
 	}
 	return nil
@@ -127,14 +127,14 @@ func readSoul(path string, private bool) (string, error) {
 		return "", err
 	}
 	if !info.Mode().IsRegular() || (private && info.Mode().Perm()&0077 != 0) {
-		return "", errors.New("unsafe soul file")
+		return "", errUnsafeFile
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSoulBytes+1))
 	if err != nil {
 		return "", err
 	}
 	if len(data) > maxSoulBytes {
-		return "", errors.New("soul file exceeds size limit")
+		return "", errFileTooLarge
 	}
 	return string(data), nil
 }

@@ -11,7 +11,6 @@
 package process
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,7 +72,7 @@ var (
 		if dir := filepath.Dir(resolved); dir != "" && dir != "." {
 			return dir, nil
 		}
-		return "", fmt.Errorf("node directory is unavailable")
+		return "", errNodeDir
 	})
 )
 

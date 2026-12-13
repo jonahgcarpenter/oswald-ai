@@ -3,7 +3,6 @@ package video_analyze
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -56,27 +55,27 @@ func newHandler(mediaCache mediaCacher, ws *workspace.Workspace, download downlo
 	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() || principal.Gateway == "openai" {
-			return governance.Result{}, errors.New("video analysis requires an image-capable request")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := ctx.Err(); err != nil {
 			return governance.Result{}, err
 		}
 		for key := range args {
 			if key != "source" && key != "question" && key != "frames" && key != "timestamps" {
-				return governance.Result{}, errors.New("unsupported video analysis argument")
+				return governance.Result{}, errBadArgument
 			}
 		}
 		question, ok := args["question"].(string)
 		question = strings.TrimSpace(question)
 		if !ok || question == "" || !utf8.ValidString(question) || utf8.RuneCountInString(question) > 2000 {
-			return governance.Result{}, errors.New("question must contain 1 to 2000 characters")
+			return governance.Result{}, errQuestionLength
 		}
 		source, ok := args["source"].(string)
 		if !ok || source == "" || source != strings.TrimSpace(source) {
-			return governance.Result{}, errors.New("source must be a managed media path, absolute workspace video path, or public HTTPS video URL")
+			return governance.Result{}, errSourceShape
 		}
 		if len(source) > 8192 {
-			return governance.Result{}, errors.New("source exceeds the URL/path limit")
+			return governance.Result{}, errSourceLimit
 		}
 		frames, stamps, explicit, err := parseSampling(args)
 		if err != nil {
@@ -95,10 +94,10 @@ func newHandler(mediaCache mediaCacher, ws *workspace.Workspace, download downlo
 		}
 		duration, width, height := probe(ctx, strings.TrimSpace(ffprobe), videoPath)
 		if duration <= 0 || width <= 0 || height <= 0 {
-			return governance.Result{}, errors.New("video is unreadable or has no picture track")
+			return governance.Result{}, errUnreadable
 		}
 		if duration > maxDurationSeconds {
-			return governance.Result{}, fmt.Errorf("video exceeds the %.0f second limit — trim it with terminal ffmpeg, then re-call", maxDurationSeconds)
+			return governance.Result{}, fmt.Errorf("video exceeds the %.0f second limit — trim it with terminal ffmpeg, then re-call: %w", maxDurationSeconds, errDurationLimit)
 		}
 		if !explicit {
 			stamps = TimestampsFor(duration, frames)
@@ -114,18 +113,18 @@ func newHandler(mediaCache mediaCacher, ws *workspace.Workspace, download downlo
 		}
 		workdir, err := os.MkdirTemp(scratch, "video-frames-*")
 		if err != nil {
-			return governance.Result{}, errors.New("frame workspace is unavailable")
+			return governance.Result{}, errFrameWS
 		}
 		defer os.RemoveAll(workdir)
 		if err := os.Chmod(workdir, 0700); err != nil {
-			return governance.Result{}, errors.New("frame workspace is unavailable")
+			return governance.Result{}, errFrameWS
 		}
 		paths, err := extract(ctx, strings.TrimSpace(ffmpeg), videoPath, stamps, duration, workdir)
 		if err != nil {
 			return governance.Result{}, err
 		}
 		if len(paths) != len(stamps) {
-			return governance.Result{}, errors.New("frame extraction produced an unexpected frame count")
+			return governance.Result{}, errFrameCount
 		}
 		raw := make([][]byte, 0, len(paths))
 		for _, path := range paths {
@@ -150,7 +149,7 @@ func parseSampling(args map[string]interface{}) (frames int, stamps []float64, e
 	if raw, present := args["timestamps"]; present {
 		values, ok := raw.([]interface{})
 		if !ok || len(values) == 0 || len(values) > MaxFrames {
-			return 0, nil, true, errors.New("timestamps must contain 1 to 8 numbers")
+			return 0, nil, true, errStampsRange
 		}
 		stamps = make([]float64, 0, len(values))
 		for _, item := range values {
@@ -164,13 +163,13 @@ func parseSampling(args map[string]interface{}) (frames int, stamps []float64, e
 				var convErr error
 				value, convErr = n.Float64()
 				if convErr != nil {
-					return 0, nil, true, errors.New("timestamps must contain 1 to 8 numbers")
+					return 0, nil, true, errStampsRange
 				}
 			default:
-				return 0, nil, true, errors.New("timestamps must contain 1 to 8 numbers")
+				return 0, nil, true, errStampsRange
 			}
 			if math.IsNaN(value) || math.IsInf(value, 0) {
-				return 0, nil, true, errors.New("timestamps must contain 1 to 8 numbers")
+				return 0, nil, true, errStampsRange
 			}
 			stamps = append(stamps, value)
 		}
@@ -188,13 +187,13 @@ func parseSampling(args map[string]interface{}) (frames int, stamps []float64, e
 			var convErr error
 			value, convErr = num.Float64()
 			if convErr != nil {
-				return 0, nil, false, errors.New("frames must be an integer between 1 and 8")
+				return 0, nil, false, errFramesRange
 			}
 		default:
-			return 0, nil, false, errors.New("frames must be an integer between 1 and 8")
+			return 0, nil, false, errFramesRange
 		}
 		if math.IsNaN(value) || math.IsInf(value, 0) || value != math.Trunc(value) || value < 1 || value > MaxFrames {
-			return 0, nil, false, errors.New("frames must be an integer between 1 and 8")
+			return 0, nil, false, errFramesRange
 		}
 		n = int(value)
 	}
@@ -205,11 +204,11 @@ func parseSampling(args map[string]interface{}) (frames int, stamps []float64, e
 // probed video, naming the valid range so the model can correct itself.
 func checkStampRange(stamps []float64, duration float64) error {
 	if len(stamps) == 0 || len(stamps) > MaxFrames {
-		return errors.New("timestamps must contain 1 to 8 numbers")
+		return errStampsRange
 	}
 	for _, stamp := range stamps {
 		if stamp < 0 || stamp > duration {
-			return fmt.Errorf("timestamp %.1f is outside the 0 to %.1fs video duration", stamp, duration)
+			return fmt.Errorf("timestamp %.1f is outside the 0 to %.1fs video duration: %w", stamp, duration, errStampRange)
 		}
 	}
 	return nil
@@ -221,48 +220,48 @@ func checkStampRange(stamps []float64, duration float64) error {
 func materializeSource(ctx context.Context, source, userID string, mediaCache mediaCacher, ws *workspace.Workspace, download downloader) (path string, cleanup func(), err error) {
 	noop := func() {}
 	if strings.HasPrefix(source, "data:") {
-		return "", noop, errors.New("video data URLs are not accepted — use a file path or URL")
+		return "", noop, errDataURL
 	}
 	if strings.HasPrefix(source, "http://") {
-		return "", noop, errors.New("video URL must use HTTPS")
+		return "", noop, errHTTPS
 	}
 	if strings.HasPrefix(source, "https://") {
 		if download == nil {
-			return "", noop, errors.New("video URL is unavailable or invalid")
+			return "", noop, errURLInvalid
 		}
 		data, mime, err := download(ctx, source)
 		if err != nil {
-			return "", noop, errors.New("video URL is unavailable or invalid")
+			return "", noop, errURLInvalid
 		}
 		if !strings.HasPrefix(strings.ToLower(mime), "video/") {
-			return "", noop, errors.New("video URL did not return a video")
+			return "", noop, errNotVideo
 		}
 		if len(data) == 0 || len(data) > maxInputBytes {
-			return "", noop, errors.New("downloaded video exceeds the size limit")
+			return "", noop, errDownloadLimit
 		}
 		tmp, err := os.CreateTemp("", "video-download-*")
 		if err != nil {
-			return "", noop, errors.New("video download workspace is unavailable")
+			return "", noop, errDownloadWS
 		}
 		tmpName := tmp.Name()
 		if _, err := tmp.Write(data); err != nil {
 			tmp.Close()
 			os.Remove(tmpName)
-			return "", noop, errors.New("video download workspace is unavailable")
+			return "", noop, errDownloadWS
 		}
 		if err := tmp.Chmod(0600); err != nil {
 			tmp.Close()
 			os.Remove(tmpName)
-			return "", noop, errors.New("video download workspace is unavailable")
+			return "", noop, errDownloadWS
 		}
 		if err := tmp.Close(); err != nil {
 			os.Remove(tmpName)
-			return "", noop, errors.New("video download workspace is unavailable")
+			return "", noop, errDownloadWS
 		}
 		return tmpName, func() { os.Remove(tmpName) }, nil
 	}
 	if !filepath.IsAbs(source) {
-		return "", noop, errors.New("unsupported video source")
+		return "", noop, errSourceType
 	}
 	if err := redirectForExtension(source); err != nil {
 		return "", noop, err
@@ -275,26 +274,26 @@ func materializeSource(ctx context.Context, source, userID string, mediaCache me
 				}
 			}
 			if len(data) == 0 || len(data) > maxInputBytes {
-				return "", noop, errors.New("cached video exceeds the size limit")
+				return "", noop, errCacheLimit
 			}
 			tmp, err := os.CreateTemp("", "video-cache-*")
 			if err != nil {
-				return "", noop, errors.New("video workspace is unavailable")
+				return "", noop, errWorkspaceDown
 			}
 			tmpName := tmp.Name()
 			if _, err := tmp.Write(data); err != nil {
 				tmp.Close()
 				os.Remove(tmpName)
-				return "", noop, errors.New("video workspace is unavailable")
+				return "", noop, errWorkspaceDown
 			}
 			if err := tmp.Chmod(0600); err != nil {
 				tmp.Close()
 				os.Remove(tmpName)
-				return "", noop, errors.New("video workspace is unavailable")
+				return "", noop, errWorkspaceDown
 			}
 			if err := tmp.Close(); err != nil {
 				os.Remove(tmpName)
-				return "", noop, errors.New("video workspace is unavailable")
+				return "", noop, errWorkspaceDown
 			}
 			return tmpName, func() { os.Remove(tmpName) }, nil
 		}
@@ -303,9 +302,9 @@ func materializeSource(ctx context.Context, source, userID string, mediaCache me
 		abs, _, err := ws.Resolve(source)
 		if err != nil {
 			if rel, category, ok := workspace.AsDeny(err); ok {
-				return "", noop, errors.New(workspace.DenyMessage(rel, category, false))
+				return "", noop, fmt.Errorf("%s: %w", workspace.DenyMessage(rel, category, false), errDenied)
 			}
-			return "", noop, errors.New("video path is unavailable or invalid")
+			return "", noop, errPathInvalid
 		}
 		if err := redirectForExtension(abs); err != nil {
 			return "", noop, err
@@ -319,11 +318,11 @@ func materializeSource(ctx context.Context, source, userID string, mediaCache me
 			if redirect := redirectForMIME(mime); redirect != nil {
 				return "", noop, redirect
 			}
-			return "", noop, errors.New("video path is not a video file")
+			return "", noop, errNotVideoFile
 		}
 		return abs, noop, nil
 	}
-	return "", noop, errors.New("video path is unavailable or invalid")
+	return "", noop, errPathInvalid
 }
 
 // scratchDir prefers the profile scratch dir, creating it private when the
@@ -364,7 +363,7 @@ func assembleFrames(ctx context.Context, user string, save func(context.Context,
 		}
 		path, err := save(ctx, user, data, "image/jpeg")
 		if err != nil {
-			return nil, nil, errors.New("frame cache is unavailable")
+			return nil, nil, errFrameCache
 		}
 		geometry := &llm.ImageGeometry{SourceWidth: result.OriginalWidth, SourceHeight: result.OriginalHeight, Width: result.Width, Height: result.Height}
 		result.Image.Geometry = geometry
@@ -437,15 +436,15 @@ func itoa(value int) string {
 func redirectForExtension(path string) error {
 	switch ext := strings.ToLower(filepath.Ext(path)); {
 	case ext == ".gif":
-		return errors.New("GIFs load their first frame with vision_analyze")
+		return errGIFRedirect
 	case audioExtensions[ext]:
-		return errors.New("audio keeps the terminal recipe — use ffprobe for metadata and ffmpeg to trim or transcode; you cannot listen to audio or transcribe it")
+		return errAudioRedirect
 	case imageExtensions[ext]:
-		return errors.New("still images belong to vision_analyze")
+		return errStillRedirect
 	case videoExtensions[ext]:
 		return nil
 	default:
-		return errors.New("unsupported video file type")
+		return errVideoType
 	}
 }
 
@@ -454,11 +453,11 @@ func redirectForMIME(mime string) error {
 	lower := strings.ToLower(mime)
 	switch {
 	case strings.HasPrefix(lower, "image/gif"):
-		return errors.New("GIFs load their first frame with vision_analyze")
+		return errGIFRedirect
 	case strings.HasPrefix(lower, "audio/"):
-		return errors.New("audio keeps the terminal recipe — use ffprobe for metadata and ffmpeg to trim or transcode; you cannot listen to audio or transcribe it")
+		return errAudioRedirect
 	case strings.HasPrefix(lower, "image/"):
-		return errors.New("still images belong to vision_analyze")
+		return errStillRedirect
 	default:
 		return nil
 	}
@@ -478,10 +477,10 @@ func readBoundedVideo(abs string) ([]byte, error) {
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
+		return nil, errNotRegular
 	}
 	if info.Size() > maxInputBytes {
-		return nil, errors.New("video file exceeds the size limit")
+		return nil, errVideoTooLarge
 	}
 	buf := make([]byte, 0, 64<<10)
 	chunk := make([]byte, 32<<10)
@@ -489,7 +488,7 @@ func readBoundedVideo(abs string) ([]byte, error) {
 		n, readErr := f.Read(chunk)
 		if n > 0 {
 			if int64(len(buf)+n) > maxInputBytes+1 {
-				return nil, errors.New("video file exceeds the size limit")
+				return nil, errVideoTooLarge
 			}
 			buf = append(buf, chunk[:n]...)
 		}
@@ -498,7 +497,7 @@ func readBoundedVideo(abs string) ([]byte, error) {
 		}
 	}
 	if len(buf) == 0 {
-		return nil, errors.New("video file is empty")
+		return nil, errVideoEmpty
 	}
 	return buf, nil
 }

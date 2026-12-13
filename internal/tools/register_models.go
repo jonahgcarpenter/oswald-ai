@@ -43,22 +43,22 @@ func (c *cronModelChecker) ValidateModel(ctx context.Context, provider, model st
 	provider = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(provider), "custom:"))
 	model = strings.TrimSpace(model)
 	if provider == "" || model == "" {
-		return fmt.Errorf("model must be {provider, model}")
+		return errModelShape
 	}
 	endpoint, ok := c.endpoints[provider]
 	if !ok {
-		return fmt.Errorf("unknown model provider %q (configured: %s)", provider, strings.Join(sortedEndpointNames(c.endpoints), ", "))
+		return fmt.Errorf("unknown model provider %q (configured: %s): %w", provider, strings.Join(sortedEndpointNames(c.endpoints), ", "), errProviderUnknown)
 	}
 	models, err := subscriptionListing(ctx, c.profileRoot, provider, endpoint, c.virtualKey, c.log)
 	if err != nil {
-		return fmt.Errorf("model provider %q is unavailable", provider)
+		return fmt.Errorf("model provider %q is unavailable: %w", provider, errProviderDown)
 	}
 	for _, entry := range models {
 		if entry.ID == model {
 			return nil
 		}
 	}
-	return fmt.Errorf("unknown model %q for provider %q", model, provider)
+	return fmt.Errorf("unknown model %q for provider %q: %w", model, provider, errModelUnknown)
 }
 
 // cronModelValidatorFor builds the production cron model validator from the

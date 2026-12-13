@@ -47,7 +47,7 @@ func ParseManifestFile(dir, source string) (*Manifest, error) {
 		return nil, fmt.Errorf("read plugin manifest: %w", err)
 	}
 	if len(data) > 64*1024 {
-		return nil, fmt.Errorf("plugin manifest exceeds size limit")
+		return nil, errManifestLimit
 	}
 	var raw manifestYAML
 	decoder := yaml.NewDecoder(strings.NewReader(string(data)))
@@ -107,62 +107,62 @@ func ValidPluginKey(key string) bool {
 // never includes values in errors beyond the offending field shape.
 func ValidateManifest(m *Manifest) error {
 	if !pluginNameRE.MatchString(m.Name) || m.Name == "soul" {
-		return fmt.Errorf("invalid plugin name %q", m.Name)
+		return fmt.Errorf("invalid plugin name %q: %w", m.Name, errBadName)
 	}
 	if len(m.Version) > 64 || strings.ContainsAny(m.Version, "\r\n\x00") {
-		return fmt.Errorf("invalid plugin version for %q", m.Name)
+		return fmt.Errorf("invalid plugin version for %q: %w", m.Name, errBadVersion)
 	}
 	if len([]rune(m.Description)) > 512 || strings.ContainsRune(m.Description, 0) {
-		return fmt.Errorf("invalid plugin description for %q", m.Name)
+		return fmt.Errorf("invalid plugin description for %q: %w", m.Name, errBadDesc)
 	}
 	if len(m.Entry) > 1024 || strings.ContainsRune(m.Entry, 0) {
-		return fmt.Errorf("invalid plugin entry for %q", m.Name)
+		return fmt.Errorf("invalid plugin entry for %q: %w", m.Name, errBadEntry)
 	}
 	if len(m.RequiresEnv) > 32 {
-		return fmt.Errorf("plugin %q lists too many required variables", m.Name)
+		return fmt.Errorf("plugin %q lists too many required variables: %w", m.Name, errTooManyVars)
 	}
 	for _, name := range m.RequiresEnv {
 		if !envNameRE.MatchString(name) {
-			return fmt.Errorf("plugin %q names invalid variable", m.Name)
+			return fmt.Errorf("plugin %q names invalid variable: %w", m.Name, errVarName)
 		}
 	}
 	if len(m.Capabilities) > 16 {
-		return fmt.Errorf("plugin %q declares too many capabilities", m.Name)
+		return fmt.Errorf("plugin %q declares too many capabilities: %w", m.Name, errTooManyCaps)
 	}
 	for _, cap := range m.Capabilities {
 		if !ValidCapabilities[cap] {
-			return fmt.Errorf("plugin %q declares unknown capability", m.Name)
+			return fmt.Errorf("plugin %q declares unknown capability: %w", m.Name, errBadCapability)
 		}
 	}
 	if m.ManifestVersion != 1 && m.ManifestVersion != 2 {
-		return fmt.Errorf("plugin %q uses unsupported manifest_version (want 1 or 2)", m.Name)
+		return fmt.Errorf("plugin %q uses unsupported manifest_version (want 1 or 2): %w", m.Name, errManifestVer)
 	}
 	if strings.TrimSpace(m.ApiVersion) == "" {
 		m.ApiVersion = "1"
 	} else if m.ApiVersion != "1" {
-		return fmt.Errorf("plugin %q uses unsupported api_version (want \"1\")", m.Name)
+		return fmt.Errorf("plugin %q uses unsupported api_version (want \"1\"): %w", m.Name, errAPIVer)
 	}
 	if m.Kind != "" && m.Kind != "standalone" {
-		return fmt.Errorf("plugin %q declares unsupported kind %q", m.Name, m.Kind)
+		return fmt.Errorf("plugin %q declares unsupported kind %q: %w", m.Name, m.Kind, errBadKind)
 	}
 	if len(m.RequiresPlugins) > 16 {
-		return fmt.Errorf("plugin %q lists too many required plugins", m.Name)
+		return fmt.Errorf("plugin %q lists too many required plugins: %w", m.Name, errTooManyPlugins)
 	}
 	seen := map[string]bool{}
 	for _, dep := range m.RequiresPlugins {
 		if dep == m.Name || dep == m.Key {
-			return fmt.Errorf("plugin %q cannot require itself", m.Name)
+			return fmt.Errorf("plugin %q cannot require itself: %w", m.Name, errSelfRequire)
 		}
 		if !ValidPluginKey(dep) {
-			return fmt.Errorf("plugin %q requires invalid plugin key", m.Name)
+			return fmt.Errorf("plugin %q requires invalid plugin key: %w", m.Name, errPluginKey)
 		}
 		if seen[dep] {
-			return fmt.Errorf("plugin %q lists a duplicate required plugin", m.Name)
+			return fmt.Errorf("plugin %q lists a duplicate required plugin: %w", m.Name, errDupPlugin)
 		}
 		seen[dep] = true
 	}
 	if strings.TrimSpace(m.Source) == "" {
-		return fmt.Errorf("plugin %q has no source", m.Name)
+		return fmt.Errorf("plugin %q has no source: %w", m.Name, errNoSource)
 	}
 	if err := ValidateNodeDeps(m); err != nil {
 		return err
@@ -180,16 +180,16 @@ func ValidateNodeDeps(m *Manifest) error {
 		return nil
 	}
 	if hasPackage != hasVersion {
-		return fmt.Errorf("plugin %q must pin node_package with an exact node_version", m.Name)
+		return fmt.Errorf("plugin %q must pin node_package with an exact node_version: %w", m.Name, errPinVer)
 	}
 	if len(m.NodePackage) > 214 || !npmPackageRE.MatchString(m.NodePackage) {
-		return fmt.Errorf("plugin %q names an invalid node_package", m.Name)
+		return fmt.Errorf("plugin %q names an invalid node_package: %w", m.Name, errNodePackage)
 	}
 	if len(m.NodeVersion) > 64 || !npmVersionRE.MatchString(m.NodeVersion) {
-		return fmt.Errorf("plugin %q pins an invalid node_version (want exact x.y.z)", m.Name)
+		return fmt.Errorf("plugin %q pins an invalid node_version (want exact x.y.z): %w", m.Name, errNodeVer)
 	}
 	if hasBin && (len(m.NodeBin) > 64 || !npmBinRE.MatchString(m.NodeBin)) {
-		return fmt.Errorf("plugin %q names an invalid node_bin", m.Name)
+		return fmt.Errorf("plugin %q names an invalid node_bin: %w", m.Name, errNodeBin)
 	}
 	return nil
 }

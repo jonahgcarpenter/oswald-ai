@@ -156,7 +156,7 @@ func readGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[s
 	}
 	if len(members) == 0 {
 		if liveOmitted {
-			return governance.Result{}, fmt.Errorf("session_search: read rejected: session is the current lineage (already in your active context)")
+			return governance.Result{}, errReadLineage
 		}
 		response, err := buildGroupRead(sessionID, groupLabel(source, group, chatName), nil, nil, 0, false, nil)
 		if err != nil {
@@ -229,7 +229,7 @@ func scrollGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map
 	if _, anchorMessage, _, err := anchor.Store.SessionWindow(ctx, anchor.Profile, anchor.SessionID, anchorID, 1); err != nil {
 		return governance.Result{}, fmt.Errorf("session_search: %w", err)
 	} else if anchorMessage == nil {
-		return governance.Result{}, fmt.Errorf("session_search: anchor message not found")
+		return governance.Result{}, errAnchorMissing
 	}
 	var merged []attributedMessage
 	for _, m := range members {
@@ -250,7 +250,7 @@ func scrollGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map
 		}
 	}
 	if index < 0 {
-		return governance.Result{}, fmt.Errorf("session_search: anchor message not found")
+		return governance.Result{}, errAnchorMissing
 	}
 	low := max(0, index-window)
 	high := min(len(merged), index+window+1)

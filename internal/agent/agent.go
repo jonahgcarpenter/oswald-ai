@@ -68,10 +68,10 @@ const (
 
 func (a *Agent) Process(ctx context.Context, request Request) (response *Response, processErr error) {
 	if !request.Principal.Authenticated() {
-		return nil, fmt.Errorf("agent request has no authenticated principal")
+		return nil, errNoPrincipal
 	}
 	if !request.Stateless && len(request.ClientHistory) != 0 {
-		return nil, fmt.Errorf("client history requires stateless mode")
+		return nil, errHistoryMode
 	}
 	historyContext, err := clientHistoryContext(request.ClientHistory)
 	if err != nil {
@@ -95,7 +95,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	var degradations []LinkDegradation
 	if request.ModelOverride != nil {
 		if a.router == nil {
-			return nil, errors.New("explicit model override is unavailable")
+			return nil, errExplicitOverrideUnavailable
 		}
 		resolved, err := a.router.ResolveExplicit(request.ModelOverride.Provider, request.ModelOverride.Model)
 		if err != nil {
@@ -340,7 +340,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	}
 	if gateway != "openai" && len(contextImages) > 0 && (a.registry.HasHandler(imagegenerate.Name) || a.registry.HasHandler(visionanalyze.Name) || a.registry.HasHandler(toolbrowser.VisionName)) {
 		if a.imageCache == nil {
-			return nil, fmt.Errorf("image cache is unavailable")
+			return nil, errImageCacheDown
 		}
 		for i := range contextImages {
 			if contextImages[i].Path != "" {
@@ -389,7 +389,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				config.F("mode", request.ClientToolChoice.Mode),
 				config.ErrorField(choiceErr))
 			errCode := "named_tool_missing"
-			if choiceErr.Error() == "no_tools_available" {
+			if errors.Is(choiceErr, errNoToolsAvailable) {
 				errCode = "no_tools_available"
 			}
 			return &Response{Kind: "invalid_tool_choice", Model: target.Model, ToolChoiceError: errCode}, nil
@@ -1154,12 +1154,12 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				}
 				if execErr == nil && len(result.Images) > 0 {
 					if !isImageInputTool(toolName) || len(result.Images) != 1 || len(result.Attachments) != 0 || result.Outcome != governance.OutcomeProductive {
-						execErr = fmt.Errorf("tool returned unsupported model images")
+						execErr = errBadModelImages
 					}
 				}
 				if execErr == nil && len(result.Attachments) > 0 {
 					if gateway == "openai" {
-						execErr = fmt.Errorf("attachments are not supported by this gateway")
+						execErr = errGatewayAttachments
 					} else if isGenerated {
 						// Generated images are never delivered automatically. The model
 						// delivers one by emitting its ATTACHMENT:/absolute/path token, which
@@ -1167,9 +1167,9 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 						// original bytes for that path plus the model preview, and keep
 						// logical-version bookkeeping so edits keep working.
 						if result.Outcome != governance.OutcomeProductive {
-							execErr = fmt.Errorf("tool returned attachments without a productive result")
+							execErr = errAttachmentsUnproductive
 						} else if len(result.Attachments) != 1 {
-							execErr = fmt.Errorf("generation must return exactly one image")
+							execErr = errGenerationCount
 						} else if attachmentErr := media.ValidateOutputAttachments(result.Attachments); attachmentErr != nil {
 							execErr = fmt.Errorf("tool returned invalid attachments: %w", attachmentErr)
 						} else {
@@ -1184,11 +1184,11 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 								image.VersionHighwater = image.Version
 								var metadata map[string]json.RawMessage
 								if err := json.Unmarshal([]byte(result.Content), &metadata); err != nil || metadata == nil {
-									execErr = fmt.Errorf("invalid generated image metadata")
+									execErr = errGenerationMeta
 									break
 								}
 								if a.imageCache == nil {
-									execErr = fmt.Errorf("image cache is unavailable")
+									execErr = errImageCacheDown
 									break
 								}
 								image.Path, err = a.imageCache.SaveAsset(ctx, senderID, image.ID, attachment.Data, attachment.MIMEType)
@@ -1236,7 +1236,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 					} else {
 						candidate := append(append([]media.OutputAttachment(nil), outputAttachments...), result.Attachments...)
 						if result.Outcome != governance.OutcomeProductive {
-							execErr = fmt.Errorf("tool returned attachments without a productive result")
+							execErr = errAttachmentsUnproductive
 						} else if attachmentErr := media.ValidateOutputAttachments(candidate); attachmentErr != nil {
 							execErr = fmt.Errorf("tool returned invalid attachments: %w", attachmentErr)
 						} else {
@@ -1554,7 +1554,7 @@ finalize:
 	}
 	if len(generatedImages) > 0 && (a.userMemory == nil || sessionGeneration <= 0) {
 		persistenceStatus = "failed"
-		return nil, fmt.Errorf("persist generated images: session storage is unavailable")
+		return nil, errPersistImages
 	}
 	// Session-row attributes are resolved before persistence. The system
 	// prompt ledger stores the exact rendered system message alongside its
@@ -1627,7 +1627,7 @@ finalize:
 			}
 		}
 		if len(generatedImages) > 0 && storedTurn.ID == 0 {
-			return nil, fmt.Errorf("persist generated images: session turn was not stored")
+			return nil, errPersistStored
 		}
 		if storedTurn.ID > 0 {
 			persistenceStatus = "pending"

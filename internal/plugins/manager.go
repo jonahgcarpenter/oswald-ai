@@ -134,7 +134,7 @@ func (m *Manager) SetEnabled(key string, enabled bool) error {
 	defer m.mu.Unlock()
 	loaded, ok := m.plugins[key]
 	if !ok {
-		return fmt.Errorf("unknown plugin %q", key)
+		return fmt.Errorf("unknown plugin %q: %w", key, errUnknownPlugin)
 	}
 	loaded.Enabled = enabled
 	loaded.Error = ""
@@ -147,18 +147,18 @@ func (m *Manager) SetEnabled(key string, enabled bool) error {
 // otherwise a shadowed name is rejected without touching the host registry.
 func (m *Manager) RegisterTool(plugin, name, toolset string, def llm.ToolDefinition, handler func(ctx context.Context, args map[string]any) (string, error), allowOverride bool, builtinNames map[string]bool) (*Registration, error) {
 	if name == "" || handler == nil {
-		return nil, fmt.Errorf("plugin %q tried to register an invalid tool", plugin)
+		return nil, fmt.Errorf("plugin %q tried to register an invalid tool: %w", plugin, errBadTool)
 	}
 	if !ValidToolset(toolset) {
-		return nil, fmt.Errorf("plugin %q tried to register tool %q with unknown toolset", plugin, name)
+		return nil, fmt.Errorf("plugin %q tried to register tool %q with unknown toolset: %w", plugin, name, errUnknownToolset)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, fmt.Errorf("plugin manager is closed")
+		return nil, errManagerClosed
 	}
 	if _, exists := m.tools[name]; exists {
-		return nil, fmt.Errorf("plugin %q tried to re-register tool %q", plugin, name)
+		return nil, fmt.Errorf("plugin %q tried to re-register tool %q: %w", plugin, name, errReRegister)
 	}
 	if builtinNames[name] && !allowOverride {
 		return nil, &PluginToolOverrideError{Plugin: plugin, Tool: name}
@@ -181,15 +181,15 @@ func (m *Manager) RegisterTool(plugin, name, toolset string, def llm.ToolDefinit
 // RegisterHook appends one lifecycle callback. Unknown hooks fail closed.
 func (m *Manager) RegisterHook(plugin, name string, fn HookFunc) (*Registration, error) {
 	if fn == nil {
-		return nil, fmt.Errorf("plugin %q tried to register a nil hook", plugin)
+		return nil, fmt.Errorf("plugin %q tried to register a nil hook: %w", plugin, errNilHook)
 	}
 	if !ValidHooks[name] {
-		return nil, fmt.Errorf("plugin %q tried to register unknown hook %q", plugin, name)
+		return nil, fmt.Errorf("plugin %q tried to register unknown hook %q: %w", plugin, name, errUnknownHook)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, fmt.Errorf("plugin manager is closed")
+		return nil, errManagerClosed
 	}
 	m.hooks[name] = append(m.hooks[name], fn)
 	idx := len(m.hooks[name]) - 1
@@ -211,15 +211,15 @@ func (m *Manager) RegisterHook(plugin, name string, fn HookFunc) (*Registration,
 // RegisterCommand tracks one /name handler. Builtin collisions fail closed.
 func (m *Manager) RegisterCommand(plugin, name, description string, handler func(ctx context.Context, raw string) (string, error), builtins map[string]bool) (*Registration, error) {
 	if name == "" || handler == nil {
-		return nil, fmt.Errorf("plugin %q tried to register an invalid command", plugin)
+		return nil, fmt.Errorf("plugin %q tried to register an invalid command: %w", plugin, errBadCommand)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, fmt.Errorf("plugin manager is closed")
+		return nil, errManagerClosed
 	}
 	if builtins[name] || m.commands[name].Handler != nil {
-		return nil, fmt.Errorf("plugin %q tried to shadow command %q", plugin, name)
+		return nil, fmt.Errorf("plugin %q tried to shadow command %q: %w", plugin, name, errShadowCmd)
 	}
 	m.commands[name] = CommandRegistration{Name: name, Description: description, Plugin: plugin, Handler: handler}
 	reg := &Registration{Kind: "command", Key: name}
@@ -259,7 +259,7 @@ func (m *Manager) InvokeHook(ctx context.Context, name string, event map[string]
 			defer func() {
 				// Hostile panics never take down the turn.
 				if r := recover(); r != nil {
-					done <- fmt.Errorf("plugin hook panicked")
+					done <- errHookPanic
 				}
 			}()
 			done <- fn(ctx, event)
@@ -269,7 +269,7 @@ func (m *Manager) InvokeHook(ctx context.Context, name string, event map[string]
 		select {
 		case err = <-done:
 		case <-tctx.Done():
-			err = fmt.Errorf("plugin hook timed out")
+			err = errHookTimeout
 		}
 		cancel()
 		if err != nil {
@@ -330,7 +330,7 @@ func (m *Manager) Unload(key string) {
 // The tree stays workspace-protected like mcp/.
 func (m *Manager) StorageRoot(plugin string) (string, error) {
 	if !ValidPluginKey(plugin) {
-		return "", fmt.Errorf("invalid plugin key")
+		return "", errKeyInvalid
 	}
 	root := PluginDataDir(m.homePath, plugin)
 	if err := os.MkdirAll(root, 0700); err != nil {

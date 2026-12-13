@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"net/url"
 	"strings"
 	"time"
@@ -28,13 +27,13 @@ type profileConfiguration struct {
 // OAuth tokens, created lazily on first use.
 func NewProfileManager(owner, profileRoot string, servers []config.MCPServer, log *config.Logger) (*Manager, error) {
 	if owner == "" {
-		return nil, errors.New("MCP profile owner is required")
+		return nil, errOwnerRequired
 	}
 	source := &profileConfiguration{owner: owner}
 	seen := map[string]bool{}
 	for _, entry := range servers {
 		if seen[entry.Name] {
-			return nil, errors.New("duplicate profile MCP server")
+			return nil, errServerDuplicate
 		}
 		seen[entry.Name] = true
 		if err := validateServerName(entry.Name); err != nil {
@@ -73,20 +72,20 @@ func resolveProfileServer(entry config.MCPServer) (ServerConfig, error) {
 	hasURL := strings.TrimSpace(entry.URL) != ""
 	hasCommand := strings.TrimSpace(entry.Command) != ""
 	if hasURL == hasCommand {
-		return ServerConfig{}, errors.New("profile MCP server requires exactly one of url or command")
+		return ServerConfig{}, errServerTransport
 	}
 	if hasCommand {
 		if strings.TrimSpace(entry.Transport) != "" && entry.Transport != TransportStdio {
-			return ServerConfig{}, errors.New("profile MCP stdio server does not use transport")
+			return ServerConfig{}, errStdioTransport
 		}
 		if len(entry.Headers) > 0 {
-			return ServerConfig{}, errors.New("profile MCP stdio server does not use headers")
+			return ServerConfig{}, errStdioHeaders
 		}
 		if strings.TrimSpace(entry.Auth) != "" {
-			return ServerConfig{}, errors.New("profile MCP stdio server does not use OAuth")
+			return ServerConfig{}, errStdioOAuth
 		}
 		if strings.TrimSpace(entry.Command) == "" {
-			return ServerConfig{}, errors.New("invalid profile MCP command")
+			return ServerConfig{}, errCommandInvalid
 		}
 		env := make(map[string]string, len(entry.Env))
 		for key, value := range entry.Env {
@@ -102,17 +101,17 @@ func resolveProfileServer(entry config.MCPServer) (ServerConfig, error) {
 	}
 	endpoint, err := url.Parse(entry.URL)
 	if err != nil || (endpoint.Scheme != "https" && endpoint.Scheme != "http") || endpoint.Host == "" || endpoint.User != nil {
-		return ServerConfig{}, errors.New("invalid profile MCP endpoint")
+		return ServerConfig{}, errEndpointInvalid
 	}
 	if len(entry.Args) > 0 || strings.TrimSpace(entry.Cwd) != "" || len(entry.Env) > 0 {
-		return ServerConfig{}, errors.New("profile MCP HTTP server does not use stdio fields")
+		return ServerConfig{}, errHTTPFields
 	}
 	transport := entry.Transport
 	if transport == "" {
 		transport = TransportStreamableHTTP
 	}
 	if transport != TransportStreamableHTTP && transport != TransportSSE {
-		return ServerConfig{}, errors.New("unsupported profile MCP transport")
+		return ServerConfig{}, errTransportInvalid
 	}
 	headers := make(map[string]string, len(entry.Headers))
 	for key, value := range entry.Headers {
@@ -125,11 +124,11 @@ func resolveProfileServer(entry config.MCPServer) (ServerConfig, error) {
 	}
 	if strings.TrimSpace(entry.Auth) != "" {
 		if entry.Auth != "oauth" || transport != TransportStreamableHTTP {
-			return ServerConfig{}, errors.New("profile MCP OAuth requires a Streamable HTTP url")
+			return ServerConfig{}, errOAuthURL
 		}
 		for key := range entry.Headers {
 			if strings.EqualFold(key, "Authorization") {
-				return ServerConfig{}, errors.New("profile MCP OAuth owns the Authorization header")
+				return ServerConfig{}, errOAuthHeader
 			}
 		}
 		flow := entry.OAuth.Flow
@@ -137,7 +136,7 @@ func resolveProfileServer(entry config.MCPServer) (ServerConfig, error) {
 			flow = "browser"
 		}
 		if flow != "browser" && flow != "device" {
-			return ServerConfig{}, errors.New("unsupported profile MCP OAuth flow")
+			return ServerConfig{}, errOAuthFlow
 		}
 		timeout := entry.OAuth.Timeout
 		if timeout <= 0 {

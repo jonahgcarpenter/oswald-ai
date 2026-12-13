@@ -44,7 +44,7 @@ var documentExtensions = map[string]struct{}{
 	".pdf": {}, ".txt": {}, ".md": {}, ".csv": {}, ".log": {}, ".json": {}, ".docx": {}, ".xlsx": {},
 }
 
-var errUnsafeDirectory = errors.New("document cache directory is not private")
+var errUnsafeDirectory = errCachePrivate
 
 // Counts describes successful sweep removals.
 type Counts struct {
@@ -155,14 +155,14 @@ func repairKind(root, profile string, k kind) {
 
 func (c *Cache) rootPath() (string, error) {
 	if c == nil || c.root == "" {
-		return "", errors.New("document cache root is empty")
+		return "", errCacheRoot
 	}
 	return filepath.Abs(c.root)
 }
 
 func (c *Cache) directory(ctx context.Context, user string, create bool) (int, string, error) {
 	if !userName.MatchString(user) {
-		return -1, "", errors.New("invalid user ID")
+		return -1, "", errCacheUser
 	}
 	root, err := c.rootPath()
 	if err != nil {
@@ -171,7 +171,7 @@ func (c *Cache) directory(ctx context.Context, user string, create bool) (int, s
 	path := filepath.Join(root, user, "cache", c.subdir())
 	if c.profile != "" {
 		if user != c.profile {
-			return -1, "", errors.New("document cache profile mismatch")
+			return -1, "", errCacheProfile
 		}
 		profileFD, err := openDirectory(ctx, root, false, 1)
 		if err != nil {
@@ -238,12 +238,12 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 
 func (c *Cache) validate(filename string, data []byte) (string, error) {
 	if len(data) == 0 || len(data) > c.maxBytes() {
-		return "", errors.New("file size out of bounds")
+		return "", errCacheSize
 	}
 	ext := strings.ToLower(strings.TrimSpace(filepath.Ext(filename)))
 	if c.kind == kindMedia {
 		if ext != "" && !safeMediaExt.MatchString(ext) {
-			return "", errors.New("unsupported media type")
+			return "", errCacheMediaType
 		}
 		return ext, nil
 	}
@@ -252,12 +252,12 @@ func (c *Cache) validate(filename string, data []byte) (string, error) {
 	}
 	sniffed := http.DetectContentType(data)
 	if !strings.HasPrefix(sniffed, "text/") {
-		return "", errors.New("unsupported document type")
+		return "", errCacheDocType
 	}
 	if ext == "" {
 		return ".txt", nil
 	}
-	return "", errors.New("unsupported document type")
+	return "", errCacheDocType
 }
 
 func token() (string, error) {
@@ -323,7 +323,7 @@ func (c *Cache) Resolve(ctx context.Context, userID, path string) ([]byte, strin
 	defer unix.Close(fd)
 	name := filepath.Base(path)
 	if !filepath.IsAbs(path) || filepath.Clean(path) != filepath.Join(dir, name) || !c.namePattern().MatchString(name) {
-		return nil, "", errors.New("path is not a user cache file")
+		return nil, "", errCachePath
 	}
 	fileFD, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -337,7 +337,7 @@ func (c *Cache) Resolve(ctx context.Context, userID, path string) ([]byte, strin
 	}
 	now := c.now()
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > int64(c.maxBytes()) || info.ModTime().After(now) || now.Sub(info.ModTime()) >= lifetime {
-		return nil, "", errors.New("unsafe or expired document")
+		return nil, "", errCacheExpired
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(c.maxBytes())+1))
 	if err != nil {
@@ -347,7 +347,7 @@ func (c *Cache) Resolve(ctx context.Context, userID, path string) ([]byte, strin
 		return nil, "", err
 	}
 	if len(data) == 0 || len(data) > c.maxBytes() {
-		return nil, "", errors.New("invalid cached document")
+		return nil, "", errCacheInvalid
 	}
 	mime := http.DetectContentType(data)
 	if strings.HasSuffix(strings.ToLower(name), ".pdf") && !strings.Contains(strings.ToLower(mime), "pdf") && !strings.HasPrefix(mime, "text/") {

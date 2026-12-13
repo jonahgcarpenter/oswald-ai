@@ -2,7 +2,6 @@ package web_search
 
 import (
 	"encoding/json"
-	"errors"
 	"math"
 )
 
@@ -32,13 +31,13 @@ func WebResultLimit(args map[string]interface{}) (int, error) {
 		var err error
 		value, err = number.Float64()
 		if err != nil {
-			return 0, errors.New(message)
+			return 0, errResultLimit
 		}
 	default:
-		return 0, errors.New(message)
+		return 0, errResultLimit
 	}
 	if math.IsNaN(value) || math.IsInf(value, 0) || value != math.Trunc(value) || value < 1 || value > float64(MaxWebResults) {
-		return 0, errors.New(message)
+		return 0, errResultLimit
 	}
 	return int(value), nil
 }

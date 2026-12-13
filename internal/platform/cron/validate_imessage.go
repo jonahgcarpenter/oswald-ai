@@ -45,12 +45,12 @@ var _ TargetValidator = (*imessageTargetValidator)(nil)
 // ValidateTarget implements TargetValidator.
 func (v *imessageTargetValidator) ValidateTarget(ctx context.Context, chatID, userID string) error {
 	if v == nil {
-		return fmt.Errorf("imessage deliver target cannot be verified: no validator")
+		return errDeliverNoValidator
 	}
 	chatID = strings.TrimSpace(chatID)
 	userID = strings.TrimSpace(userID)
 	if chatID == "" {
-		return fmt.Errorf("imessage deliver chat_id is required")
+		return errDeliverChatID
 	}
 	if strings.EqualFold(chatID, "dm") || (userID != "" && chatID == userID) {
 		return validateIMessageHandle(userID)
@@ -59,7 +59,7 @@ func (v *imessageTargetValidator) ValidateTarget(ctx context.Context, chatID, us
 		return validateIMessageHandle(chatID[idx+3:])
 	}
 	if !strings.Contains(chatID, ";+;") {
-		return fmt.Errorf("imessage deliver chat_id is not a chat GUID (want iMessage;+;<group> or a DM)")
+		return errDeliverGUID
 	}
 	if err := v.chatExists(ctx, chatID); err != nil {
 		return err
@@ -76,12 +76,12 @@ func (v *imessageTargetValidator) ValidateTarget(ctx context.Context, chatID, us
 func validateIMessageHandle(handle string) error {
 	handle = strings.TrimSpace(handle)
 	if handle == "" {
-		return fmt.Errorf("imessage deliver user_id is required for mentions and DMs")
+		return errDeliverUserID
 	}
 	if cronPhoneHandle.MatchString(handle) || cronEmailHandle.MatchString(handle) {
 		return nil
 	}
-	return fmt.Errorf("imessage deliver user_id is not a phone number or Apple ID email")
+	return errDeliverUserFormat
 }
 
 // blueBubblesEndpoint builds an authenticated BlueBubbles REST endpoint.
@@ -101,21 +101,21 @@ func (v *imessageTargetValidator) blueBubblesEndpoint(path string) (string, erro
 // failure fails closed: an unverifiable target must not be scheduled.
 func (v *imessageTargetValidator) chatExists(ctx context.Context, chatGUID string) error {
 	if strings.TrimSpace(v.url) == "" || strings.TrimSpace(v.password) == "" {
-		return fmt.Errorf("imessage deliver target cannot be verified: BlueBubbles is not configured")
+		return errDeliverUnconfig
 	}
 	endpoint, err := v.blueBubblesEndpoint("/api/v1/chat/" + chatGUID)
 	if err != nil {
-		return fmt.Errorf("imessage deliver target cannot be verified: %v", err)
+		return fmt.Errorf("imessage deliver target cannot be verified: %w", err)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, cronValidateTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return fmt.Errorf("imessage deliver target cannot be verified: %v", err)
+		return fmt.Errorf("imessage deliver target cannot be verified: %w", err)
 	}
 	resp, err := v.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("imessage deliver target cannot be verified: %v", err)
+		return fmt.Errorf("imessage deliver target cannot be verified: %w", err)
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
@@ -123,11 +123,11 @@ func (v *imessageTargetValidator) chatExists(ctx context.Context, chatGUID strin
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return nil
 	case resp.StatusCode == http.StatusNotFound:
-		return fmt.Errorf("imessage deliver chat is unknown to BlueBubbles (stale or mistyped GUID)")
+		return errDeliverChannel
 	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized:
-		return fmt.Errorf("imessage deliver chat is not accessible (http %d)", resp.StatusCode)
+		return fmt.Errorf("imessage deliver chat is not accessible (http %d): %w", resp.StatusCode, errDeliverChannelHTTP)
 	default:
-		return fmt.Errorf("imessage deliver target cannot be verified (http %d)", resp.StatusCode)
+		return fmt.Errorf("imessage deliver target cannot be verified (http %d): %w", resp.StatusCode, errDeliverHTTP)
 	}
 }
 
@@ -180,5 +180,5 @@ func (v *imessageTargetValidator) mentionIsParticipant(ctx context.Context, chat
 	if len(seen) == 0 || seen[strings.TrimSpace(mention)] {
 		return nil
 	}
-	return fmt.Errorf("imessage deliver user_id is not a participant of the group")
+	return errDeliverUserMember
 }

@@ -2,7 +2,6 @@ package patch
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -18,29 +17,29 @@ func NewPatchHandler(ws *workspace.Workspace) func(context.Context, map[string]i
 			return governance.Result{}, err
 		}
 		if ws == nil || ws.Root() == "" {
-			return governance.Result{}, errors.New("workspace is unavailable")
+			return governance.Result{}, errWorkspaceDown
 		}
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, errors.New("workspace: authenticated principal required")
+			return governance.Result{}, errAuthRequired
 		}
 		if err := rejectUnknown(args, "path", "old_string", "new_string", "replace_all"); err != nil {
 			return governance.Result{}, err
 		}
 		rawPath, ok := stringArg(args, "path")
 		if !ok || strings.TrimSpace(rawPath) == "" {
-			return governance.Result{}, errors.New("path is required")
+			return governance.Result{}, errPathRequired
 		}
 		oldString, ok := stringArg(args, "old_string")
 		if !ok || oldString == "" {
-			return governance.Result{}, errors.New("old_string is required")
+			return governance.Result{}, errOldRequired
 		}
 		newString, ok := stringArg(args, "new_string")
 		if !ok {
-			return governance.Result{}, errors.New("new_string must be a string")
+			return governance.Result{}, errNewType
 		}
 		if oldString == newString {
-			return governance.Result{}, errors.New("new_string must differ from old_string")
+			return governance.Result{}, errNewDiffers
 		}
 		replaceAll, err := boolArg(args, "replace_all", false)
 		if err != nil {
@@ -49,24 +48,24 @@ func NewPatchHandler(ws *workspace.Workspace) func(context.Context, map[string]i
 		abs, _, err := ws.ResolveWrite(rawPath)
 		if err != nil {
 			if rel, group, ok := workspace.AsDeny(err); ok {
-				return governance.Result{}, errors.New(workspace.DenyMessage(rel, group, true))
+				return governance.Result{}, fmt.Errorf("%s: %w", workspace.DenyMessage(rel, group, true), errDenied)
 			}
 			return governance.Result{}, err
 		}
 		data, err := workspace.ReadRegularFile(abs)
 		if err != nil {
-			return governance.Result{}, errors.New("file not found")
+			return governance.Result{}, errFileNotFound
 		}
 		content := string(data)
 		count := strings.Count(content, oldString)
 		if count == 0 {
 			if fuzzy := fuzzyMatch(content, oldString); fuzzy != "" {
-				return governance.Result{}, fmt.Errorf("old_string not found; closest match:\n%s", workspace.TruncateRunes(fuzzy, 500))
+				return governance.Result{}, fmt.Errorf("old_string not found; closest match:\n%s: %w", workspace.TruncateRunes(fuzzy, 500), errClosestMatch)
 			}
-			return governance.Result{}, errors.New("old_string not found")
+			return governance.Result{}, errOldNotFound
 		}
 		if count > 1 && !replaceAll {
-			return governance.Result{}, fmt.Errorf("old_string matches %d locations; include more context or use replace_all", count)
+			return governance.Result{}, fmt.Errorf("old_string matches %d locations; include more context or use replace_all: %w", count, errMultiMatch)
 		}
 		var updated string
 		if replaceAll {
@@ -78,7 +77,7 @@ func NewPatchHandler(ws *workspace.Workspace) func(context.Context, map[string]i
 			return governance.Result{}, err
 		}
 		if err := workspace.WriteRegularFile(abs, updated); err != nil {
-			return governance.Result{}, errors.New("file is unavailable")
+			return governance.Result{}, errFileDown
 		}
 		ws.NoteWrite(requestID(ctx), abs, workspace.FileHash([]byte(updated)))
 		diff := unifiedDiff(rawPath, oldString, newString, count, replaceAll)
@@ -149,7 +148,7 @@ func rejectUnknown(args map[string]interface{}, allowed ...string) error {
 	}
 	for k := range args {
 		if !keep[k] {
-			return fmt.Errorf("unknown argument %q", k)
+			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}
 	return nil
@@ -171,7 +170,7 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 	}
 	v, ok := raw.(bool)
 	if !ok {
-		return false, fmt.Errorf("%s must be a boolean", key)
+		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return v, nil
 }

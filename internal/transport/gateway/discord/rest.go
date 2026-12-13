@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -75,7 +74,7 @@ func (dg *Gateway) sendTyping(channelID string, scoped ...*config.Logger) error 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		dg.log(scoped...).Debug("gateway.typing.failed", "discord typing request failed", config.F("http_status", resp.StatusCode), config.F("response_bytes", len(body)), config.F("status", "degraded"))
-		return fmt.Errorf("unexpected status code: %d", resp.StatusCode)
+		return fmt.Errorf("unexpected status code: %d: %w", resp.StatusCode, errStatusCode)
 	}
 	return nil
 }
@@ -116,7 +115,7 @@ func (dg *Gateway) editMessage(channelID, messageID, content string) error {
 func (dg *Gateway) ensureDMChannel(userID string) (string, error) {
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
-		return "", errors.New("discord DM origin session has no user ID")
+		return "", errDMNoUser
 	}
 	url := fmt.Sprintf("%s/users/@me/channels", dg.apiBaseURL())
 	created, err := dg.doMessageJSON(http.MethodPost, url, map[string]string{"recipient_id": userID})
@@ -124,7 +123,7 @@ func (dg *Gateway) ensureDMChannel(userID string) (string, error) {
 		return "", err
 	}
 	if strings.TrimSpace(created.ID) == "" {
-		return "", errors.New("discord DM channel lookup returned no channel ID")
+		return "", errDMNoChannel
 	}
 	return created.ID, nil
 }
@@ -193,7 +192,7 @@ func (dg *Gateway) doMessageJSON(method, url string, payload interface{}) (creat
 		}
 		return result, nil
 	}
-	return createMessageResponse{}, fmt.Errorf("discord %s request exhausted retries", method)
+	return createMessageResponse{}, fmt.Errorf("discord %s request exhausted retries: %w", method, errRetries)
 }
 
 func (dg *Gateway) restContext() context.Context {

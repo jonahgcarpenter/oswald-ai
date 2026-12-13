@@ -533,7 +533,7 @@ func Execute(req Request, deps Dependencies, responder Responder) (outcome Outco
 
 	if result.Response != nil {
 		if req.Principal.Gateway == "openai" && len(result.Response.Attachments) != 0 {
-			err := errors.New("attachments are not supported by this gateway")
+			err := errAttachmentsUnsupported
 			responder.SendAgentError(config.SafeErrorText(err))
 			return Outcome{Action: decision.Action, Reason: "unsupported_attachments", Err: err}
 		}

@@ -15,7 +15,7 @@ import (
 
 func (s *ProfileStore) SessionKeyFor(ctx context.Context, owner, id string) (sessionKey, source string, err error) {
 	if owner != s.profile {
-		return "", "", errors.New("invalid profile search scope")
+		return "", "", errSearchScope
 	}
 	resolved, err := s.resolveSearchSession(ctx, owner, id)
 	if err != nil {
@@ -37,10 +37,10 @@ func (s *ProfileStore) SessionKeyFor(ctx context.Context, owner, id string) (ses
 
 func (s *ProfileStore) DiscoverySessions(ctx context.Context, owner string, filter SearchFilter) ([]SearchSession, error) {
 	if owner != s.profile {
-		return nil, errors.New("invalid profile search scope")
+		return nil, errSearchScope
 	}
 	if strings.TrimSpace(filter.Query) == "" {
-		return nil, errors.New("search query is required")
+		return nil, errSearchQuery
 	}
 	if filter.Limit <= 0 || filter.Limit > 40 {
 		filter.Limit = 8
@@ -59,7 +59,7 @@ func (s *ProfileStore) RecentSessions(ctx context.Context, owner string, limit i
 
 func (s *ProfileStore) recentSessions(ctx context.Context, owner, liveSessionID string, limit int, groupSource, groupID string) ([]SessionSummaryRecord, error) {
 	if owner != s.profile {
-		return nil, errors.New("invalid profile search scope")
+		return nil, errSearchScope
 	}
 	if limit <= 0 || limit > 40 {
 		limit = 8
@@ -136,13 +136,13 @@ func (s *ProfileStore) RecentSessionsExcluding(ctx context.Context, owner, liveS
 
 func (s *ProfileStore) GroupMemberSessions(ctx context.Context, owner, source, groupID string) ([]GroupMember, error) {
 	if owner != s.profile {
-		return nil, errors.New("invalid profile search scope")
+		return nil, errSearchScope
 	}
 	if source != "discord" && source != "imessage" {
-		return nil, errors.New("invalid group scope")
+		return nil, errGroupScope
 	}
 	if strings.TrimSpace(groupID) == "" || groupID == "dm" {
-		return nil, errors.New("invalid group scope")
+		return nil, errGroupScope
 	}
 	rows, err := s.db.SQL().QueryContext(ctx, `SELECT s.id,COALESCE(s.display_name,''),COALESCE(s.session_key,''),COALESCE(json_extract(s.origin_json,'$.chat_name'),'') FROM sessions s WHERE s.profile_name=? AND s.session_key LIKE ? ESCAPE '\' AND EXISTS(SELECT 1 FROM messages m WHERE m.session_id=s.id) ORDER BY COALESCE(s.last_activity_at,s.started_at),s.id`, owner, escapeLikePrefix(source)+":"+escapeLikePrefix(groupID)+":%")
 	if err != nil {
@@ -176,14 +176,14 @@ const maxGroupMergeMessages = 2000
 
 func (s *ProfileStore) SessionSummaryFor(ctx context.Context, owner, id string) (*SearchSession, error) {
 	if owner != s.profile {
-		return nil, errors.New("invalid profile search scope")
+		return nil, errSearchScope
 	}
 	resolved, err := s.resolveSearchSession(ctx, owner, id)
 	if err != nil {
 		return nil, err
 	}
 	if resolved == "" {
-		return nil, errors.New("session not found in this profile")
+		return nil, errSessionNotFound
 	}
 	return s.sessionSummary(ctx, owner, resolved)
 }
@@ -205,7 +205,7 @@ func (s *ProfileStore) resolveSearchSession(ctx context.Context, owner, id strin
 
 func (s *ProfileStore) ActiveSessionID(ctx context.Context, owner, key string, generation int) (string, error) {
 	if owner != s.profile {
-		return "", errors.New("invalid profile search scope")
+		return "", errSearchScope
 	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {

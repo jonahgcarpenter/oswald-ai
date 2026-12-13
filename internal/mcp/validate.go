@@ -22,18 +22,18 @@ const (
 
 func validateProviderIdentifier(name string) error {
 	if len(name) == 0 || len(name) > maxProviderIdentifierBytes {
-		return fmt.Errorf("identifier must contain 1-%d bytes", maxProviderIdentifierBytes)
+		return fmt.Errorf("identifier must contain 1-%d bytes: %w", maxProviderIdentifierBytes, errIdentLength)
 	}
 	for i := 0; i < len(name); i++ {
 		c := name[i]
 		if i == 0 {
 			if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '_' {
-				return fmt.Errorf("identifier must start with an ASCII letter or underscore")
+				return errIdentStart
 			}
 			continue
 		}
 		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '_' && c != '-' {
-			return fmt.Errorf("identifier may contain only ASCII letters, numbers, underscores, and hyphens")
+			return errIdentChars
 		}
 	}
 	return nil
@@ -45,21 +45,21 @@ type hostnameResolver interface {
 
 func validateServerName(name string) error {
 	if len(name) < 2 || len(name) > 40 {
-		return fmt.Errorf("server name must be 2-40 characters")
+		return errNameLength
 	}
 	for i, r := range name {
 		if i == 0 {
 			if r < 'a' || r > 'z' {
-				return fmt.Errorf("server name must start with a lowercase letter")
+				return errNameStart
 			}
 			continue
 		}
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
-			return fmt.Errorf("server name may contain only lowercase letters, numbers, and underscores")
+			return errNameChars
 		}
 	}
 	if isReservedServerName(name) {
-		return fmt.Errorf("server name %q is reserved", name)
+		return fmt.Errorf("server name %q is reserved: %w", name, errNameReserved)
 	}
 	return nil
 }
@@ -115,14 +115,14 @@ func validateScope(scope, ownerUserID string) error {
 	switch scope {
 	case ScopeGlobal:
 		if strings.TrimSpace(ownerUserID) != "" {
-			return fmt.Errorf("global MCP servers cannot have an owner user")
+			return errGlobalOwner
 		}
 	case ScopeUser:
 		if strings.TrimSpace(ownerUserID) == "" {
-			return fmt.Errorf("user MCP servers require an owner user")
+			return errValidateOwner
 		}
 	default:
-		return fmt.Errorf("unsupported MCP server scope %q", scope)
+		return fmt.Errorf("unsupported MCP server scope %q: %w", scope, errValidateScope)
 	}
 	return nil
 }
@@ -134,13 +134,13 @@ func parseAndValidateURL(ctx context.Context, rawURL string, resolver hostnameRe
 		return nil, fmt.Errorf("parse MCP server URL: %w", err)
 	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
-		return nil, fmt.Errorf("MCP server URL must use http or https")
+		return nil, errValidateScheme
 	}
 	if parsed.Hostname() == "" {
-		return nil, fmt.Errorf("MCP server URL must include a host")
+		return nil, errValidateHostMiss
 	}
 	if parsed.User != nil {
-		return nil, fmt.Errorf("MCP server URL must not include user info")
+		return nil, errValidateUserinfo
 	}
 	if resolver == nil {
 		resolver = net.DefaultResolver
@@ -152,7 +152,7 @@ func parseAndValidateURL(ctx context.Context, rawURL string, resolver hostnameRe
 		return nil, fmt.Errorf("resolve MCP server host: %w", err)
 	}
 	if len(addrs) == 0 {
-		return nil, fmt.Errorf("resolve MCP server host: no addresses")
+		return nil, errValidateHost
 	}
 	// Local HTTP endpoints are operator configuration: any resolved address,
 	// including private and loopback ranges, is accepted once it resolves.

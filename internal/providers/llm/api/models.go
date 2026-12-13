@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,11 +20,8 @@ const (
 	modelsListMaxEntries = 1024
 )
 
-var (
-	errModelsListUnavailable = errors.New("models list unavailable")
-	errModelsListOversize    = errors.New("models list response oversize")
-	errModelsListMalformed   = errors.New("models list response malformed")
-)
+// Model-listing sentinels live in errors.go so every listing failure carries
+// a fixed error_code; errors.Is matching is unchanged (same pointers).
 
 // ListModels fetches the provider's OpenAI-compatible model listing from
 // GET {BaseURL}/v1/models with the client's bearer/virtual-key headers. It
@@ -55,7 +51,7 @@ func (c *Client) ListModels(ctx context.Context) ([]llm.ModelEntry, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("models list request failed (status %d)", resp.StatusCode)
+		return nil, fmt.Errorf("models list request failed (status %d): %w", resp.StatusCode, errModelsStatus)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, modelsListMaxBytes+1))

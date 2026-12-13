@@ -43,18 +43,18 @@ type Response struct {
 func parseQuestions(raw interface{}) ([]Question, error) {
 	items, ok := raw.([]interface{})
 	if !ok || len(items) == 0 || len(items) > maxQuestions {
-		return nil, fmt.Errorf("questions must contain 1 to %d entries", maxQuestions)
+		return nil, fmt.Errorf("questions must contain 1 to %d entries: %w", maxQuestions, errQuestions)
 	}
 	questions := make([]Question, 0, len(items))
 	for i, item := range items {
 		entry, ok := item.(map[string]interface{})
 		if !ok {
-			return nil, fmt.Errorf("question %d must be an object", i+1)
+			return nil, fmt.Errorf("question %d must be an object: %w", i+1, errQuestions)
 		}
 		text, _ := entry["question"].(string)
 		text = strings.TrimSpace(text)
 		if text == "" || !utf8.ValidString(text) || utf8.RuneCountInString(text) > maxQuestionRunes {
-			return nil, fmt.Errorf("question %d must contain 1 to %d characters", i+1, maxQuestionRunes)
+			return nil, fmt.Errorf("question %d must contain 1 to %d characters: %w", i+1, maxQuestionRunes, errQuestions)
 		}
 		question := Question{Question: text}
 		if multi, ok := entry["multi_select"].(bool); ok {
@@ -63,13 +63,13 @@ func parseQuestions(raw interface{}) ([]Question, error) {
 		if rawChoices, exists := entry["choices"]; exists && rawChoices != nil {
 			choices, ok := rawChoices.([]interface{})
 			if !ok || len(choices) == 0 || len(choices) > maxChoices {
-				return nil, fmt.Errorf("question %d choices must contain 1 to %d entries", i+1, maxChoices)
+				return nil, fmt.Errorf("question %d choices must contain 1 to %d entries: %w", i+1, maxChoices, errQuestions)
 			}
 			for _, rawChoice := range choices {
 				choice, _ := rawChoice.(string)
 				choice = strings.TrimSpace(choice)
 				if choice == "" || !utf8.ValidString(choice) || utf8.RuneCountInString(choice) > maxChoiceRunes {
-					return nil, fmt.Errorf("question %d choices must contain 1 to %d characters", i+1, maxChoiceRunes)
+					return nil, fmt.Errorf("question %d choices must contain 1 to %d characters: %w", i+1, maxChoiceRunes, errQuestions)
 				}
 				question.Choices = append(question.Choices, choice)
 			}

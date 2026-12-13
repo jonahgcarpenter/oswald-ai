@@ -142,7 +142,7 @@ func setUsage(w io.Writer) {
 func globalRoot(root string) (string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return "", errors.New("invalid configuration root")
+		return "", errConfigRoot
 	}
 	return abs, nil
 }
@@ -176,7 +176,7 @@ func show(root, name string, stdout, stderr io.Writer) int {
 }
 
 // errAlready reports the flag is already in the requested state.
-var errAlready = errors.New("already in requested state")
+var errAlready = config.NewCodedError("app_platforms_noop", "already in requested state")
 
 func setEnabledCmd(root, name string, want bool, stdout, stderr io.Writer) int {
 	if !validPlatforms[name] {
@@ -209,7 +209,7 @@ func setEnabledCmd(root, name string, want bool, stdout, stderr io.Writer) int {
 func setEnabled(root, name string, want bool) (string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return "", errors.New("invalid configuration root")
+		return "", errConfigRoot
 	}
 	path := filepath.Join(abs, "config.yaml")
 	oldCfg, _ := config.Validate(abs)
@@ -220,23 +220,23 @@ func setEnabled(root, name string, want bool) (string, error) {
 	var doc yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&doc); err != nil {
-		return "", errors.New("configuration file is not valid YAML")
+		return "", errYAML
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return "", errors.New("configuration file is not valid YAML")
+		return "", errYAML
 	}
 	rootMap := doc.Content[0]
 	platforms := mappingValue(rootMap, "platforms")
 	if platforms == nil || platforms.Kind != yaml.MappingNode {
-		return "", fmt.Errorf("unknown platform %q", name)
+		return "", fmt.Errorf("unknown platform %q: %w", name, errUnknownPlatform)
 	}
 	entry := mappingValue(platforms, name)
 	if entry == nil || entry.Kind != yaml.MappingNode {
-		return "", fmt.Errorf("unknown platform %q", name)
+		return "", fmt.Errorf("unknown platform %q: %w", name, errUnknownPlatform)
 	}
 	enabled := mappingValue(entry, "enabled")
 	if enabled == nil || enabled.Kind != yaml.ScalarNode {
-		return "", fmt.Errorf("platform %q has no enabled setting", name)
+		return "", fmt.Errorf("platform %q has no enabled setting: %w", name, errNoEnabled)
 	}
 	if enabled.Tag == "!!bool" && ((want && enabled.Value == "true") || (!want && enabled.Value == "false")) {
 		return "", errAlready
@@ -252,13 +252,13 @@ func setEnabled(root, name string, want bool) (string, error) {
 	encoder := yaml.NewEncoder(&out)
 	encoder.SetIndent(2)
 	if err := encoder.Encode(&doc); err != nil {
-		return "", errors.New("configuration file is not valid YAML")
+		return "", errYAML
 	}
 	if err := encoder.Close(); err != nil {
-		return "", errors.New("configuration file is not valid YAML")
+		return "", errYAML
 	}
 	if out.Len() > maxConfigBytes {
-		return "", errors.New("configuration file exceeds size limit")
+		return "", errTooLarge
 	}
 	if err := config.CommitConfigCandidate(abs, path, out.Bytes(), data); err != nil {
 		return "", err
@@ -312,21 +312,21 @@ func readConfigFile(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, errors.New("configuration file not found")
+			return nil, errNotFound
 		}
-		return nil, errors.New("configuration file unavailable")
+		return nil, errUnavailable
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, errors.New("configuration file unavailable")
+		return nil, errUnavailable
 	}
 	if info.Size() > maxConfigBytes {
-		return nil, errors.New("configuration file exceeds size limit")
+		return nil, errTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxConfigBytes+1))
 	if err != nil || len(data) > maxConfigBytes {
-		return nil, errors.New("configuration file unavailable")
+		return nil, errUnavailable
 	}
 	return data, nil
 }
@@ -369,7 +369,7 @@ func yamlStringList(values []string) string {
 
 func validateBoolValue(raw string) error {
 	if raw != "true" && raw != "false" {
-		return fmt.Errorf("invalid boolean value %q (want true|false)", raw)
+		return fmt.Errorf("invalid boolean value %q (want true|false): %w", raw, errBoolValue)
 	}
 	return nil
 }
@@ -377,7 +377,7 @@ func validateBoolValue(raw string) error {
 func validateHTTPURL(raw string) error {
 	endpoint, err := url.Parse(raw)
 	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-		return fmt.Errorf("invalid URL %q", raw)
+		return fmt.Errorf("invalid URL %q: %w", raw, errBadURL)
 	}
 	return nil
 }

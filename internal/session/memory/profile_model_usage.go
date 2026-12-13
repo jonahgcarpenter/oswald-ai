@@ -2,7 +2,6 @@ package memory
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -25,29 +24,29 @@ type ModelUsageRecord struct {
 func (s *ProfileStore) RecordModelUsage(ctx context.Context, record ModelUsageRecord) (resultErr error) {
 	defer s.measure("memory.profile.usage.complete", time.Now(), &resultErr)
 	if record.UserID != s.profile {
-		return errors.New("invalid profile usage scope")
+		return errUsageScope
 	}
 	if _, err := s.scope(record.UserID, record.SessionID); err != nil {
 		return err
 	}
 	if record.Generation <= 0 {
-		return errors.New("invalid profile usage generation")
+		return errUsageGeneration
 	}
 	model := strings.TrimSpace(record.Model)
 	if !utf8.ValidString(model) || model == "" || len(model) > 256 {
-		return errors.New("invalid profile usage model")
+		return errUsageModel
 	}
 	for _, field := range []string{record.BillingProvider, record.BillingBaseURL, record.BillingMode} {
 		if !utf8.ValidString(field) || len(field) > 512 {
-			return errors.New("invalid profile usage billing scope")
+			return errUsageBillingScope
 		}
 	}
 	if !utf8.ValidString(record.Task) || len(record.Task) > 128 {
-		return errors.New("invalid profile usage task")
+		return errUsageTask
 	}
 	for _, count := range []int{record.ApiCalls, record.PromptTokens, record.CompletionTokens, record.CacheReadTokens, record.CacheWriteTokens, record.ReasoningTokens} {
 		if count < 0 {
-			return errors.New("invalid profile usage counters")
+			return errUsageCounters
 		}
 	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
@@ -89,7 +88,7 @@ type ModelUsageRow struct {
 // It is a test and inspection seam; production history never depends on it.
 func (s *ProfileStore) SessionModelUsage(ctx context.Context, owner, key string, generation int) ([]ModelUsageRow, error) {
 	if owner != s.profile {
-		return nil, errors.New("invalid profile usage scope")
+		return nil, errUsageScope
 	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {

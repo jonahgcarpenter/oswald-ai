@@ -3,7 +3,6 @@ package imagecache
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -48,12 +47,12 @@ func publicIP(ip netip.Addr) bool {
 func validImageURL(raw string, allowHTTP bool) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && !(allowHTTP && u.Scheme == "http")) || u.Opaque != "" || u.User != nil || strings.Contains(raw, "#") || u.Hostname() == "" || u.Hostname() == "." {
-		return nil, errors.New("invalid image URL")
+		return nil, errImageURL
 	}
 	if port := u.Port(); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
-			return nil, errors.New("invalid image URL port")
+			return nil, errImageURLPort
 		}
 	}
 	return u, nil
@@ -69,7 +68,7 @@ func (c *Cache) ImportHTTPS(ctx context.Context, userID, rawURL string) (string,
 // dials the resolved IP and verifies TLS against the original hostname.
 func (c *Cache) importHTTPS(ctx context.Context, userID, rawURL string, lookup func(context.Context, string, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), tlsConfig *tls.Config) (string, []byte, string, error) {
 	if !userName.MatchString(userID) {
-		return "", nil, "", errors.New("invalid user ID")
+		return "", nil, "", errCacheUser
 	}
 	// The existing import deadline includes both download and cache publication.
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -102,12 +101,12 @@ func DownloadPublicVideo(ctx context.Context, rawURL string) ([]byte, string, er
 func validVideoURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Opaque != "" || u.User != nil || strings.Contains(raw, "#") || u.Hostname() == "" || u.Hostname() == "." {
-		return nil, errors.New("invalid video URL")
+		return nil, errVideoURL
 	}
 	if port := u.Port(); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
-			return nil, errors.New("invalid video URL port")
+			return nil, errVideoURLPort
 		}
 	}
 	return u, nil
@@ -131,11 +130,11 @@ func downloadVideo(ctx context.Context, rawURL string, lookup func(context.Conte
 		}
 		ips, err := lookup(ctx, "ip", host)
 		if err != nil || len(ips) == 0 {
-			return nil, errors.New("video hostname resolution failed")
+			return nil, errVideoResolve
 		}
 		for _, ip := range ips {
 			if !publicIP(ip) {
-				return nil, errors.New("video destination is not public")
+				return nil, errVideoDestination
 			}
 		}
 		pinned := net.JoinHostPort(ips[0].String(), port)
@@ -146,12 +145,12 @@ func downloadVideo(ctx context.Context, rawURL string, lookup func(context.Conte
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
-			return errors.New("too many video redirects")
+			return errVideoRedirects
 		}
 		// net/http otherwise forwards the previous URL as Referer, including its query.
 		req.Header.Del("Referer")
 		if req.URL.Scheme != "https" {
-			return errors.New("video redirect requires HTTPS")
+			return errVideoHTTPS
 		}
 		_, err := validVideoURL(req.URL.String())
 		return err
@@ -166,7 +165,7 @@ func downloadVideo(ctx context.Context, rawURL string, lookup func(context.Conte
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.ContentLength > media.MaxOutputAttachmentBytes {
-		return nil, "", errors.New("video download rejected")
+		return nil, "", errVideoDownload
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, media.MaxOutputAttachmentBytes+1))
 	if err != nil {
@@ -174,10 +173,10 @@ func downloadVideo(ctx context.Context, rawURL string, lookup func(context.Conte
 	}
 	mime := strings.ToLower(strings.TrimSpace(strings.Split(resp.Header.Get("Content-Type"), ";")[0]))
 	if !strings.HasPrefix(mime, "video/") {
-		return nil, "", errors.New("video download did not return a video")
+		return nil, "", errVideoNotVideo
 	}
 	if len(data) == 0 || len(data) > media.MaxOutputAttachmentBytes {
-		return nil, "", errors.New("video download rejected")
+		return nil, "", errVideoDownload
 	}
 	return data, mime, nil
 }
@@ -200,11 +199,11 @@ func downloadImage(ctx context.Context, rawURL string, allowHTTP bool, lookup fu
 		}
 		ips, err := lookup(ctx, "ip", host)
 		if err != nil || len(ips) == 0 {
-			return nil, errors.New("image hostname resolution failed")
+			return nil, errImageResolve
 		}
 		for _, ip := range ips {
 			if !publicIP(ip) {
-				return nil, errors.New("image destination is not public")
+				return nil, errImageDestination
 			}
 		}
 		pinned := net.JoinHostPort(ips[0].String(), port)
@@ -215,15 +214,15 @@ func downloadImage(ctx context.Context, rawURL string, allowHTTP bool, lookup fu
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
-			return errors.New("too many image redirects")
+			return errImageRedirects
 		}
 		// net/http otherwise forwards the previous URL as Referer, including its query.
 		req.Header.Del("Referer")
 		if !allowHTTP && req.URL.Scheme != "https" {
-			return errors.New("image redirect requires HTTPS")
+			return errImageHTTPS
 		}
 		if req.URL.Scheme == "http" && via[len(via)-1].URL.Scheme == "https" {
-			return errors.New("image redirect cannot downgrade HTTPS")
+			return errImageDowngrade
 		}
 		_, err := validImageURL(req.URL.String(), allowHTTP)
 		return err
@@ -238,7 +237,7 @@ func downloadImage(ctx context.Context, rawURL string, allowHTTP bool, lookup fu
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.ContentLength > media.MaxOutputAttachmentBytes {
-		return nil, "", errors.New("image download rejected")
+		return nil, "", errImageDownload
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, media.MaxOutputAttachmentBytes+1))
 	if err != nil {

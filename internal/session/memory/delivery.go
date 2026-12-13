@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 )
@@ -12,7 +11,7 @@ import (
 func (s *ProfileStore) markDelivery(ctx context.Context, owner string, turnID int64, delivered bool) (resultErr error) {
 	defer s.measure("memory.profile.delivery.complete", time.Now(), &resultErr)
 	if owner != s.profile || turnID <= 0 {
-		return errors.New("invalid profile delivery scope")
+		return errDeliveryScope
 	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {
@@ -77,7 +76,7 @@ func (s *ProfileStore) markDelivery(ctx context.Context, owner string, turnID in
 		return err
 	}
 	if count < 2 || count != turnID-state.UserMessageID+1 {
-		return errors.New("incomplete profile exchange")
+		return errDeliveryIncomplete
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE state_meta SET value=? WHERE key=?`, string(encodedState), exchangeKey(id, turnID)); err != nil {
 		return err
@@ -154,7 +153,7 @@ func (s *ProfileStore) MarkSessionTurnsCompacted(ctx context.Context, owner, key
 
 func (s *ProfileStore) deliveredProfileTurns(ctx context.Context, owner, key string, generation int, after int64, limit int, descending bool) ([]SessionTurn, error) {
 	if after < 0 {
-		return nil, errors.New("invalid profile history boundary")
+		return nil, errHistoryBoundary
 	}
 	if limit <= 0 || limit > 1000 {
 		limit = 100

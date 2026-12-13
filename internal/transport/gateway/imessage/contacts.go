@@ -46,7 +46,7 @@ func (g *Gateway) lookupContactDisplayName(normalizedSenderID string, scoped ...
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		g.log(scoped...).Debug("gateway.contact_lookup.failed", "BlueBubbles contact query failed", config.F("http_status", resp.StatusCode), config.F("response_bytes", len(body)), config.F("status", "degraded"))
-		return "", fmt.Errorf("BlueBubbles contact query failed with status %d", resp.StatusCode)
+		return "", fmt.Errorf("BlueBubbles contact query failed with status %d: %w", resp.StatusCode, errContactQuery)
 	}
 
 	var result contactQueryResponse

@@ -165,7 +165,7 @@ func resolveTarget(root, profile string, mutating bool) (*target, error) {
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, fmt.Errorf("invalid configuration root")
+		return nil, errConfigRoot
 	}
 	path, err := config.ConfigPathForProfile(abs, name)
 	if err != nil {
@@ -325,7 +325,7 @@ func reportProvidersError(stderr io.Writer, err error) {
 func validateProviderAPI(raw string) error {
 	endpoint, err := url.Parse(raw)
 	if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
-		return fmt.Errorf("invalid provider api URL %q", raw)
+		return fmt.Errorf("invalid provider api URL %q: %w", raw, errAPIURL)
 	}
 	return nil
 }

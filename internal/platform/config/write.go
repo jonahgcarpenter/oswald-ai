@@ -21,23 +21,23 @@ func LastKnownGoodPath(path string) string { return path + ".last-known-good" }
 // owner-only. Data is bounded to MaxConfigBytes.
 func AtomicWritePrivateFile(path string, data []byte) error {
 	if len(data) > MaxConfigBytes {
-		return errors.New("configuration file exceeds size limit")
+		return errManagedTooLarge
 	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	if info, err := os.Lstat(abs); err == nil {
 		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-			return errors.New("configuration file unavailable")
+			return errManagedUnavailable
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	dir := filepath.Dir(abs)
 	tmp, err := os.CreateTemp(dir, ".config-*.tmp")
 	if err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	tmpName := tmp.Name()
 	defer func() {
@@ -47,20 +47,20 @@ func AtomicWritePrivateFile(path string, data []byte) error {
 	}()
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	if err := tmp.Close(); err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	if err := os.Chmod(tmpName, 0600); err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	if err := os.Rename(tmpName, abs); err != nil {
-		return errors.New("configuration file unavailable")
+		return errManagedUnavailable
 	}
 	tmpName = ""
 	return nil
@@ -82,7 +82,7 @@ func CommitConfigCandidate(root, targetPath string, candidate, orig []byte) erro
 	}
 	if len(orig) > 0 {
 		if err := SaveLastKnownGood(targetPath, orig); err != nil {
-			return errors.New("configuration file unavailable")
+			return errManagedUnavailable
 		}
 	}
 	return AtomicWritePrivateFile(targetPath, candidate)
@@ -96,7 +96,7 @@ func ReadLastKnownGood(path string) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > MaxConfigBytes+1 {
-		return nil, errors.New("configuration file exceeds size limit")
+		return nil, errManagedTooLarge
 	}
 	return data, nil
 }

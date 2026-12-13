@@ -25,7 +25,7 @@ const ProfileSchemaVersion = 1
 var profileSchema string
 
 // ErrIncompatibleSchema means that an existing database was left unchanged.
-var ErrIncompatibleSchema = errors.New("incompatible profile database schema")
+var ErrIncompatibleSchema = config.NewCodedError("database_schema", "incompatible profile database schema")
 
 var schemaReference struct {
 	sync.Once
@@ -141,14 +141,14 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 		directory = filepath.Join(directory, part)
 		info, err := os.Lstat(directory)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("unsafe profile database directory")
+			return nil, errDirUnsafe
 		}
 	}
 	if info, err := os.Lstat(abs); err == nil {
 		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
 			repairDBFile(abs, "state_db")
 			if info, err := os.Lstat(abs); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
-				return nil, errors.New("unsafe profile database file")
+				return nil, errFileUnsafe
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -162,7 +162,7 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
 				repairDBFile(abs+suffix, sidecarArtifacts[suffix])
 				if info, err := os.Lstat(abs + suffix); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
-					return nil, errors.New("unsafe profile database sidecar")
+					return nil, errSidecarUnsafe
 				}
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {

@@ -92,7 +92,7 @@ func runtimeUsage(w io.Writer) {
 func globalPath(root string) (string, string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return "", "", fmt.Errorf("invalid configuration root")
+		return "", "", errConfigRoot
 	}
 	path, err := config.ConfigPathForProfile(abs, "default")
 	if err != nil {

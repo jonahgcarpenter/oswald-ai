@@ -83,7 +83,7 @@ func renameProfile(ctx context.Context, root string, args []string, stdout, stde
 func refuseRoutedProfile(root, name string, stderr io.Writer) error {
 	cfg, err := config.LoadProfiles(root)
 	if err != nil {
-		return fmt.Errorf("could not validate gateway routes: %v", err)
+		return fmt.Errorf("could not validate gateway routes: %w", err)
 	}
 	for _, route := range cfg.ProfileRoutes {
 		if route.Profile != name {
@@ -94,7 +94,7 @@ func refuseRoutedProfile(root, name string, stderr io.Writer) error {
 			label = route.Platform
 		}
 		fmt.Fprintf(stderr, "warning: gateway route %q (%s) targets %q; remove its gateway.profile_routes entry from config.yaml first, rename, then re-add it for the new name\n", label, route.Platform, name)
-		return fmt.Errorf("profile %q is still routed", name)
+		return fmt.Errorf("profile %q is still routed: %w", name, errRenameRouted)
 	}
 	return nil
 }

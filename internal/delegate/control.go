@@ -63,7 +63,7 @@ func (m *Manager) controlList(_ context.Context, principalProfile, sessionKey st
 func (m *Manager) controlSteer(_ context.Context, profile, session, id, message string) (governance.Result, error) {
 	child, ok := m.findLive(profile, session, id)
 	if !ok {
-		return governance.Result{}, fmt.Errorf("delegate: %s", unknownSubagent)
+		return governance.Result{}, fmt.Errorf("delegate: %s: %w", unknownSubagent, errUnknownSub)
 	}
 	id = strings.TrimSpace(id)
 	child.steer.Add(message, id, nil)
@@ -79,7 +79,7 @@ func (m *Manager) controlSteer(_ context.Context, profile, session, id, message 
 func (m *Manager) controlStop(_ context.Context, profile, session, id string) (governance.Result, error) {
 	child, ok := m.findLive(profile, session, id)
 	if !ok {
-		return governance.Result{}, fmt.Errorf("delegate: %s", unknownSubagent)
+		return governance.Result{}, fmt.Errorf("delegate: %s: %w", unknownSubagent, errUnknownSub)
 	}
 	child.cancel()
 	m.log.Debug("delegate.stop.requested", "subagent stop requested", config.F("delegation_id", child.id))

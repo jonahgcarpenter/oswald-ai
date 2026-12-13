@@ -2,7 +2,7 @@ package workspace
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -21,14 +21,14 @@ func ExecuteApproved(ctx context.Context, ws *Workspace, pm *process.Manager, pe
 		return governance.Result{}, err
 	}
 	if ws == nil || ws.Root() == "" {
-		return governance.Result{}, errors.New("workspace is unavailable")
+		return governance.Result{}, errWorkspaceUnavailable
 	}
 	if strings.TrimSpace(pending.Command) == "" {
-		return governance.Result{}, errors.New("approved command is empty")
+		return governance.Result{}, errApproveEmpty
 	}
 	rel, err := filepath.Rel(ws.Root(), pending.Workdir)
 	if err != nil || pending.Workdir == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return governance.Result{}, errors.New("approved working directory escapes the workspace")
+		return governance.Result{}, errApproveDirEscape
 	}
 	if err := policy.ScanLifecycle(pending.Command, pending.Workdir); err != nil {
 		return governance.Result{}, err
@@ -41,19 +41,19 @@ func ExecuteApproved(ctx context.Context, ws *Workspace, pm *process.Manager, pe
 	// confined-write, or protected-read denials.
 	live := policy.StripInert(pending.Command)
 	if reason, blocked := policy.ScanUnrecoverable(live); blocked {
-		return governance.Result{}, errors.New("approved command refused on re-scan: " + reason)
+		return governance.Result{}, fmt.Errorf("approved command refused on re-scan: %s: %w", reason, errApproveRescanRefused)
 	}
 	if verdict, reason := policy.ClassifyFetch(pending.Command, live, pending.Workdir); verdict == policy.FetchDeny {
-		return governance.Result{}, errors.New("approved command refused on re-scan: " + reason)
+		return governance.Result{}, fmt.Errorf("approved command refused on re-scan: %s: %w", reason, errApproveRescanRefused)
 	}
 	if reason, blocked := policy.ScanConfinedWrite(pending.Command, pending.Workdir, ws.Root(), true); blocked {
-		return governance.Result{}, errors.New("approved command refused on re-scan: " + reason)
+		return governance.Result{}, fmt.Errorf("approved command refused on re-scan: %s: %w", reason, errApproveRescanRefused)
 	}
 	if reason, blocked := policy.ScanProtectedRead(pending.Command, pending.Workdir, ws.Root(), true); blocked {
-		return governance.Result{}, errors.New("approved command refused on re-scan: " + reason)
+		return governance.Result{}, fmt.Errorf("approved command refused on re-scan: %s: %w", reason, errApproveRescanRefused)
 	}
 	if reason, blocked := policy.ScanEnvRetarget(pending.Command, true); blocked {
-		return governance.Result{}, errors.New("approved command refused on re-scan: " + reason)
+		return governance.Result{}, fmt.Errorf("approved command refused on re-scan: %s: %w", reason, errApproveRescanRefused)
 	}
 	return executeTerminalCommand(ctx, pm, pending.RequestID, pending.Command, pending.Workdir, pending.Scratch, ws.Root(), pending.Timeout, pending.Background, pending.Persist, 0, "")
 }

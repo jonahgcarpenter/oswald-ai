@@ -51,7 +51,7 @@ func resolveOverrideTarget(root, profile string, mutating bool) (*overrideTarget
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, fmt.Errorf("invalid configuration root")
+		return nil, errConfigRoot
 	}
 	path, err := config.ConfigPathForProfile(abs, name)
 	if err != nil {

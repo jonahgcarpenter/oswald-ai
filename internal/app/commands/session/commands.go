@@ -52,7 +52,7 @@ func (h *handler) Execute(ctx context.Context, req commands.Request) (commands.R
 		return commands.Result{Text: "Starting a new session requires an authenticated identity.", Outcome: commands.Outcome{Status: "rejected", ReasonCode: "authentication_required"}}, nil
 	}
 	if h.sessions == nil {
-		return commands.Result{}, fmt.Errorf("new session is not configured")
+		return commands.Result{}, errNotConfigured
 	}
 	if err := h.sessions.NewSessionContext(ctx, req.Principal.CanonicalUserID, req.SessionKey); err != nil {
 		return commands.Result{}, err

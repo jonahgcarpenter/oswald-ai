@@ -3,13 +3,14 @@ package workspace
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 
 	outputpkg "github.com/jonahgcarpenter/oswald-ai/internal/tools/output"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/process"
 )
 
@@ -22,7 +23,7 @@ import (
 func runShell(ctx context.Context, command, dir, scratch, home string, timeoutSecs int) (string, int, error) {
 	shell, err := shellPath()
 	if err != nil {
-		return "", -1, errors.New("shell is unavailable")
+		return "", -1, errShellUnavailable
 	}
 	// Timeout applies to the command only; the caller context still cancels.
 	runCtx := ctx
@@ -70,7 +71,7 @@ func runShell(ctx context.Context, command, dir, scratch, home string, timeoutSe
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return output, exitErr.ExitCode(), nil
 		}
-		return output, -1, errors.New("command failed to start")
+		return output, -1, errShellStart
 	}
 	return output, 0, nil
 }
@@ -78,7 +79,7 @@ func runShell(ctx context.Context, command, dir, scratch, home string, timeoutSe
 // errShellTimeout marks a foreground deadline kill. It carries code 124 so
 // the envelope matches the execute_code convention; callers must convert it
 // to an unproductive result, not a start failure.
-var errShellTimeout = errors.New("shell command timed out")
+var errShellTimeout = config.NewCodedError("workspace_shell_timeout", "shell command timed out")
 
 func shellPath() (string, error) {
 	for _, candidate := range []string{"/bin/sh", "/usr/bin/sh"} {
@@ -86,7 +87,7 @@ func shellPath() (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", errors.New("no shell")
+	return "", errNoShell
 }
 
 type limitedWriter struct {

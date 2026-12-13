@@ -89,7 +89,7 @@ func (s *Store) Index(platform string) string {
 // View loads one skill by name for one platform.
 func (s *Store) View(name, filePath, platform string) (ViewResult, error) {
 	if s == nil {
-		return ViewResult{}, fmt.Errorf("skill store is unavailable")
+		return ViewResult{}, errStoreDown
 	}
 	return viewCatalog(s.catalog(platform), name, filePath)
 }
@@ -101,7 +101,7 @@ var skillNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 func validateNewName(name string) (string, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if !skillNameRE.MatchString(name) || name == "skill.md" {
-		return "", fmt.Errorf("skill name must be 1-64 lowercase letters, digits, - or _, starting with a letter or digit")
+		return "", errNameShape
 	}
 	return name, nil
 }
@@ -115,7 +115,7 @@ func validateCategory(category string) (string, error) {
 		return "", nil
 	}
 	if !skillNameRE.MatchString(category) {
-		return "", fmt.Errorf("skill category must be 1-64 lowercase letters, digits, - or _, starting with a letter or digit")
+		return "", errCategoryShape
 	}
 	return category, nil
 }
@@ -126,10 +126,10 @@ func validateCategory(category string) (string, error) {
 func normalizeDescription(description string) (string, error) {
 	collapsed := strings.Join(strings.Fields(description), " ")
 	if strings.TrimSpace(collapsed) == "" {
-		return "", fmt.Errorf("skill description is required")
+		return "", errDescRequired
 	}
 	if utf8.RuneCountInString(collapsed) > maxDescriptionRunes {
-		return "", fmt.Errorf("skill description must be %d characters or fewer", maxDescriptionRunes)
+		return "", fmt.Errorf("skill description must be %d characters or fewer: %w", maxDescriptionRunes, errDescLimit)
 	}
 	escaped := strings.ReplaceAll(collapsed, `\`, `\\`)
 	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
@@ -151,7 +151,7 @@ func descriptionLength(content string) int {
 // overwriting; update it instead.
 func (s *Store) Create(name, description, body, category string) (Skill, error) {
 	if s == nil || strings.TrimSpace(s.managed) == "" {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	name, err := validateNewName(name)
 	if err != nil {
@@ -166,7 +166,7 @@ func (s *Store) Create(name, description, body, category string) (Skill, error) 
 		return Skill{}, err
 	}
 	if strings.TrimSpace(body) == "" {
-		return Skill{}, fmt.Errorf("skill body is required")
+		return Skill{}, errBodyRequired
 	}
 	dir := filepath.Join(s.managed, name)
 	if category != "" {
@@ -174,15 +174,15 @@ func (s *Store) Create(name, description, body, category string) (Skill, error) 
 	}
 	if info, err := os.Lstat(dir); err == nil {
 		_ = info
-		return Skill{}, fmt.Errorf("skill %q already exists", name)
+		return Skill{}, fmt.Errorf("skill %q already exists: %w", name, errExists)
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	content := fmt.Sprintf("---\nname: %s\ndescription: %s\nversion: 1.0.0\n---\n\n%s\n", name, quoted, strings.TrimSpace(body))
 	file := filepath.Join(dir, "SKILL.md")
 	if err := os.WriteFile(file, []byte(content), 0600); err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	for _, skill := range resolveCatalog(scanRoots(s.managed), "") {
 		if skill.File == file {
@@ -284,17 +284,17 @@ func firstNonEmpty(values ...string) string {
 // Plugin-bundled skills are read-only and fail closed with their origin.
 func (s *Store) Update(name, oldText, newContent string) (Skill, error) {
 	if s == nil || strings.TrimSpace(s.managed) == "" {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	if strings.TrimSpace(oldText) == "" {
-		return Skill{}, fmt.Errorf("old_text is required: the exact unique substring to replace")
+		return Skill{}, errOldText
 	}
 	resolved, err := viewCatalog(s.catalog(""), name, "")
 	if err != nil {
 		return Skill{}, err
 	}
 	if resolved.Source != "" {
-		return Skill{}, fmt.Errorf("skill %q is bundled with plugin %q and read-only", resolved.LoadName, resolved.Source)
+		return Skill{}, fmt.Errorf("skill %q is bundled with plugin %q and read-only: %w", resolved.LoadName, resolved.Source, errReadOnly)
 	}
 	view, err := View(scanRoots(s.managed), name, "", "")
 	if err != nil {
@@ -302,23 +302,23 @@ func (s *Store) Update(name, oldText, newContent string) (Skill, error) {
 	}
 	raw, err := os.ReadFile(view.File)
 	if err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	content := string(raw)
 	if strings.Count(content, oldText) != 1 {
-		return Skill{}, fmt.Errorf("old_text must match exactly once in %q", view.LoadName)
+		return Skill{}, fmt.Errorf("old_text must match exactly once in %q: %w", view.LoadName, errOldTextOnce)
 	}
 	updated := strings.Replace(content, oldText, newContent, 1)
 	if descriptionLength(updated) > maxDescriptionRunes {
-		return Skill{}, fmt.Errorf("skill description must be %d characters or fewer", maxDescriptionRunes)
+		return Skill{}, fmt.Errorf("skill description must be %d characters or fewer: %w", maxDescriptionRunes, errDescLimit)
 	}
 	updated = maybeBumpPatchVersion(content, updated)
 	info, err := os.Lstat(view.File)
 	if err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	if err := os.WriteFile(view.File, []byte(updated), info.Mode().Perm()); err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	for _, skill := range resolveCatalog(scanRoots(s.managed), "") {
 		if skill.File == view.File {
@@ -333,14 +333,14 @@ func (s *Store) Update(name, oldText, newContent string) (Skill, error) {
 // writes outside the profile tree.
 func (s *Store) resolveManagedSkill(name string) (Skill, error) {
 	if s == nil || strings.TrimSpace(s.managed) == "" {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	resolved, err := viewCatalog(s.catalog(""), name, "")
 	if err != nil {
 		return Skill{}, err
 	}
 	if resolved.Source != "" {
-		return Skill{}, fmt.Errorf("skill %q is bundled with plugin %q and read-only", resolved.LoadName, resolved.Source)
+		return Skill{}, fmt.Errorf("skill %q is bundled with plugin %q and read-only: %w", resolved.LoadName, resolved.Source, errReadOnly)
 	}
 	return resolved.Skill, nil
 }
@@ -352,15 +352,15 @@ func (s *Store) resolveManagedSkill(name string) (Skill, error) {
 func confineSupportPath(dir, filePath string) (string, error) {
 	clean := filepath.Clean(strings.TrimSpace(filePath))
 	if strings.ContainsRune(clean, 0) {
-		return "", fmt.Errorf("file_path must stay inside the skill directory")
+		return "", errPathInside
 	}
 	if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
-		return "", fmt.Errorf("file_path must stay inside the skill directory")
+		return "", errPathInside
 	}
 	parts := strings.Split(clean, string(filepath.Separator))
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" ||
 		parts[0] == "." || parts[0] == ".." || parts[1] == "." || parts[1] == ".." {
-		return "", fmt.Errorf("file_path must name a file directly under references, templates, scripts, or assets")
+		return "", errPathScope
 	}
 	allowed := false
 	for _, sub := range supportingDirs {
@@ -370,10 +370,10 @@ func confineSupportPath(dir, filePath string) (string, error) {
 		}
 	}
 	if !allowed {
-		return "", fmt.Errorf("file_path must name a file directly under references, templates, scripts, or assets")
+		return "", errPathScope
 	}
 	if strings.HasPrefix(parts[1], ".") {
-		return "", fmt.Errorf("file_path must not name a hidden file")
+		return "", errPathHidden
 	}
 	// Walk existing components, refusing symlinks so a planted link can
 	// never redirect a write outside the skill directory.
@@ -382,10 +382,10 @@ func confineSupportPath(dir, filePath string) (string, error) {
 		next := filepath.Join(current, part)
 		if info, err := os.Lstat(next); err == nil {
 			if info.Mode()&os.ModeSymlink != 0 {
-				return "", fmt.Errorf("file_path must stay inside the skill directory")
+				return "", errPathInside
 			}
 		} else if !os.IsNotExist(err) {
-			return "", fmt.Errorf("skill storage is unavailable")
+			return "", errStoreDown
 		} else {
 			break
 		}
@@ -393,7 +393,7 @@ func confineSupportPath(dir, filePath string) (string, error) {
 	}
 	base, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", fmt.Errorf("skill storage is unavailable")
+		return "", errStoreDown
 	}
 	return filepath.Join(base, clean), nil
 }
@@ -408,29 +408,29 @@ func (s *Store) CreateFile(name, filePath, content string) (Skill, error) {
 		return Skill{}, err
 	}
 	if strings.TrimSpace(content) == "" {
-		return Skill{}, fmt.Errorf("content is required")
+		return Skill{}, errContentReq
 	}
 	if strings.ContainsRune(content, 0) {
-		return Skill{}, fmt.Errorf("content must be text")
+		return Skill{}, errContentText
 	}
 	if len(content) > maxSkillFileBytes {
-		return Skill{}, fmt.Errorf("content exceeds the 1 MiB file limit")
+		return Skill{}, errContentLimit
 	}
 	abs, err := confineSupportPath(skill.Dir, filePath)
 	if err != nil {
 		return Skill{}, err
 	}
 	if _, err := os.Lstat(abs); err == nil {
-		return Skill{}, fmt.Errorf("file %q already exists in skill %q (update it instead)", filepath.ToSlash(filepath.Clean(filePath)), skill.LoadName)
+		return Skill{}, fmt.Errorf("file %q already exists in skill %q (update it instead): %w", filepath.ToSlash(filepath.Clean(filePath)), skill.LoadName, errFileExists)
 	}
 	if len(supportingFiles(skill.Dir)) >= maxSupportingFiles {
-		return Skill{}, fmt.Errorf("skill %q already lists %d supporting files", skill.LoadName, maxSupportingFiles)
+		return Skill{}, fmt.Errorf("skill %q already lists %d supporting files: %w", skill.LoadName, maxSupportingFiles, errFileLimit)
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	if err := os.WriteFile(abs, []byte(content), 0600); err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	return skill, nil
 }
@@ -445,7 +445,7 @@ func (s *Store) UpdateFile(name, filePath, oldText, newContent string) (Skill, e
 		return Skill{}, err
 	}
 	if strings.TrimSpace(oldText) == "" {
-		return Skill{}, fmt.Errorf("old_text is required: the exact unique substring to replace")
+		return Skill{}, errOldText
 	}
 	abs, err := confineSupportPath(skill.Dir, filePath)
 	if err != nil {
@@ -454,30 +454,30 @@ func (s *Store) UpdateFile(name, filePath, oldText, newContent string) (Skill, e
 	info, err := os.Lstat(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return Skill{}, fmt.Errorf("file %q not found in skill %q", filepath.ToSlash(filepath.Clean(filePath)), skill.LoadName)
+			return Skill{}, fmt.Errorf("file %q not found in skill %q: %w", filepath.ToSlash(filepath.Clean(filePath)), skill.LoadName, errFileMissing)
 		}
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	if !info.Mode().IsRegular() {
-		return Skill{}, fmt.Errorf("file %q is not a regular file", filepath.ToSlash(filepath.Clean(filePath)))
+		return Skill{}, fmt.Errorf("file %q is not a regular file: %w", filepath.ToSlash(filepath.Clean(filePath)), errFileRegular)
 	}
 	raw, err := os.ReadFile(abs)
 	if err != nil || len(raw) > maxSkillFileBytes {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	content := string(raw)
 	if strings.Count(content, oldText) != 1 {
-		return Skill{}, fmt.Errorf("old_text must match exactly once in %q", filepath.ToSlash(filepath.Clean(filePath)))
+		return Skill{}, fmt.Errorf("old_text must match exactly once in %q: %w", filepath.ToSlash(filepath.Clean(filePath)), errOldTextOnce)
 	}
 	updated := strings.Replace(content, oldText, newContent, 1)
 	if strings.ContainsRune(updated, 0) {
-		return Skill{}, fmt.Errorf("content must be text")
+		return Skill{}, errContentText
 	}
 	if len(updated) > maxSkillFileBytes {
-		return Skill{}, fmt.Errorf("content exceeds the 1 MiB file limit")
+		return Skill{}, errContentLimit
 	}
 	if err := os.WriteFile(abs, []byte(updated), info.Mode().Perm()); err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	return skill, nil
 }
@@ -494,20 +494,20 @@ func (s *Store) RemoveFile(name, filePath string) (Skill, error) {
 		return Skill{}, err
 	}
 	if abs == skill.File {
-		return Skill{}, fmt.Errorf("skill %q itself is not removable here", skill.LoadName)
+		return Skill{}, fmt.Errorf("skill %q itself is not removable here: %w", skill.LoadName, errNotRemovable)
 	}
 	info, err := os.Lstat(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return Skill{}, fmt.Errorf("file %q not found in skill %q", filepath.ToSlash(filepath.Clean(filePath)), skill.LoadName)
+			return Skill{}, fmt.Errorf("file %q not found in skill %q: %w", filepath.ToSlash(filepath.Clean(filePath)), skill.LoadName, errFileMissing)
 		}
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	if !info.Mode().IsRegular() {
-		return Skill{}, fmt.Errorf("file %q is not a regular file", filepath.ToSlash(filepath.Clean(filePath)))
+		return Skill{}, fmt.Errorf("file %q is not a regular file: %w", filepath.ToSlash(filepath.Clean(filePath)), errFileRegular)
 	}
 	if err := os.Remove(abs); err != nil {
-		return Skill{}, fmt.Errorf("skill storage is unavailable")
+		return Skill{}, errStoreDown
 	}
 	return skill, nil
 }

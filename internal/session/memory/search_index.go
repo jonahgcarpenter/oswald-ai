@@ -57,7 +57,7 @@ func (s *ProfileStore) lineageSubtree(ctx context.Context, owner, live string) (
 
 func (s *ProfileStore) HidesLive(ctx context.Context, owner, live, id string) (bool, error) {
 	if owner != s.profile {
-		return false, errors.New("invalid profile search scope")
+		return false, errSearchScope
 	}
 	if strings.TrimSpace(live) == "" {
 		return false, nil
@@ -155,7 +155,7 @@ func (s *ProfileStore) sessionSummary(ctx context.Context, owner, id string) (*S
 
 func (s *ProfileStore) SharesLineage(ctx context.Context, owner, left, right string) (bool, error) {
 	if owner != s.profile {
-		return false, errors.New("invalid profile search scope")
+		return false, errSearchScope
 	}
 	leftRoot, err := s.lineageRoot(ctx, owner, left)
 	if err != nil || leftRoot == "" {

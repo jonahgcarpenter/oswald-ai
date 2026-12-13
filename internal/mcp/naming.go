@@ -55,7 +55,7 @@ func splitToolName(name string) (string, string, bool) {
 
 func qualifiedBridgeNameLength(server, remote string) error {
 	if len(bridgeToolName(server, remote)) > maxProviderIdentifierBytes {
-		return fmt.Errorf("qualified tool name exceeds %d bytes", maxProviderIdentifierBytes)
+		return fmt.Errorf("qualified tool name exceeds %d bytes: %w", maxProviderIdentifierBytes, errNameTooLong)
 	}
 	return nil
 }

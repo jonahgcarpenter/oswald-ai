@@ -72,10 +72,10 @@ func New(log *config.Logger) *Registry {
 func (r *Registry) DisableBuiltin(name string) error {
 	_, ok := r.definitions[name]
 	if !ok {
-		return fmt.Errorf("cannot disable builtin %q: no tool definition registered with that name", name)
+		return fmt.Errorf("cannot disable builtin %q: no tool definition registered with that name: %w", name, errNoDefinition)
 	}
 	if _, ok := r.handlers[name]; ok {
-		return fmt.Errorf("cannot disable builtin %q after registering its handler", name)
+		return fmt.Errorf("cannot disable builtin %q after registering its handler: %w", name, errDisableAfter)
 	}
 	r.disabled[name] = true
 	r.log.Debug("tool.registry.builtin_disabled", "disabled builtin tool", config.F("tool_name", name))
@@ -85,10 +85,10 @@ func (r *Registry) DisableBuiltin(name string) error {
 // RegisterDefinition adds a model-facing builtin definition before handler registration.
 func (r *Registry) RegisterDefinition(def llm.ToolDefinition) error {
 	if strings.TrimSpace(def.Name) == "" || strings.TrimSpace(def.Description) == "" || def.Parameters.Type != "object" || def.Parameters.Properties == nil {
-		return fmt.Errorf("invalid tool definition: name, description, and object parameters with properties are required")
+		return errNoDefinition
 	}
 	if _, exists := r.definitions[def.Name]; exists {
-		return fmt.Errorf("tool definition %q already registered", def.Name)
+		return fmt.Errorf("tool definition %q already registered: %w", def.Name, errDupDefinition)
 	}
 	r.definitions[def.Name] = def
 	r.log.Debug("tool.registry.definition_registered", "registered tool definition", config.F("tool_name", def.Name))
@@ -100,7 +100,7 @@ func (r *Registry) RegisterDefinition(def llm.ToolDefinition) error {
 // typos and orphaned handlers early at startup.
 func (r *Registry) RegisterHandler(name string, policy governance.ToolPolicy, handler Handler) error {
 	if _, ok := r.definitions[name]; !ok {
-		return fmt.Errorf("cannot register handler for %q: no tool definition registered with that name", name)
+		return fmt.Errorf("cannot register handler for %q: no tool definition registered with that name: %w", name, errNoDefinition)
 	}
 	if err := policy.Validate(); err != nil {
 		return fmt.Errorf("invalid policy for tool %q: %w", name, err)
@@ -211,9 +211,9 @@ func (r *Registry) Policy(name string) (governance.ToolPolicy, bool) {
 
 func (r *Registry) unknownToolError(name string) error {
 	if prefix, ok := toolPrefix(name); ok {
-		return fmt.Errorf("no handler registered for tool %q; available tools in prefix %q: %s", name, prefix, strings.Join(r.handlerNamesWithPrefix(prefix), ", "))
+		return fmt.Errorf("no handler registered for tool %q; available tools in prefix %q: %s: %w", name, prefix, strings.Join(r.handlerNamesWithPrefix(prefix), ", "), errNoHandler)
 	}
-	return fmt.Errorf("no handler registered for tool %q; available tools: %s", name, strings.Join(r.handlerNames(), ", "))
+	return fmt.Errorf("no handler registered for tool %q; available tools: %s: %w", name, strings.Join(r.handlerNames(), ", "), errNoHandler)
 }
 
 func toolPrefix(name string) (string, bool) {

@@ -84,12 +84,12 @@ func repairStateFile(path, profile, artifact string) {
 
 func NewProfileStore(ctx context.Context, root, profile string, log *config.Logger) (*ProfileStore, error) {
 	if profile != "default" && !config.ValidProfileName(profile) {
-		return nil, errors.New("invalid profile store owner")
+		return nil, errStoreOwner
 	}
 	repairStateDir(root, profile)
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("profile state directory is not private")
+		return nil, errStorePrivate
 	}
 	repairStateFile(filepath.Join(root, "state.db"), profile, "state_db")
 	repairStateFile(filepath.Join(root, "state.db-wal"), profile, "state_db_wal")
@@ -106,7 +106,7 @@ func NewProfileStore(ctx context.Context, root, profile string, log *config.Logg
 	}
 	if incompatible != 0 {
 		db.Close()
-		return nil, errors.New("profile database ownership mismatch")
+		return nil, errStoreOwnership
 	}
 	return &ProfileStore{db: db, profile: profile, log: log, now: time.Now, cache: imagecache.NewProfileCache(root, profile)}, nil
 }
@@ -150,11 +150,11 @@ func (s *ProfileStore) measure(event string, started time.Time, err *error) {
 
 func (s *ProfileStore) scope(owner, key string) (string, error) {
 	if owner != s.profile || strings.TrimSpace(key) != key || key == "" || len(key) > 1024 {
-		return "", errors.New("invalid profile session scope")
+		return "", errSessionScopeBare
 	}
 	source, _, ok := strings.Cut(key, ":")
 	if !ok || (source != "discord" && source != "imessage" && source != "cron") {
-		return "", errors.New("invalid profile session source")
+		return "", errSessionSource
 	}
 	return source, nil
 }

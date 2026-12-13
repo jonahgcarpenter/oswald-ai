@@ -11,7 +11,7 @@ import (
 // work context and takes precedence over the work's resulting cancellation error.
 func Run(ctx context.Context, lease time.Duration, renew func(context.Context) error, work func(context.Context) error) error {
 	if lease <= 0 {
-		return fmt.Errorf("lease heartbeat requires a positive duration")
+		return errHeartbeatDuration
 	}
 	workCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

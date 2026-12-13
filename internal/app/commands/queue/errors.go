@@ -3,12 +3,12 @@ package queue
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
-func errUnavailable() error { return fmt.Errorf("queue command is unavailable") }
+var errUnavailable = config.NewCodedError("app_queue_unavailable", "queue command is unavailable")
 
 func queueReason(err error) string {
 	switch {

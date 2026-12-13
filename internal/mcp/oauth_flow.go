@@ -71,7 +71,7 @@ func RunBrowserFlow(ctx context.Context, store *tokenStore, oauth *OAuthConfig, 
 			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("OAuth authorization failed")
+	return nil, errAuthFailed
 }
 
 func browserAttempt(ctx context.Context, store *tokenStore, oauth *OAuthConfig, meta *serverMetadata, mcpURL string, opts FlowOptions, timeout time.Duration, forceDCR bool) (*TokenSet, bool, error) {
@@ -194,21 +194,21 @@ func callbackHandler(calls chan<- callbackResult, state, issuer string) http.Han
 			_, _ = io.WriteString(w, page)
 		}
 		if errText := query.Get("error"); errText != "" {
-			fail(fmt.Errorf("authorization server refused: %s", errText), "Authorization failed. You can close this tab.")
+			fail(fmt.Errorf("authorization server refused: %s: %w", errText, errServerRefused), "Authorization failed. You can close this tab.")
 			return
 		}
 		if query.Get("state") != state {
-			fail(fmt.Errorf("authorization state mismatch"), "Authorization failed state check. You can close this tab.")
+			fail(errStateMismatch, "Authorization failed state check. You can close this tab.")
 			return
 		}
 		if iss := query.Get("iss"); iss != "" && !issuerMatches(iss, issuer) {
 			if ok, _ := tolerateOriginIssuer(iss, issuer); !ok {
-				fail(fmt.Errorf("authorization issuer mismatch"), "Authorization failed issuer check. You can close this tab.")
+				fail(errIssuerMismatch, "Authorization failed issuer check. You can close this tab.")
 				return
 			}
 		}
 		if query.Get("code") == "" {
-			fail(fmt.Errorf("authorization response has no code"), "Authorization failed. You can close this tab.")
+			fail(errNoCode, "Authorization failed. You can close this tab.")
 			return
 		}
 		select {
@@ -239,7 +239,7 @@ func waitForCode(ctx context.Context, calls <-chan callbackResult, state string,
 		}()
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("OAuth authorization timed out")
+			return "", errAuthTimeout
 		case res := <-calls:
 			return res.code, res.err
 		case line := <-pasted:
@@ -248,19 +248,19 @@ func waitForCode(ctx context.Context, calls <-chan callbackResult, state string,
 	}
 	select {
 	case <-ctx.Done():
-		return "", fmt.Errorf("OAuth authorization timed out")
+		return "", errAuthTimeout
 	case res := <-calls:
 		return res.code, res.err
 	}
 }
 
-// errAuthSkipped reports an operator-cancelled authorization run.
-var errAuthSkipped = fmt.Errorf("OAuth authorization skipped")
+// errAuthSkipped reports an operator-cancelled authorization run (defined in
+// dynamic_errors.go with a fixed error code).
 
 func parsePastedCode(line, state string) (string, error) {
 	line = strings.TrimSpace(line)
 	if line == "" {
-		return "", fmt.Errorf("no authorization response pasted")
+		return "", errNoResponse
 	}
 	switch strings.ToLower(line) {
 	case "skip", "quit", "exit", "cancel":
@@ -269,17 +269,17 @@ func parsePastedCode(line, state string) (string, error) {
 	if strings.Contains(line, "://") {
 		parsed, err := url.Parse(line)
 		if err != nil {
-			return "", fmt.Errorf("pasted redirect URL is invalid")
+			return "", errRedirectInvalid
 		}
 		query := parsed.Query()
 		if errText := query.Get("error"); errText != "" {
-			return "", fmt.Errorf("authorization server refused: %s", errText)
+			return "", fmt.Errorf("authorization server refused: %s: %w", errText, errServerRefused)
 		}
 		if query.Get("state") != "" && query.Get("state") != state {
-			return "", fmt.Errorf("authorization state mismatch")
+			return "", errStateMismatch
 		}
 		if query.Get("code") == "" {
-			return "", fmt.Errorf("pasted redirect has no code")
+			return "", errRedirectNoCode
 		}
 		return query.Get("code"), nil
 	}
@@ -352,7 +352,7 @@ type deviceAuthorizationResponse struct {
 // the verification URI and user code, then polls until the operator approves.
 func RunDeviceFlow(ctx context.Context, store *tokenStore, oauth *OAuthConfig, meta *serverMetadata, mcpURL string, opts FlowOptions) (*TokenSet, error) {
 	if strings.TrimSpace(meta.DeviceAuthorizationEndpoint) == "" {
-		return nil, fmt.Errorf("server does not advertise a device authorization endpoint")
+		return nil, errNoDeviceEndpoint
 	}
 	httpClient := oauthHTTPClient(opts.HTTP)
 	// Automatic scope selection, as in browserAttempt: the effective scope
@@ -392,7 +392,7 @@ func RunDeviceFlow(ctx context.Context, store *tokenStore, oauth *OAuthConfig, m
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, fmt.Errorf("request device authorization: unexpected status")
+		return nil, errDeviceUnexpected
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxMetadataBytes+1))
 	if err != nil {
@@ -400,7 +400,7 @@ func RunDeviceFlow(ctx context.Context, store *tokenStore, oauth *OAuthConfig, m
 	}
 	var device deviceAuthorizationResponse
 	if err := json.Unmarshal(data, &device); err != nil || device.DeviceCode == "" || device.UserCode == "" || device.VerificationURI == "" {
-		return nil, fmt.Errorf("device authorization response is invalid")
+		return nil, errDeviceRespInvalid
 	}
 	uri := device.VerificationURI
 	if device.CompleteURI != "" {
@@ -422,7 +422,7 @@ func RunDeviceFlow(ctx context.Context, store *tokenStore, oauth *OAuthConfig, m
 	cfg := oauth2Config(client, meta, eff)
 	for {
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("device authorization expired")
+			return nil, errDeviceExpired
 		}
 		select {
 		case <-ctx.Done():
@@ -484,7 +484,7 @@ func pollDeviceToken(ctx context.Context, cfg *oauth2.Config, httpClient *http.C
 		Scope        string `json:"scope"`
 	}
 	if err := json.Unmarshal(data, &success); err != nil || success.AccessToken == "" {
-		return nil, fmt.Errorf("device token response is invalid")
+		return nil, errTokenRespInvalid
 	}
 	token := &oauth2.Token{AccessToken: success.AccessToken, TokenType: success.TokenType, RefreshToken: success.RefreshToken}
 	if success.ExpiresIn > 0 {
@@ -556,7 +556,7 @@ func refreshOAuthToken(ctx context.Context, store *tokenStore, meta *serverMetad
 		return nil, err
 	}
 	if !ok || current.RefreshToken == "" || !issuerMatches(current.Issuer, meta.Issuer) {
-		return nil, fmt.Errorf("no refresh token available")
+		return nil, errNoRefreshToken
 	}
 	if expectedRefresh != "" && current.RefreshToken != expectedRefresh {
 		if current.Expiry.IsZero() || time.Now().Add(time.Minute).Before(current.Expiry) {
@@ -599,12 +599,12 @@ func refreshOAuthToken(ctx context.Context, store *tokenStore, meta *serverMetad
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("refresh OAuth token: request failed")
+		return nil, errRefreshFailed
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxMetadataBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("refresh OAuth token: unreadable response")
+		return nil, errRefreshUnreadable
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, &refreshError{status: response.StatusCode, body: data}
@@ -617,7 +617,7 @@ func refreshOAuthToken(ctx context.Context, store *tokenStore, meta *serverMetad
 		Scope        string `json:"scope"`
 	}
 	if err := json.Unmarshal(data, &success); err != nil || success.AccessToken == "" {
-		return nil, fmt.Errorf("refresh OAuth token: response is invalid")
+		return nil, errRefreshInvalid
 	}
 	refreshed := &TokenSet{AccessToken: success.AccessToken, Issuer: meta.Issuer, ClientID: client.ClientID}
 	if success.TokenType != "" {

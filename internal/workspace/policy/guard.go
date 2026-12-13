@@ -6,7 +6,7 @@
 package policy
 
 import (
-	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -69,13 +69,13 @@ func RefuseDetachableForeground(command string) error {
 	}
 	live := StripInert(command)
 	if detachLeader.MatchString(live) {
-		return errors.New("background detachment is not allowed on foreground calls; rerun with background=true and poll with process_manage")
+		return errDetachForeground
 	}
 	if trailingAmp.MatchString(live) || middleAmp.MatchString(live) {
-		return errors.New("shell backgrounding (&) is not allowed; rerun with background=true and poll with process_manage")
+		return errDetachBackground
 	}
 	if serverBin.MatchString(live) || serverSingle.MatchString(live) || httpServer.MatchString(live) {
-		return errors.New("long-lived servers must run with background=true and a separate health check via process_manage")
+		return errLongLivedServer
 	}
 	return nil
 }
@@ -83,18 +83,18 @@ func RefuseDetachableForeground(command string) error {
 // ValidateWorkdirString enforces the unicode allowlist for workdir inputs.
 func ValidateWorkdirString(raw string) error {
 	if strings.ContainsAny(raw, "\x00\n\r") {
-		return errors.New("working directory contains blocked characters")
+		return errWorkdirBlocked
 	}
 	for _, r := range raw {
 		if r < 0x20 || r == 0x7f {
-			return errors.New("working directory contains blocked characters")
+			return errWorkdirBlocked
 		}
 	}
 	if !allowedWorkdir.MatchString(raw) {
-		return errors.New("working directory contains blocked characters")
+		return errWorkdirBlocked
 	}
 	if strings.Contains(raw, "$(") || strings.Contains(raw, "`") {
-		return errors.New("working directory contains blocked characters")
+		return errWorkdirBlocked
 	}
 	return nil
 }
@@ -117,7 +117,7 @@ func ScanLifecycle(command, cwd string) error {
 	live := StripInert(command)
 	for _, p := range gatewayLifecycle {
 		if p.re.MatchString(live) {
-			return errors.New("blocked: service lifecycle targeting the agent gateway (" + p.reason + ")")
+			return fmt.Errorf("blocked: service lifecycle targeting the agent gateway (%s): %w", p.reason, errLifecycleGateway)
 		}
 	}
 	for _, token := range strings.Fields(live) {
@@ -136,15 +136,15 @@ func ScanLifecycle(command, cwd string) error {
 		}
 		body, err := readScriptHead(abs)
 		if err != nil {
-			return errors.New("blocked: referenced script cannot be scanned")
+			return errScriptUnscannable
 		}
 		for _, p := range gatewayLifecycle {
 			if p.re.MatchString(body) {
-				return errors.New("blocked: referenced script targets the agent gateway (" + p.reason + ")")
+				return fmt.Errorf("blocked: referenced script targets the agent gateway (%s): %w", p.reason, errScriptGateway)
 			}
 		}
 		if _, blocked := ScanEnvRetarget(body, true); blocked {
-			return errors.New("blocked: referenced script overrides the OSWALD_* profile scope")
+			return errScriptScope
 		}
 	}
 	return nil
@@ -157,15 +157,15 @@ func readScriptHead(abs string) (string, error) {
 		return "", nil
 	}
 	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
-		return "", errors.New("unscannable")
+		return "", errScanUnscannable
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
-		return "", errors.New("unscannable")
+		return "", errScanUnscannable
 	}
 	for _, b := range data {
 		if b == 0 {
-			return "", errors.New("unscannable")
+			return "", errScanUnscannable
 		}
 	}
 	return string(data), nil
@@ -182,7 +182,7 @@ func BlockSelfRepo(command, cwd string) error {
 		if strings.Contains(live, m) {
 			// Only blocks when the workdir is inside a git checkout.
 			if _, err := os.Stat(filepath.Join(cwd, ".git")); err == nil {
-				return errors.New("blocked: git mutation of the live checkout")
+				return errGitMutation
 			}
 		}
 	}

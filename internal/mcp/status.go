@@ -38,7 +38,7 @@ func RemoveServerTokens(profileRoot, server string) (bool, error) {
 	}
 	root, err := filepath.Abs(profileRoot)
 	if err != nil {
-		return false, errors.New("invalid configuration root")
+		return false, errConfigRoot
 	}
 	dir := serverDirForRoot(root, server)
 	info, err := os.Lstat(dir)
@@ -46,13 +46,13 @@ func RemoveServerTokens(profileRoot, server string) (bool, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}
-		return false, errors.New("token store is unavailable")
+		return false, errTokenStoreDown
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return false, errors.New("token store is unavailable")
+		return false, errTokenStoreDown
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		return false, errors.New("token store is unavailable")
+		return false, errTokenStoreDown
 	}
 	return true, nil
 }

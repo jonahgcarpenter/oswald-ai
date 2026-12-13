@@ -161,38 +161,38 @@ func RedactSecrets(s string) string {
 func ValidateNavigateURL(raw string, allowPrivate, allowInsecure bool) (string, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || len(trimmed) > maxURLBytes {
-		return "", fmt.Errorf("invalid URL")
+		return "", errInvalidURL
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || !parsed.IsAbs() || parsed.Host == "" || parsed.User != nil {
-		return "", fmt.Errorf("invalid URL")
+		return "", errInvalidURL
 	}
 	if hasSecretParam(parsed.RawQuery) {
-		return "", fmt.Errorf("URL is blocked")
+		return "", errBlocked
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return "", fmt.Errorf("unsupported URL scheme")
+		return "", errScheme
 	}
 	if scheme == "http" && !allowInsecure {
-		return "", fmt.Errorf("http URLs are blocked (set tools.browser.allow_insecure_urls to allow)")
+		return "", errHTTPBlocked
 	}
 	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
 	if host == "" {
-		return "", fmt.Errorf("invalid URL")
+		return "", errInvalidURL
 	}
 	if cloudMetadataHosts[host] || cloudMetadataHosts[strings.TrimSuffix(parsed.Host, ".")] {
-		return "", fmt.Errorf("URL is blocked")
+		return "", errBlocked
 	}
 	if !allowPrivate {
 		if blocked, reason := isPrivateDestination(host); blocked {
-			return "", fmt.Errorf("URL is blocked (%s)", reason)
+			return "", fmt.Errorf("URL is blocked (%s): %w", reason, errBlockedDetail)
 		}
 	}
 	parsed.Fragment = ""
 	canonical := parsed.String()
 	if len(canonical) > maxURLBytes {
-		return "", fmt.Errorf("invalid URL")
+		return "", errInvalidURL
 	}
 	return canonical, nil
 }
@@ -209,29 +209,29 @@ func CheckFinalURL(raw string, allowPrivate, allowInsecure bool) error {
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil || !parsed.IsAbs() || parsed.Host == "" {
-		return fmt.Errorf("navigation landed on an invalid URL")
+		return errPageInvalid
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	switch scheme {
 	case "https":
 	case "http":
 		if !allowInsecure {
-			return fmt.Errorf("navigation landed on an http URL (set tools.browser.allow_insecure_urls to allow)")
+			return errPageHTTP
 		}
 	default:
-		return fmt.Errorf("navigation landed on an unsupported page (scheme %s)", shortToken(scheme))
+		return fmt.Errorf("navigation landed on an unsupported page (scheme %s): %w", shortToken(scheme), errPageScheme)
 	}
 	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
 	if cloudMetadataHosts[host] {
-		return fmt.Errorf("navigation landed on a blocked metadata destination (%s)", host)
+		return fmt.Errorf("navigation landed on a blocked metadata destination (%s): %w", host, errMetaBlocked)
 	}
 	if !allowPrivate {
 		if blocked, reason := isPrivateDestination(host); blocked {
-			return fmt.Errorf("navigation landed on a blocked %s destination (%s)", reason, host)
+			return fmt.Errorf("navigation landed on a blocked %s destination (%s): %w", reason, host, errPageBlocked)
 		}
 	}
 	if hasSecretParam(parsed.RawQuery) {
-		return fmt.Errorf("navigation landed on a URL with a secret parameter")
+		return errSecretParam
 	}
 	return nil
 }

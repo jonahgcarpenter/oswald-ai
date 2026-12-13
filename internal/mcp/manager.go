@@ -109,7 +109,7 @@ func (m *Manager) ToolSpecs(ctx context.Context, userID string) []ToolSpec {
 // ServerToolSpecs returns tools for a single visible server, connecting lazily.
 func (m *Manager) ServerToolSpecs(ctx context.Context, userID, name string) ([]ToolSpec, ServerInfo, error) {
 	if isReservedServerName(name) {
-		return nil, ServerInfo{}, fmt.Errorf("MCP server name %q is reserved", name)
+		return nil, ServerInfo{}, fmt.Errorf("MCP server name %q is reserved: %w", name, errNameConflict)
 	}
 	cfg, ok, err := m.resolveConfig(ctx, userID, name)
 	if err != nil {
@@ -118,7 +118,7 @@ func (m *Manager) ServerToolSpecs(ctx context.Context, userID, name string) ([]T
 	}
 	if !ok {
 		m.requestLog(ctx).Debug("mcp.server_config.not_found", "MCP server is not configured", config.F("status", "rejected"))
-		return nil, ServerInfo{}, fmt.Errorf("no configured MCP server named %q", name)
+		return nil, ServerInfo{}, fmt.Errorf("no configured MCP server named %q: %w", name, errServerUnknown)
 	}
 	info := ServerInfo{Name: cfg.Name, Scope: cfg.Scope, OwnerUserID: cfg.OwnerUserID, Status: serverStatusNotConnected}
 	if !cfg.Enabled {
@@ -140,7 +140,7 @@ func (m *Manager) ServerToolSpecs(ctx context.Context, userID, name string) ([]T
 func (m *Manager) Execute(ctx context.Context, userID string, toolName string, args map[string]interface{}) (ExecutionResult, error) {
 	serverName, remoteName, ok := splitToolName(toolName)
 	if !ok {
-		return ExecutionResult{}, fmt.Errorf("invalid MCP tool name %q", toolName)
+		return ExecutionResult{}, fmt.Errorf("invalid MCP tool name %q: %w", toolName, errToolNameInvalid)
 	}
 	tols, _, err := m.ServerToolSpecs(ctx, userID, serverName)
 	if err != nil {
@@ -152,7 +152,7 @@ func (m *Manager) Execute(ctx context.Context, userID string, toolName string, a
 			return ExecutionResult{Result: result, ServerID: tool.ServerID, ServerName: tool.Server, Scope: tool.Scope, OwnerUserID: tool.OwnerUserID, ToolName: tool.Name, RemoteToolName: tool.RemoteName}, err
 		}
 	}
-	return ExecutionResult{}, fmt.Errorf("MCP tool %q is not available", toolName)
+	return ExecutionResult{}, fmt.Errorf("MCP tool %q is not available: %w", toolName, errToolDown)
 }
 
 // Close shuts down connected MCP sessions.
@@ -201,7 +201,7 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 	closed := m.closed
 	m.mu.Unlock()
 	if closed {
-		return nil, errors.New("MCP manager is closed")
+		return nil, errManagerClosed
 	}
 	if srv != nil && srv.reason == "" {
 		return srv, nil
@@ -245,7 +245,7 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 			return nil, err
 		}
 		if !ok || current.ID != cfg.ID {
-			return nil, fmt.Errorf("MCP server ownership changed before connecting")
+			return nil, errOwnerChanged
 		}
 		cfg = current
 	}
@@ -265,7 +265,7 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 		case TransportSSE:
 			session, closeFn, err = connectSSE(ctx, cfg)
 		default:
-			err = fmt.Errorf("MCP transport %q is not implemented", cfg.Transport)
+			err = fmt.Errorf("MCP transport %q is not implemented: %w", cfg.Transport, errTransportImpl)
 		}
 	}
 	if err != nil {
@@ -284,7 +284,7 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 	if m.closed || m.generation != generation {
 		m.mu.Unlock()
 		m.closeSession(closeFn)
-		return nil, fmt.Errorf("MCP server ownership changed while connecting")
+		return nil, errOwnerChanged
 	}
 	if old := m.sessions[key]; old != nil && old.close != nil {
 		m.closeSession(old.close)
@@ -383,7 +383,7 @@ func connectSSE(ctx context.Context, cfg ServerConfig) (*gomcp.ClientSession, fu
 func connectStdio(ctx context.Context, cfg ServerConfig, profileRoot string) (*gomcp.ClientSession, func() error, error) {
 	command := strings.TrimSpace(cfg.Command)
 	if command == "" {
-		return nil, nil, fmt.Errorf("MCP stdio server %q has no command", cfg.Name)
+		return nil, nil, fmt.Errorf("MCP stdio server %q has no command: %w", cfg.Name, errStdioNoCmd)
 	}
 	stdioArgs := cfg.Args
 	// A cached npx package spawns its binary directly instead of keeping an
@@ -520,11 +520,11 @@ func toolSpec(cfg ServerConfig, tool *gomcp.Tool, session *gomcp.ClientSession, 
 func safeMCPRequestError(err error) error {
 	switch {
 	case errors.Is(err, context.Canceled):
-		return fmt.Errorf("MCP request was canceled (category: canceled). Do not retry automatically")
+		return errReqCanceled
 	case errors.Is(err, context.DeadlineExceeded):
-		return fmt.Errorf("MCP request timed out (category: timeout). Retry once")
+		return errReqTimeout
 	default:
-		return fmt.Errorf("MCP request failed (category: transport). Retry once; if it fails again, check server availability")
+		return errReqFailed
 	}
 }
 

@@ -35,14 +35,14 @@ func (b *LocalBackend) VaultEval(ctx context.Context, profile, expression string
 func (b *LocalBackend) evalLocked(ctx context.Context, profile, expression string, enforceDenylist bool) (EvalData, error) {
 	trimmed := strings.TrimSpace(expression)
 	if trimmed == "" || len(trimmed) > 8000 || !utf8.ValidString(trimmed) {
-		return EvalData{}, fmt.Errorf("expression must contain 1 to 8000 valid characters")
+		return EvalData{}, errEvalChars
 	}
 	if blockedEvalLiteral(trimmed, b.opts.AllowPrivateURLs) {
-		return EvalData{}, fmt.Errorf("expression targets a blocked URL")
+		return EvalData{}, errEvalBlocked
 	}
 	if enforceDenylist && b.opts.RestrictEvaluate {
 		if reason := safety.SensitiveEvalReason(trimmed); reason != "" {
-			return EvalData{}, fmt.Errorf("expression uses a sensitive browser primitive (%s) blocked by restrict_evaluate; use browser_snapshot or browser_console without expression for normal inspection", reason)
+			return EvalData{}, fmt.Errorf("expression uses a sensitive browser primitive (%s) blocked by restrict_evaluate; use browser_snapshot or browser_console without expression for normal inspection: %w", reason, errEvalPrimitive)
 		}
 	}
 	sess, err := b.existing(profile)
@@ -74,7 +74,7 @@ func (b *LocalBackend) evalLocked(ctx context.Context, profile, expression strin
 			blankCtx, blankCancel := context.WithTimeout(context.Background(), 10*time.Second)
 			_ = pt.Blank(blankCtx)
 			blankCancel()
-			return EvalData{Withheld: true}, fmt.Errorf("evaluation landed on a blocked URL; result withheld")
+			return EvalData{Withheld: true}, errEvalWithheld
 		}
 	}
 	return EvalData{Result: safety.RedactSecrets(result)}, nil
@@ -151,19 +151,19 @@ func unquoteJSString(s string) (string, error) {
 			return out, nil
 		}
 	}
-	return s, fmt.Errorf("not a quoted string")
+	return s, errNotQuoted
 }
 
 func validateFillText(text string) error {
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return fmt.Errorf("text must be valid text")
+		return errTextInvalid
 	}
 	trimmed := text
 	if strings.TrimSpace(trimmed) == "" {
-		return fmt.Errorf("text must not be empty")
+		return errTextEmpty
 	}
 	if utf8.RuneCountInString(text) > 4000 {
-		return fmt.Errorf("text exceeds 4000 characters")
+		return errTextLong
 	}
 	return nil
 }

@@ -2,7 +2,6 @@ package clarify
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -59,17 +58,17 @@ func NewHandler() func(context.Context, map[string]interface{}) (governance.Resu
 	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
-			return governance.Result{}, fmt.Errorf("clarify requires an authenticated request")
+			return governance.Result{}, errAuthRequired
 		}
 		if !isInteractiveGateway(principal.Gateway) {
-			return governance.Result{}, fmt.Errorf("clarify requires an interactive transport with a user who can answer")
+			return governance.Result{}, errTransport
 		}
 		if err := ctx.Err(); err != nil {
 			return governance.Result{}, err
 		}
 		for key := range args {
 			if key != "questions" {
-				return governance.Result{}, fmt.Errorf("unsupported clarify argument")
+				return governance.Result{}, errBadArgument
 			}
 		}
 		questions, err := parseQuestions(args["questions"])
@@ -83,7 +82,7 @@ func NewHandler() func(context.Context, map[string]interface{}) (governance.Resu
 		}
 		notify := NotifierFromContext(ctx)
 		if notify == nil {
-			return governance.Result{}, fmt.Errorf("clarify requires an interactive transport with a user who can answer")
+			return governance.Result{}, errTransport
 		}
 		// The answer channel buffers the whole form so rapid replies arrive
 		// in order even when the handler has not reached the next question.
@@ -96,7 +95,7 @@ func NewHandler() func(context.Context, map[string]interface{}) (governance.Resu
 			Answer:     answer,
 		}
 		if !Request(pending) {
-			return governance.Result{}, fmt.Errorf("a clarify ask is already pending in this conversation; wait for the user's answer")
+			return governance.Result{}, errAlreadyPending
 		}
 		cleanup := func() {
 			if _, ok := Take(pending.Profile, pending.SessionKey); ok {

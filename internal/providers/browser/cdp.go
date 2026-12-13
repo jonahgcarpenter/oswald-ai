@@ -114,7 +114,7 @@ func (c *cdpConn) Call(ctx context.Context, method string, params interface{}) (
 		return nil, ctx.Err()
 	case resp := <-ch:
 		if resp.Error != nil {
-			return nil, fmt.Errorf("browser command %s failed: %s", method, resp.Error.Message)
+			return nil, fmt.Errorf("browser command %s failed: %s: %w", method, resp.Error.Message, errCommandFailed)
 		}
 		return resp.Result, nil
 	}
