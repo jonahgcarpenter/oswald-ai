@@ -420,11 +420,11 @@ func (r *ModelRouter) ResolveExplicit(provider, model string) (Target, error) {
 	view := r.snapshot()
 	endpoint, ok := view.Endpoints[provider]
 	if !ok {
-		return Target{}, fmt.Errorf("unknown model provider %q", provider)
+		return Target{}, fmt.Errorf("unknown model provider %q: %w", provider, errProviderUnknownFmt)
 	}
 	client, ok := r.clientFor(view, provider, endpoint)
 	if !ok {
-		return Target{}, fmt.Errorf("model provider %q is unavailable", provider)
+		return Target{}, fmt.Errorf("model provider %q is unavailable: %w", provider, errProviderDown)
 	}
 	return Target{
 		Model:          model,

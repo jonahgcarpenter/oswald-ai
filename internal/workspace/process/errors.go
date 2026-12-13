@@ -19,4 +19,5 @@ var (
 	errHandoffPurpose     = config.NewCodedError("process_handoff_purpose", "handoff requires a purpose sentence")
 	errHandoffCap         = config.NewCodedError("process_handoff_cap", "handoff cap reached for this request")
 	errNodeDir            = config.NewCodedError("process_node_dir", "node directory is unavailable")
+	errAmbiguousPrefix    = config.NewCodedError("process_ambiguous_prefix", "ambiguous session prefix")
 )

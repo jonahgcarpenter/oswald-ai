@@ -141,7 +141,7 @@ func ValidateInstallSubdir(subdir string) (string, error) {
 		return "", nil
 	}
 	if filepath.IsAbs(trimmed) || strings.Contains(trimmed, "..") || strings.ContainsRune(trimmed, 0) || len(trimmed) > 512 {
-		return "", fmt.Errorf("invalid plugin subdirectory")
+		return "", errSubdir
 	}
 	return filepath.Clean(trimmed), nil
 }
@@ -570,14 +570,14 @@ func copyPluginTree(src, dest string) error {
 			return os.MkdirAll(target, 0755)
 		}
 		if !entry.Type().IsRegular() {
-			return fmt.Errorf("plugin file is not a regular file")
+			return errFileRegular
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		if len(data) > 1024*1024 {
-			return fmt.Errorf("plugin file exceeds size limit")
+			return errFileLimit
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -619,9 +619,9 @@ func gitClone(ctx context.Context, url, dest string) error {
 	if output, err := cmd.CombinedOutput(); err != nil {
 		_ = output
 		if runCtx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("plugin fetch timed out")
+			return errFetchTimeout
 		}
-		return fmt.Errorf("plugin fetch failed")
+		return errFetchFailed
 	}
 	return nil
 }
@@ -642,20 +642,20 @@ func gitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
 		cmd.Env = gitEnv(tmp)
 		output, err := cmd.Output()
 		if err != nil {
-			return "", fmt.Errorf("plugin fetch failed")
+			return "", errFetchFailed
 		}
 		return strings.TrimSpace(string(output)), nil
 	}
 	if ref != "" {
 		if _, err := run("fetch", "origin", ref); err != nil {
-			return "", fmt.Errorf("plugin ref is unavailable")
+			return "", errRefUnavailable
 		}
 		if _, err := run("checkout", "--detach", ref); err != nil {
-			return "", fmt.Errorf("plugin ref is unavailable")
+			return "", errRefUnavailable
 		}
 		head, err := run("rev-parse", "HEAD")
 		if err != nil {
-			return "", fmt.Errorf("plugin fetch failed")
+			return "", errFetchFailed
 		}
 		if head != ref {
 			return "", errRefMismatch
@@ -664,10 +664,10 @@ func gitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
 	}
 	head, err := run("rev-parse", "HEAD")
 	if err != nil {
-		return "", fmt.Errorf("plugin fetch failed")
+		return "", errFetchFailed
 	}
 	if !fullSHARE.MatchString(head) {
-		return "", fmt.Errorf("plugin fetch failed")
+		return "", errFetchFailed
 	}
 	return head, nil
 }
@@ -686,11 +686,11 @@ func gitLsRemote(ctx context.Context, url string) (string, error) {
 	cmd.Env = gitEnv(tmp)
 	output, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("plugin fetch failed")
+		return "", errFetchFailed
 	}
 	fields := strings.Fields(string(output))
 	if len(fields) == 0 || !fullSHARE.MatchString(fields[0]) {
-		return "", fmt.Errorf("plugin fetch failed")
+		return "", errFetchFailed
 	}
 	return fields[0], nil
 }

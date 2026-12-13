@@ -197,7 +197,14 @@ func (b *Broker) complete(completed *work) {
 func safeRun(run func() error) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("broker operation panicked: %v", recovered)
+			// A panic is always a bug: unknown_error is the correct code.
+			// Preserve a recovered error's chain so its classification
+			// survives; non-error panics stay unclassified.
+			if recoveredErr, ok := recovered.(error); ok {
+				err = fmt.Errorf("broker operation panicked: %w", recoveredErr)
+			} else {
+				err = fmt.Errorf("broker operation panicked: %v", recovered)
+			}
 		}
 	}()
 	return run()

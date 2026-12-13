@@ -119,7 +119,7 @@ func mutateMCPServer(root, profile, name string, mustExist bool, mutate func(mcp
 		// first add would report success without persisting. Replace it with
 		// a mapping in place instead.
 		if mustExist {
-			return fmt.Errorf("unknown MCP server %q", name)
+			return fmt.Errorf("unknown MCP server %q: %w", name, errServerUnknown)
 		}
 		if existing := mappingManagedChild(node, "mcp_servers"); existing != nil {
 			*existing = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
@@ -132,10 +132,10 @@ func mutateMCPServer(root, profile, name string, mustExist bool, mutate func(mcp
 	}
 	child := mappingManagedChild(servers, name)
 	if mustExist && child == nil {
-		return fmt.Errorf("unknown MCP server %q", name)
+		return fmt.Errorf("unknown MCP server %q: %w", name, errServerUnknown)
 	}
 	if !mustExist && child != nil {
-		return fmt.Errorf("MCP server %q already exists", name)
+		return fmt.Errorf("MCP server %q already exists: %w", name, errServerExists)
 	}
 	var current mcpServerYAML
 	if child != nil {
@@ -270,7 +270,7 @@ func applyMCPServerSpec(base mcpServerYAML, spec MCPServerSpec) (mcpServerYAML, 
 			out.Auth = ""
 			out.OAuth = mcpOAuthYAML{}
 		default:
-			return mcpServerYAML{}, fmt.Errorf("auth must be oauth or none")
+			return mcpServerYAML{}, errAuthShape
 		}
 	}
 	if spec.ClearOAuth {

@@ -267,18 +267,18 @@ func readPending(path string) (PendingAuth, bool, error) {
 		return zero, false, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return zero, false, fmt.Errorf("provider file %s is not private", filepath.Base(path))
+		return zero, false, fmt.Errorf("provider file %s is not private: %w", filepath.Base(path), errFilePrivate)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(maxFileBytes)+1))
 	if err != nil {
 		return zero, false, err
 	}
 	if len(data) > maxFileBytes {
-		return zero, false, fmt.Errorf("provider file %s exceeds size limit", filepath.Base(path))
+		return zero, false, fmt.Errorf("provider file %s exceeds size limit: %w", filepath.Base(path), errFileLimit)
 	}
 	var value PendingAuth
 	if err := json.Unmarshal(data, &value); err != nil {
-		return zero, false, fmt.Errorf("provider file %s is invalid", filepath.Base(path))
+		return zero, false, fmt.Errorf("provider file %s is invalid: %w", filepath.Base(path), errFileInvalid)
 	}
 	return value, true, nil
 }
@@ -327,18 +327,18 @@ func readFile(path string) (TokenSet, bool, error) {
 		return zero, false, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return zero, false, fmt.Errorf("provider file %s is not private", filepath.Base(path))
+		return zero, false, fmt.Errorf("provider file %s is not private: %w", filepath.Base(path), errFilePrivate)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(maxFileBytes)+1))
 	if err != nil {
 		return zero, false, err
 	}
 	if len(data) > maxFileBytes {
-		return zero, false, fmt.Errorf("provider file %s exceeds size limit", filepath.Base(path))
+		return zero, false, fmt.Errorf("provider file %s exceeds size limit: %w", filepath.Base(path), errFileLimit)
 	}
 	var value TokenSet
 	if err := json.Unmarshal(data, &value); err != nil {
-		return zero, false, fmt.Errorf("provider file %s is invalid", filepath.Base(path))
+		return zero, false, fmt.Errorf("provider file %s is invalid: %w", filepath.Base(path), errFileInvalid)
 	}
 	return value, true, nil
 }

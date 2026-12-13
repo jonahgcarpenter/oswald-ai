@@ -155,7 +155,7 @@ func (m *Manager) RegisterTool(plugin, name, toolset string, def llm.ToolDefinit
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, fmt.Errorf("plugin manager is closed")
+		return nil, errManagerClosed
 	}
 	if _, exists := m.tools[name]; exists {
 		return nil, fmt.Errorf("plugin %q tried to re-register tool %q: %w", plugin, name, errReRegister)
@@ -189,7 +189,7 @@ func (m *Manager) RegisterHook(plugin, name string, fn HookFunc) (*Registration,
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, fmt.Errorf("plugin manager is closed")
+		return nil, errManagerClosed
 	}
 	m.hooks[name] = append(m.hooks[name], fn)
 	idx := len(m.hooks[name]) - 1
@@ -216,7 +216,7 @@ func (m *Manager) RegisterCommand(plugin, name, description string, handler func
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
-		return nil, fmt.Errorf("plugin manager is closed")
+		return nil, errManagerClosed
 	}
 	if builtins[name] || m.commands[name].Handler != nil {
 		return nil, fmt.Errorf("plugin %q tried to shadow command %q: %w", plugin, name, errShadowCmd)

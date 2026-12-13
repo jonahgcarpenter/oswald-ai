@@ -322,7 +322,7 @@ func (c *Client) runAsync(ctx context.Context, submitPath string, payload []byte
 		return nil, 0, err
 	}
 	if job.ID == "" || (job.Status != "pending" && job.Status != "processing") {
-		return nil, 0, fmt.Errorf("LLM gateway async submission returned invalid job state")
+		return nil, 0, errAsyncState
 	}
 
 	pollEndpoint := submitEndpoint + "/" + url.PathEscape(job.ID)
@@ -366,22 +366,22 @@ func (c *Client) runAsync(ctx context.Context, submitPath string, payload []byte
 			return nil, 0, err
 		}
 		if polled.ID != job.ID {
-			return nil, 0, fmt.Errorf("LLM gateway async poll returned mismatched job ID")
+			return nil, 0, errAsyncMismatch
 		}
 		switch polled.Status {
 		case "pending", "processing":
 			if pollResp.StatusCode != http.StatusAccepted {
-				return nil, 0, fmt.Errorf("LLM gateway async poll returned non-terminal status with HTTP %d", pollResp.StatusCode)
+				return nil, 0, fmt.Errorf("LLM gateway async poll returned non-terminal status with HTTP %d: %w", pollResp.StatusCode, errAsyncNonTerminal)
 			}
 			continue
 		case "completed":
 			if pollResp.StatusCode != http.StatusOK || len(polled.Result) == 0 || string(polled.Result) == "null" {
-				return nil, 0, fmt.Errorf("LLM gateway async job completed without a result")
+				return nil, 0, errAsyncNoResult
 			}
 			return polled.Result, polled.StatusCode, nil
 		case "failed":
 			if pollResp.StatusCode != http.StatusOK {
-				return nil, 0, fmt.Errorf("LLM gateway async job failed with invalid HTTP status")
+				return nil, 0, errAsyncBadStatus
 			}
 			statusCode := polled.StatusCode
 			if statusCode < 100 || statusCode > 599 {
@@ -389,7 +389,7 @@ func (c *Client) runAsync(ctx context.Context, submitPath string, payload []byte
 			}
 			return nil, 0, &asyncHTTPError{StatusCode: statusCode, Body: bodySnippet(polled.Error)}
 		default:
-			return nil, 0, fmt.Errorf("LLM gateway async poll returned unknown status")
+			return nil, 0, errAsyncUnknown
 		}
 	}
 }
@@ -435,12 +435,12 @@ func (c *Client) Embed(ctx context.Context, req llm.EmbedRequest) (_ *llm.EmbedR
 	}
 	measurementFromContext(ctx).usage = gatewayResp.Usage
 	if gatewayResp.Error != nil {
-		err := fmt.Errorf("LLM gateway embed response reported an error")
+		err := errEmbedReported
 		requestLog.Debug("provider.gateway.embed.response_error", "LLM gateway embedding response failure", config.F("phase", "response"), config.ErrorField(err))
 		return nil, err
 	}
 	if len(gatewayResp.Data) == 0 || len(gatewayResp.Data[0].Embedding) == 0 {
-		return nil, fmt.Errorf("LLM gateway embed response contained no embeddings")
+		return nil, errEmbedEmpty
 	}
 
 	embeddings := make([][]float64, 0, len(gatewayResp.Data))
@@ -479,7 +479,7 @@ func (c *Client) postSync(ctx context.Context, path string, payloadBytes []byte,
 		return nil, 0, fmt.Errorf("failed to read embedding response: %w", err)
 	}
 	if len(body) > 2<<20 {
-		return nil, resp.StatusCode, fmt.Errorf("embedding response oversize")
+		return nil, resp.StatusCode, errEmbedOversize
 	}
 	return body, resp.StatusCode, nil
 }
@@ -650,13 +650,13 @@ func (c *Client) decodeChatResponse(ctx context.Context, rawBody []byte, model s
 		m.usage = gatewayResp.Usage
 	}
 	if gatewayResp.Error != nil {
-		err := fmt.Errorf("LLM gateway chat response reported an error")
+		err := errChatReported
 		requestLog.Debug("provider.gateway.chat.response_error", "LLM gateway chat response failure", config.F("phase", "response"), config.ErrorField(err))
 		return nil, err
 	}
 	choice, ok := firstChoice(gatewayResp)
 	if !ok {
-		return nil, fmt.Errorf("LLM gateway chat response contained no choices")
+		return nil, errChatEmpty
 	}
 	msg := mapFromGatewayMessage(choice.Message)
 	if msg.Role == "" {
@@ -737,7 +737,7 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 			m.observeUsage(chunk.Usage)
 		}
 		if chunk.Error != nil {
-			err := fmt.Errorf("LLM gateway chat stream reported an error")
+			err := errChatStreamErr
 			requestLog.Debug("provider.gateway.chat.response_error", "LLM gateway chat stream response failure", config.F("phase", "response"), config.ErrorField(err))
 			return nil, err
 		}

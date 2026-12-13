@@ -177,11 +177,11 @@ func (c *Client) ListModels(ctx context.Context) ([]llm.ModelEntry, error) {
 		return nil, fmt.Errorf("codex models request failed: %w", err)
 	}
 	if len(body) > maxCodexBodyBytes {
-		return nil, fmt.Errorf("codex models response oversize")
+		return nil, errCodexOversize
 	}
 	var payload codexModelsResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, fmt.Errorf("codex models response malformed")
+		return nil, errCodexMalformed
 	}
 	entries := make([]llm.ModelEntry, 0, len(payload.Models))
 	for _, m := range payload.Models {
@@ -505,7 +505,7 @@ func (c *Client) doChat(ctx context.Context, tokens TokenSet, req llm.ChatReques
 
 	instructions, input := mapInput(req.Messages)
 	if len(input) == 0 {
-		err = fmt.Errorf("codex chat requires at least one input message")
+		err = errCodexNoInput
 		status, outcome = "error", "error"
 		return nil, err
 	}
@@ -546,7 +546,7 @@ func (c *Client) doChat(ctx context.Context, tokens TokenSet, req llm.ChatReques
 		httpErr := &llm.ChatHTTPError{StatusCode: resp.StatusCode}
 		requestLog.Debug("provider.gateway.chat.http_error", "LLM gateway chat HTTP failure", config.F("phase", "http"), config.ErrorField(httpErr))
 		if _, code := decodeCodexFailure(io.LimitReader(resp.Body, 2048)); code == "model_not_found" {
-			return nil, fmt.Errorf("codex model %q is not in the subscription catalog", strings.TrimSpace(req.Model))
+			return nil, fmt.Errorf("codex model %q is not in the subscription catalog: %w", strings.TrimSpace(req.Model), errCodexUnknown)
 		}
 		return nil, httpErr
 	}
@@ -586,10 +586,10 @@ func (c *Client) doChat(ctx context.Context, tokens TokenSet, req llm.ChatReques
 	default:
 		if completed.Error != nil && strings.TrimSpace(completed.Error.Message) != "" {
 			status, outcome = "error", "error"
-			return nil, fmt.Errorf("codex chat failed: %s", strings.TrimSpace(completed.Error.Message))
+			return nil, fmt.Errorf("codex chat failed: %s: %w", strings.TrimSpace(completed.Error.Message), errCodexFailed)
 		}
 		status, outcome = "error", "error"
-		return nil, fmt.Errorf("codex chat failed (status %q)", strings.TrimSpace(completed.Status))
+		return nil, fmt.Errorf("codex chat failed (status %q): %w", strings.TrimSpace(completed.Status), errCodexFailed)
 	}
 	usage.Status = status
 	usage.UsageReported = completed.Usage.reported
@@ -713,7 +713,7 @@ func (c *Client) readCodexStream(ctx context.Context, body io.Reader, cb func(ll
 	}
 	flush()
 	if completed.ID == "" && completed.Status == "" {
-		return completed, "", "", nil, malformed, fmt.Errorf("codex chat stream ended without completion")
+		return completed, "", "", nil, malformed, errCodexIncomplete
 	}
 	content, thinking, calls = assembleCodexOutput(completed.Output)
 	return completed, content, thinking, calls, malformed, nil

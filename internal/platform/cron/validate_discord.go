@@ -44,12 +44,12 @@ var _ TargetValidator = (*discordTargetValidator)(nil)
 // ValidateTarget implements TargetValidator.
 func (v *discordTargetValidator) ValidateTarget(ctx context.Context, chatID, userID string) error {
 	if v == nil {
-		return fmt.Errorf("discord deliver target cannot be verified: no validator")
+		return errDeliverNoValidator
 	}
 	chatID = strings.TrimSpace(chatID)
 	userID = strings.TrimSpace(userID)
 	if chatID == "" {
-		return fmt.Errorf("discord deliver chat_id is required")
+		return errDeliverChatID
 	}
 	if strings.EqualFold(chatID, "dm") || (userID != "" && chatID == userID) {
 		return v.validateDMUser(ctx, userID)
@@ -68,10 +68,10 @@ func (v *discordTargetValidator) ValidateTarget(ctx context.Context, chatID, use
 // Any failure fails closed: the handle is unknown or unreachable.
 func (v *discordTargetValidator) validateDMUser(ctx context.Context, userID string) error {
 	if strings.TrimSpace(v.token) == "" {
-		return fmt.Errorf("discord deliver target cannot be verified: Discord is not configured")
+		return errDeliverUnconfig
 	}
 	if userID == "" {
-		return fmt.Errorf("discord deliver user_id is required for mentions and DMs")
+		return errDeliverUserID
 	}
 	payload, err := json.Marshal(map[string]string{"recipient_id": userID})
 	if err != nil {
@@ -92,11 +92,11 @@ func (v *discordTargetValidator) validateDMUser(ctx context.Context, userID stri
 	case status >= 200 && status < 300:
 		return nil
 	case status == http.StatusNotFound || status == http.StatusBadRequest:
-		return fmt.Errorf("discord deliver user is unknown")
+		return errDeliverUserUnknown
 	case status == http.StatusForbidden || status == http.StatusUnauthorized:
-		return fmt.Errorf("discord deliver user is not reachable (http %d)", status)
+		return fmt.Errorf("discord deliver user is not reachable (http %d): %w", status, errDeliverUserHTTP)
 	default:
-		return fmt.Errorf("discord deliver target cannot be verified (http %d)", status)
+		return fmt.Errorf("discord deliver target cannot be verified (http %d): %w", status, errDeliverHTTP)
 	}
 }
 
@@ -104,7 +104,7 @@ func (v *discordTargetValidator) validateDMUser(ctx context.Context, userID stri
 // fails closed: only a confirmed channel may be scheduled.
 func (v *discordTargetValidator) fetchChannel(ctx context.Context, chatID string) (*discordChannel, error) {
 	if strings.TrimSpace(v.token) == "" {
-		return nil, fmt.Errorf("discord deliver target cannot be verified: Discord is not configured")
+		return nil, errDeliverUnconfig
 	}
 	callCtx, cancel := context.WithTimeout(ctx, cronValidateTimeout)
 	defer cancel()
@@ -127,13 +127,13 @@ func (v *discordTargetValidator) fetchChannel(ctx context.Context, chatID string
 		return &channel, nil
 	case resp.StatusCode == http.StatusNotFound:
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("discord deliver channel is unknown")
+		return nil, errDeliverChannel
 	case resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized:
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("discord deliver channel is not accessible (http %d)", resp.StatusCode)
+		return nil, fmt.Errorf("discord deliver channel is not accessible (http %d): %w", resp.StatusCode, errDeliverChannelHTTP)
 	default:
 		io.Copy(io.Discard, io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("discord deliver target cannot be verified (http %d)", resp.StatusCode)
+		return nil, fmt.Errorf("discord deliver target cannot be verified (http %d): %w", resp.StatusCode, errDeliverHTTP)
 	}
 }
 
@@ -155,9 +155,9 @@ func (v *discordTargetValidator) validateGuildMember(ctx context.Context, guildI
 	case status >= 200 && status < 300:
 		return nil
 	case status == http.StatusNotFound:
-		return fmt.Errorf("discord deliver user is not a member of the channel's guild")
+		return errDeliverNotMember
 	default:
-		return fmt.Errorf("discord deliver target cannot be verified (http %d)", status)
+		return fmt.Errorf("discord deliver target cannot be verified (http %d): %w", status, errDeliverHTTP)
 	}
 }
 

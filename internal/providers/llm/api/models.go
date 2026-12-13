@@ -51,7 +51,7 @@ func (c *Client) ListModels(ctx context.Context) ([]llm.ModelEntry, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("models list request failed (status %d)", resp.StatusCode)
+		return nil, fmt.Errorf("models list request failed (status %d): %w", resp.StatusCode, errModelsStatus)
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, modelsListMaxBytes+1))

@@ -292,7 +292,7 @@ func (m *Manager) Resolve(prefix string) (string, error) {
 		return "", errUnknownSession
 	}
 	if count > 1 {
-		return "", fmt.Errorf("ambiguous session prefix (%d matches)", count)
+		return "", fmt.Errorf("ambiguous session prefix (%d matches): %w", count, errAmbiguousPrefix)
 	}
 	return match, nil
 }
