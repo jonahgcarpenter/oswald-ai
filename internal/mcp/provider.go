@@ -278,7 +278,7 @@ type bridgeSearchData struct {
 func (p *Provider) search(ctx context.Context, principal identity.Principal, args map[string]interface{}) (governance.Result, error) {
 	rawQueries, ok := coerceStringList(args["queries"])
 	if !ok {
-		return governance.Result{}, fmt.Errorf("tool_search requires queries as a string or an array of strings")
+		return governance.Result{}, errSearchShape
 	}
 	queries := make([]string, 0, len(rawQueries))
 	for _, query := range rawQueries {
@@ -290,13 +290,13 @@ func (p *Provider) search(ctx context.Context, principal identity.Principal, arg
 		}
 	}
 	if len(queries) == 0 {
-		return governance.Result{}, fmt.Errorf("tool_search requires at least one non-empty query")
+		return governance.Result{}, errSearchEmpty
 	}
 	limit := defaultSearchLimit
 	if raw, present := args["limit"]; present {
 		value, ok := coerceInt(raw)
 		if !ok {
-			return governance.Result{}, fmt.Errorf("tool_search limit must be an integer")
+			return governance.Result{}, errSearchLimit
 		}
 		limit = min(max(value, 1), maxSearchLimit)
 	}
@@ -450,7 +450,7 @@ type bridgeDescribeData struct {
 func (p *Provider) describe(ctx context.Context, principal identity.Principal, args map[string]interface{}) (governance.Result, error) {
 	rawNames, ok := coerceStringList(args["names"])
 	if !ok {
-		return governance.Result{}, fmt.Errorf("tool_describe requires names as a string or an array of strings")
+		return governance.Result{}, errDescribeShape
 	}
 	names := make([]string, 0, len(rawNames))
 	seen := map[string]bool{}
@@ -464,7 +464,7 @@ func (p *Provider) describe(ctx context.Context, principal identity.Principal, a
 		}
 	}
 	if len(names) == 0 {
-		return governance.Result{}, fmt.Errorf("tool_describe requires at least one tool name")
+		return governance.Result{}, errDescribeEmpty
 	}
 	catalog, err := p.deferredCatalog(ctx, principal.CanonicalUserID)
 	if err != nil {
@@ -614,13 +614,13 @@ func encodeBoundedCallResult(data bridgeCallData, outcome governance.Outcome, re
 			return governance.Result{Content: encoded, Outcome: outcome, ReasonCode: reason}, nil
 		}
 	}
-	return governance.Result{}, fmt.Errorf("bridge result metadata exceeds limit")
+	return governance.Result{}, errResultMetaLimit
 }
 
 func parseBridgeCalls(args map[string]interface{}) ([]bridgeCallEntry, error) {
 	raw, ok := args["calls"]
 	if !ok {
-		return nil, fmt.Errorf("tool_call requires calls as an array of {name, arguments}")
+		return nil, errToolCallsShape
 	}
 	items, ok := raw.([]interface{})
 	if single, isSingle := raw.(map[string]interface{}); !ok && isSingle {
@@ -628,28 +628,28 @@ func parseBridgeCalls(args map[string]interface{}) ([]bridgeCallEntry, error) {
 		ok = true
 	}
 	if !ok {
-		return nil, fmt.Errorf("tool_call requires calls as an array of {name, arguments}")
+		return nil, errToolCallsShape
 	}
 	if len(items) == 0 {
-		return nil, fmt.Errorf("tool_call requires at least one call")
+		return nil, errCallsRequired
 	}
 	if len(items) > maxBridgeCalls {
-		return nil, fmt.Errorf("tool_call accepts at most %d calls per invocation", maxBridgeCalls)
+		return nil, fmt.Errorf("tool_call accepts at most %d calls per invocation: %w", maxBridgeCalls, errCallsLimit)
 	}
 	entries := make([]bridgeCallEntry, 0, len(items))
 	for i, item := range items {
 		call, ok := item.(map[string]interface{})
 		if !ok {
-			return nil, fmt.Errorf("tool_call entry %d must be an object with name and arguments", i+1)
+			return nil, fmt.Errorf("tool_call entry %d must be an object with name and arguments: %w", i+1, errCallShape)
 		}
 		name, _ := call["name"].(string)
 		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("tool_call entry %d requires a tool name", i+1)
+			return nil, fmt.Errorf("tool_call entry %d requires a tool name: %w", i+1, errCallName)
 		}
 		arguments, _ := call["arguments"].(map[string]interface{})
 		if arguments == nil {
 			if _, present := call["arguments"]; present {
-				return nil, fmt.Errorf("tool_call entry %d arguments must be an object", i+1)
+				return nil, fmt.Errorf("tool_call entry %d arguments must be an object: %w", i+1, errCallArgs)
 			}
 			arguments = map[string]interface{}{}
 		}
@@ -665,10 +665,10 @@ func validateBridgeArguments(params []registry.ParamSpec, args map[string]interf
 		}
 		value, ok := args[param.Name]
 		if !ok || value == nil {
-			return fmt.Errorf("missing required argument %q", param.Name)
+			return fmt.Errorf("missing required argument %q: %w", param.Name, errArgRequired)
 		}
 		if text, isString := value.(string); isString && strings.TrimSpace(text) == "" {
-			return fmt.Errorf("missing required argument %q", param.Name)
+			return fmt.Errorf("missing required argument %q: %w", param.Name, errArgRequired)
 		}
 	}
 	return nil
@@ -700,7 +700,7 @@ func encodeBoundedResult[T any](data T, truncate func(T) T, matched bool) (gover
 	data = truncate(data)
 	encoded := encodeBridgeData(data, true)
 	if len([]rune(encoded)) > maxBridgeResultChars {
-		return governance.Result{}, fmt.Errorf("bridge search result exceeds limit")
+		return governance.Result{}, errSearchResultLimit
 	}
 	if matched {
 		return governance.Result{Content: encoded, Outcome: governance.OutcomeProductive}, nil

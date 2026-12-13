@@ -281,7 +281,7 @@ func (s *tokenStore) acquire(ctx context.Context) (func(), error) {
 		}
 		if time.Now().After(deadline) {
 			lock.Close()
-			return nil, fmt.Errorf("OAuth refresh fence timeout")
+			return nil, errRefreshFence
 		}
 		select {
 		case <-ctx.Done():
@@ -311,18 +311,18 @@ func readTokenFile[T any](path string) (T, bool, error) {
 		return zero, false, err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
-		return zero, false, fmt.Errorf("OAuth file %s is not private", filepath.Base(path))
+		return zero, false, fmt.Errorf("OAuth file %s is not private: %w", filepath.Base(path), errOAuthFilePrivate)
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxTokenFileBytes+1))
 	if err != nil {
 		return zero, false, err
 	}
 	if int64(len(data)) > maxTokenFileBytes {
-		return zero, false, fmt.Errorf("OAuth file %s exceeds size limit", filepath.Base(path))
+		return zero, false, fmt.Errorf("OAuth file %s exceeds size limit: %w", filepath.Base(path), errOAuthFileLimit)
 	}
 	var value T
 	if err := json.Unmarshal(data, &value); err != nil {
-		return zero, false, fmt.Errorf("OAuth file %s is invalid", filepath.Base(path))
+		return zero, false, fmt.Errorf("OAuth file %s is invalid: %w", filepath.Base(path), errOAuthFileInvalid)
 	}
 	return value, true, nil
 }

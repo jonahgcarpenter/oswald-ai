@@ -29,7 +29,7 @@ func schemaToParams(inputSchema any) ([]ParamSpec, error) {
 		return nil, fmt.Errorf("unmarshal schema: %w", err)
 	}
 	if schemaType(schema.Type) != "object" {
-		return nil, fmt.Errorf("unsupported top-level schema type %q", schemaType(schema.Type))
+		return nil, fmt.Errorf("unsupported top-level schema type %q: %w", schemaType(schema.Type), errSchemaType)
 	}
 
 	required := make(map[string]bool, len(schema.Required))
@@ -47,7 +47,7 @@ func schemaToParams(inputSchema any) ([]ParamSpec, error) {
 			propType = "string"
 		}
 		if propType != "string" && propType != "number" && propType != "integer" && propType != "boolean" && propType != "object" && propType != "array" {
-			return nil, fmt.Errorf("unsupported property type %q for %s", propType, name)
+			return nil, fmt.Errorf("unsupported property type %q for %s: %w", propType, name, errPropType)
 		}
 		params = append(params, ParamSpec{
 			Name:        name,

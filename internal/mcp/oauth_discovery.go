@@ -133,7 +133,7 @@ func discoverOAuthMetadataCore(ctx context.Context, client *http.Client, mcpURL 
 		meta.RegistrationEndpoint = strings.TrimSuffix(issuer, "/") + "/register"
 	}
 	if (meta.AuthorizationEndpoint == "" && meta.DeviceAuthorizationEndpoint == "") || meta.TokenEndpoint == "" {
-		return nil, fmt.Errorf("authorization server metadata is incomplete")
+		return nil, errMetaIncomplete
 	}
 	return meta, nil
 }
@@ -154,7 +154,7 @@ func discoverIssuerWithChallenge(ctx context.Context, client *http.Client, mcpUR
 func discoverIssuerFull(ctx context.Context, client *http.Client, mcpURL string, extraCandidates []string) (string, string, []string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(mcpURL))
 	if err != nil || validateOAuthURL(mcpURL, false) != nil {
-		return "", "", nil, fmt.Errorf("invalid MCP server URL")
+		return "", "", nil, errURLInvalid
 	}
 	resource := parsed.String()
 	// A harvested resource_metadata URL is best-effort: any fetch failure,
@@ -192,7 +192,7 @@ func discoverIssuerFull(ctx context.Context, client *http.Client, mcpURL string,
 			continue
 		}
 		if !oauthResourceCovers(prm.Resource, resource) {
-			return "", "", nil, fmt.Errorf("OAuth protected resource mismatch")
+			return "", "", nil, errResourceMismatch
 		}
 		if len(prm.AuthorizationServers) == 0 {
 			return parsed.Scheme + "://" + parsed.Host, prm.Resource, append([]string(nil), prm.ScopesSupported...), nil
@@ -269,28 +269,28 @@ func fetchOAuthMetadata(ctx context.Context, client *http.Client, endpoint strin
 		if ctx.Err() != nil {
 			return false, fmt.Errorf("OAuth metadata request canceled: %w", ctx.Err())
 		}
-		return false, fmt.Errorf("OAuth metadata request failed")
+		return false, errMetaFailed
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
 		return false, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return false, fmt.Errorf("OAuth metadata returned unexpected status")
+		return false, errMetaStatus
 	}
 	contentType := response.Header.Get("Content-Type")
 	if strings.TrimSpace(contentType) != "" {
 		mediaType, _, err := mime.ParseMediaType(contentType)
 		if err != nil {
-			return false, fmt.Errorf("OAuth metadata content type %q is invalid", contentType)
+			return false, fmt.Errorf("OAuth metadata content type %q is invalid: %w", contentType, errMetaType)
 		}
 		if mediaType != "application/json" && !strings.HasSuffix(mediaType, "+json") {
-			return false, fmt.Errorf("OAuth metadata content type %q is not JSON", mediaType)
+			return false, fmt.Errorf("OAuth metadata content type %q is not JSON: %w", mediaType, errMetaNotJSON)
 		}
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxMetadataBytes+1))
 	if err != nil || int64(len(data)) > maxMetadataBytes {
-		return false, fmt.Errorf("OAuth metadata exceeds limit or could not be read")
+		return false, errMetaLimit
 	}
 	if err := json.Unmarshal(data, target); err != nil {
 		return false, fmt.Errorf("OAuth metadata JSON is invalid")

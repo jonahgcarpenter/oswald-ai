@@ -13,7 +13,7 @@ const maxToolResultChars = 16000
 
 func flattenToolResult(result *gomcp.CallToolResult) (governance.Result, error) {
 	if result == nil {
-		return governance.Result{}, fmt.Errorf("MCP response was invalid (category: result_format). Do not retry unchanged")
+		return governance.Result{}, errResultInvalid
 	}
 
 	parts := make([]string, 0, len(result.Content)+1)
@@ -36,7 +36,7 @@ func flattenToolResult(result *gomcp.CallToolResult) (governance.Result, error) 
 		default:
 			data, err := json.Marshal(c)
 			if err != nil {
-				return governance.Result{}, fmt.Errorf("MCP response was invalid (category: result_format). Do not retry unchanged")
+				return governance.Result{}, errResultInvalid
 			}
 			parts = append(parts, string(data))
 		}
@@ -45,14 +45,14 @@ func flattenToolResult(result *gomcp.CallToolResult) (governance.Result, error) 
 	if len(parts) == 0 && result.StructuredContent != nil {
 		data, err := json.Marshal(result.StructuredContent)
 		if err != nil {
-			return governance.Result{}, fmt.Errorf("MCP response was invalid (category: result_format). Do not retry unchanged")
+			return governance.Result{}, errResultInvalid
 		}
 		parts = append(parts, string(data))
 	}
 
 	text := strings.TrimSpace(strings.Join(parts, "\n\n"))
 	if result.IsError {
-		return governance.Result{}, fmt.Errorf("MCP tool reported failure (category: remote_tool). Review the arguments before retrying")
+		return governance.Result{}, errResultFailed
 	}
 	outcome := governance.OutcomeProductive
 	reason := ""

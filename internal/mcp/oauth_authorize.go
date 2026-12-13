@@ -27,19 +27,19 @@ type AuthorizeOptions struct {
 // `oswald mcp auth` command; the service never calls it.
 func AuthorizeServer(ctx context.Context, opts AuthorizeOptions) error {
 	if strings.TrimSpace(opts.ProfileRoot) == "" {
-		return fmt.Errorf("profile root is required")
+		return errRootRequired
 	}
 	resolved, err := resolveProfileServer(opts.Server)
 	if err != nil {
 		return err
 	}
 	if resolved.OAuth == nil {
-		return fmt.Errorf("server %q is not configured for OAuth", opts.Server.Name)
+		return fmt.Errorf("server %q is not configured for OAuth: %w", opts.Server.Name, errServerNoOAuthFlow)
 	}
 	oauth := *resolved.OAuth
 	if flow := strings.TrimSpace(opts.Flow); flow != "" {
 		if flow != "browser" && flow != "device" {
-			return fmt.Errorf("unsupported OAuth flow %q", flow)
+			return fmt.Errorf("unsupported OAuth flow %q: %w", flow, errFlowUnsupported)
 		}
 		oauth.Flow = flow
 	}
