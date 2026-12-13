@@ -34,4 +34,7 @@ var (
 	errApproveEmpty         = config.NewCodedError("workspace_approve_empty", "approved command is empty")
 	errApproveDirEscape     = config.NewCodedError("workspace_approve_dir_escape", "approved working directory escapes the workspace")
 	errApproveRescanRefused = config.NewCodedError("workspace_approve_rescan", "approved command refused on re-scan")
+	errJSONSyntaxDetail     = config.NewCodedError("workspace_json_detail", "json syntax error")
+	errYAMLSyntaxDetail     = config.NewCodedError("workspace_yaml_detail", "yaml syntax error")
+	errPythonSyntaxDetail   = config.NewCodedError("workspace_python_detail", "python syntax error")
 )

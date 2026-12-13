@@ -17,4 +17,8 @@ var (
 	errManagedIMessageID   = NewCodedError("config_identity_invalid", "invalid iMessage identity")
 	errManagedServerSpec   = NewCodedError("config_mcp_invalid", "server needs exactly one of --url or --command")
 	errManagedTransport    = NewCodedError("config_mcp_invalid", "specify exactly one transport: url or command, not both")
+	errManagedHomeRoot     = NewCodedError("config_home_root", "oswald: --root does not match current profile scope")
+	errManagedProfileName  = NewCodedError("config_profile_name", "invalid profile name")
+	errManagedProfileScope = NewCodedError("config_profile_scope", "oswald: --profile does not match current profile")
+	errManagedGlobalScope  = NewCodedError("config_global_scope", "oswald: global configuration can only be changed from the default profile scope")
 )

@@ -22,4 +22,8 @@ var (
 	errAttachmentMediaType         = config.NewCodedError("agent_attachment_media_type", "unsupported media signature")
 	errAttachmentFileBounds        = config.NewCodedError("agent_attachment_file_bounds", "file size out of bounds")
 	errAttachmentImageType         = config.NewCodedError("agent_attachment_image_type", "unsupported image signature")
+	errClientHistory               = config.NewCodedError("agent_client_history", "client history must contain only text")
+	errImageURLPath                = config.NewCodedError("agent_image_url", "image_url must be an image path or HTTPS URL")
+	errImageURLManaged             = config.NewCodedError("agent_image_url_managed", "image_url must be a managed image path or HTTPS URL")
+	errImageLimit                  = config.NewCodedError("agent_image_limit", "at most four logical images can be generated per request; edit an existing generated image using its image_url path or ask for another request")
 )

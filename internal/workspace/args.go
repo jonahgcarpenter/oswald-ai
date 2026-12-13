@@ -35,7 +35,7 @@ func CheckSyntax(path, oldContent, newContent string) error {
 		}
 		var v interface{}
 		if err := json.Unmarshal([]byte(newContent), &v); err != nil {
-			return fmt.Errorf("json syntax error: %s", TruncateRunes(err.Error(), 300))
+			return fmt.Errorf("json syntax error: %s: %w", TruncateRunes(err.Error(), 300), errJSONSyntaxDetail)
 		}
 		return errJSONSyntax
 	case ".yaml", ".yml":
@@ -46,7 +46,7 @@ func CheckSyntax(path, oldContent, newContent string) error {
 			if oldErr != nil || (strings.TrimSpace(oldContent) != "" && oldV == nil) {
 				return nil
 			}
-			return fmt.Errorf("yaml syntax error: %s", TruncateRunes(err.Error(), 300))
+			return fmt.Errorf("yaml syntax error: %s: %w", TruncateRunes(err.Error(), 300), errYAMLSyntaxDetail)
 		}
 		return nil
 	case ".py":
@@ -71,7 +71,7 @@ func checkPythonSyntax(oldContent, newContent string) error {
 	if msg == "" {
 		return errPythonSyntax
 	}
-	return fmt.Errorf("python syntax error: %s", TruncateRunes(msg, 500))
+	return fmt.Errorf("python syntax error: %s: %w", TruncateRunes(msg, 500), errPythonSyntaxDetail)
 }
 
 func pythonCompiles(src string) bool {

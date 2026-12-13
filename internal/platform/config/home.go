@@ -48,11 +48,11 @@ func ResolveGlobalRoot(flagRoot string) (string, error) {
 	if strings.TrimSpace(flagRoot) != "" {
 		abs, err := filepath.Abs(flagRoot)
 		if err != nil {
-			return "", fmt.Errorf("invalid configuration root")
+			return "", errManagedRootInvalid
 		}
 		if global, _, ok := InferScopeFromHome(os.Getenv(OswaldHomeEnv)); ok {
 			if filepath.Clean(abs) != filepath.Clean(global) {
-				return "", fmt.Errorf("oswald: --root does not match current profile scope")
+				return "", errManagedHomeRoot
 			}
 		}
 		return flagRoot, nil
@@ -73,11 +73,11 @@ func ResolveReadProfile(flagProfile string) (string, error) {
 	if strings.TrimSpace(flagProfile) != "" {
 		name := strings.TrimSpace(flagProfile)
 		if name != "default" && !ValidProfileName(name) {
-			return "", fmt.Errorf("invalid profile name %q", flagProfile)
+			return "", fmt.Errorf("invalid profile name %q: %w", flagProfile, errManagedProfileName)
 		}
 		if _, inferred, ok := InferScopeFromHome(os.Getenv(OswaldHomeEnv)); ok {
 			if inferred != "default" && name != inferred {
-				return "", fmt.Errorf("oswald: --profile %q does not match current profile %q", name, inferred)
+				return "", fmt.Errorf("oswald: --profile %q does not match current profile %q: %w", name, inferred, errManagedProfileScope)
 			}
 		}
 		return name, nil
@@ -96,7 +96,7 @@ func ResolveReadProfile(flagProfile string) (string, error) {
 func RequireDefaultScope() error {
 	if _, inferred, ok := InferScopeFromHome(os.Getenv(OswaldHomeEnv)); ok {
 		if inferred != "default" {
-			return fmt.Errorf("oswald: global configuration can only be changed from the default profile scope (current profile %q)", inferred)
+			return fmt.Errorf("oswald: global configuration can only be changed from the default profile scope (current profile %q): %w", inferred, errManagedGlobalScope)
 		}
 	}
 	return nil
@@ -111,11 +111,11 @@ func ResolveProfile(flagProfile string) (string, error) {
 	if strings.TrimSpace(flagProfile) != "" {
 		name := strings.TrimSpace(flagProfile)
 		if name != "default" && !ValidProfileName(name) {
-			return "", fmt.Errorf("invalid profile name %q", flagProfile)
+			return "", fmt.Errorf("invalid profile name %q: %w", flagProfile, errManagedProfileName)
 		}
 		if _, inferred, ok := InferScopeFromHome(os.Getenv(OswaldHomeEnv)); ok {
 			if name != inferred {
-				return "", fmt.Errorf("oswald: --profile %q does not match current profile %q", name, inferred)
+				return "", fmt.Errorf("oswald: --profile %q does not match current profile %q: %w", name, inferred, errManagedProfileScope)
 			}
 		}
 		return name, nil

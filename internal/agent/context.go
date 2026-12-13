@@ -32,21 +32,21 @@ func clientHistoryContext(history []llm.ChatMessage) (string, error) {
 		switch message.Role {
 		case "user", "assistant", "system", "developer", "tool":
 		default:
-			return "", fmt.Errorf("client history must contain only text")
+			return "", errClientHistory
 		}
 		if len(message.Images) != 0 {
-			return "", fmt.Errorf("client history must contain only text")
+			return "", errClientHistory
 		}
 		if message.Role == "tool" && (message.ToolName == "" && message.ToolCallID == "") {
-			return "", fmt.Errorf("client history must contain only text")
+			return "", errClientHistory
 		}
 		for _, call := range message.ToolCalls {
 			if call.ID == "" || call.Function.Name == "" {
-				return "", fmt.Errorf("client history must contain only text")
+				return "", errClientHistory
 			}
 		}
 		if len(message.ToolCalls) != 0 && message.Role != "assistant" {
-			return "", fmt.Errorf("client history must contain only text")
+			return "", errClientHistory
 		}
 	}
 	encoded, err := json.Marshal(history)
