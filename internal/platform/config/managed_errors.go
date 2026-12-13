@@ -1,0 +1,20 @@
+package config
+
+// Typed managed-config file failures. Each sentinel carries a fixed
+// error_code so warn/error logs name the exact check instead of
+// unknown_error. Messages stay identical to the historical literals; only the
+// code is ever emitted. Codes reuse the established config_* family.
+var (
+	errManagedPathRequired = NewCodedError("config_path_required", "path is required")
+	errManagedRootInvalid  = NewCodedError("config_root_invalid", "invalid configuration root")
+	errManagedEnvInvalid   = NewCodedError("config_env_invalid", "environment file is not valid")
+	errManagedEnvMissing   = NewCodedError("config_env_unavailable", "environment file unavailable")
+	errManagedEnvTooLarge  = NewCodedError("config_env_too_large", "environment file exceeds size limit")
+	errManagedUnavailable  = NewCodedError("config_file_unavailable", "configuration file unavailable")
+	errManagedTooLarge     = NewCodedError("config_file_too_large", "configuration file exceeds size limit")
+	errManagedYAML         = NewCodedError("config_yaml_invalid", "configuration file is not valid YAML")
+	errManagedDiscordID    = NewCodedError("config_identity_invalid", "invalid Discord identity")
+	errManagedIMessageID   = NewCodedError("config_identity_invalid", "invalid iMessage identity")
+	errManagedServerSpec   = NewCodedError("config_mcp_invalid", "server needs exactly one of --url or --command")
+	errManagedTransport    = NewCodedError("config_mcp_invalid", "specify exactly one transport: url or command, not both")
+)

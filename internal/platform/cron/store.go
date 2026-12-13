@@ -40,26 +40,26 @@ type Runner struct {
 func (r *Runner) ResolveScript(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
 	if name == "" {
-		return "", errors.New("script path is required")
+		return "", errScriptPath
 	}
 	if strings.HasPrefix(name, "/") || strings.HasPrefix(name, "~") || (len(name) >= 2 && name[1] == ':') {
-		return "", errors.New("script path must be relative to the scripts directory")
+		return "", errScriptRelative
 	}
 	base := strings.TrimSpace(r.ScriptsDir)
 	if base == "" && strings.TrimSpace(r.Root) != "" {
 		base = filepath.Join(r.Root, "scripts")
 	}
 	if strings.TrimSpace(base) == "" {
-		return "", errors.New("scripts directory is unavailable")
+		return "", errScriptsUnavailable
 	}
 	abs := filepath.Join(base, filepath.FromSlash(name))
 	rel, err := filepath.Rel(base, abs)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", errors.New("script path escapes the scripts directory")
+		return "", errScriptEscape
 	}
 	info, err := os.Lstat(abs)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("script path must exist inside the scripts directory")
+		return "", errScriptInside
 	}
 	return abs, nil
 }
@@ -68,19 +68,19 @@ func (r *Runner) ResolveScript(raw string) (string, error) {
 func (s *Store) Create(now time.Time, r *Runner, input Job) (Job, error) {
 	now = now.UTC()
 	if strings.TrimSpace(input.Schedule.Kind) == "" {
-		return Job{}, errors.New("schedule is required")
+		return Job{}, errScheduleRequired
 	}
 	switch input.Schedule.Kind {
 	case ScheduleCron, ScheduleInterval, ScheduleOnce:
 	default:
-		return Job{}, errors.New("unknown schedule kind")
+		return Job{}, errScheduleKind
 	}
 	next, err := ScheduleNext(input.Schedule, now)
 	if err != nil {
 		return Job{}, err
 	}
 	if input.Schedule.Kind == ScheduleOnce && !next.After(now) {
-		return Job{}, errors.New("one-shot schedule must be in the future")
+		return Job{}, errOneshotFuture
 	}
 	deliver, err := NormalizeDeliver(input.Deliver)
 	if err != nil {
@@ -105,7 +105,7 @@ func (s *Store) Create(now time.Time, r *Runner, input Job) (Job, error) {
 		CreatedAt:       utcISO(now),
 	}
 	if job.Repeat.Times != nil && *job.Repeat.Times < 0 {
-		return Job{}, errors.New("repeat times must not be negative")
+		return Job{}, errRepeatNegative
 	}
 	if job.Repeat.Times == nil && job.Schedule.Kind == ScheduleOnce {
 		one := 1
@@ -141,13 +141,13 @@ func (s *Store) Create(now time.Time, r *Runner, input Job) (Job, error) {
 
 func (s *Store) validate(r *Runner, job *Job) error {
 	if utf8.RuneCountInString(job.Name) > 64 {
-		return errors.New("name exceeds 64 characters")
+		return errNameLength
 	}
 	if job.NoAgent && job.Script == "" {
-		return errors.New("no_agent requires script")
+		return errNoAgentScript
 	}
 	if job.Prompt == "" && !job.NoAgent {
-		return errors.New("prompt is required")
+		return errPromptRequired
 	}
 	if job.Prompt != "" {
 		if err := ScanPrompt(job.Prompt); err != nil {
@@ -179,7 +179,7 @@ func (s *Store) validate(r *Runner, job *Job) error {
 		}
 	}
 	if len(job.Skills) > 32 {
-		return errors.New("skills exceed bounds")
+		return errSkillsBounds
 	}
 	if err := ValidateMCPServers(job.MCPServers); err != nil {
 		return err
@@ -192,7 +192,7 @@ func (s *Store) validate(r *Runner, job *Job) error {
 		job.Model = &normalized
 	}
 	if job.NoAgent && job.Model != nil {
-		return errors.New("model requires agent")
+		return errModelAgent
 	}
 	return nil
 }
@@ -211,7 +211,7 @@ func copyStringsPreserveEmpty(in []string) []string {
 func (s *Store) Resolve(ref string) (Job, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
-		return Job{}, errors.New("job_id is required")
+		return Job{}, errJobID
 	}
 	jobs, err := s.loadJobs()
 	if err != nil {
@@ -246,7 +246,7 @@ func (s *Store) Resolve(ref string) (Job, error) {
 	if len(matches) > 1 {
 		return Job{}, fmt.Errorf("ambiguous job name %q (%d matches)", ref, len(matches))
 	}
-	return Job{}, errors.New("unknown job")
+	return Job{}, errUnknownJob
 }
 
 // Mutate applies an update function atomically (first failure wins per
@@ -280,7 +280,7 @@ func (s *Store) mutateID(id string, fn func(*Job) error) (Job, error) {
 		}
 		return updated, nil
 	}
-	return Job{}, errors.New("unknown job")
+	return Job{}, errUnknownJob
 }
 
 // Remove deletes a job.
@@ -313,7 +313,7 @@ func (s *Store) RunNow(ctx context.Context, r *Runner, id string) (Execution, st
 		return Execution{}, "", err
 	}
 	if job.EffectivePaused() {
-		return Execution{}, "", errors.New("job is paused")
+		return Execution{}, "", errPaused
 	}
 	if job.Prompt != "" {
 		if err := ScanPrompt(job.Prompt); err != nil {
@@ -323,14 +323,14 @@ func (s *Store) RunNow(ctx context.Context, r *Runner, id string) (Execution, st
 	if !job.NoAgent {
 		d := DispatcherFor(s.root)
 		if d == nil {
-			return Execution{}, "", errors.New("agent dispatch is unavailable")
+			return Execution{}, "", errDispatchDown
 		}
 		runCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 		return d.RunOne(runCtx, job, 5*time.Minute)
 	}
 	if !s.TryClaim(job.ID) {
-		return Execution{}, "", errors.New("job is already running")
+		return Execution{}, "", errAlreadyRunning
 	}
 	defer s.Release(job.ID)
 	var slotUnix int64
@@ -638,19 +638,19 @@ func scanScriptScope(abs string) error {
 		return nil
 	}
 	if info.Size() > 1<<20 {
-		return errors.New("script exceeds the scan limit")
+		return errScanLimit
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
-		return errors.New("script cannot be scanned")
+		return errScanFailed
 	}
 	for _, b := range data {
 		if b == 0 {
-			return errors.New("script cannot be scanned")
+			return errScanFailed
 		}
 	}
 	if reason, blocked := workspace.ScanEnvRetarget(string(data), true); blocked {
-		return errors.New(reason)
+		return fmt.Errorf("%s: %w", reason, errScriptScope)
 	}
 	return nil
 }
@@ -666,7 +666,7 @@ func runScriptFile(ctx context.Context, r *Runner, script string, boundSecs int)
 	}
 	info, err := os.Lstat(abs)
 	if err != nil || !info.Mode().IsRegular() {
-		return "", errors.New("script path must exist")
+		return "", errScriptExists
 	}
 	if err := scanScriptScope(abs); err != nil {
 		return "", err

@@ -109,10 +109,10 @@ func NormalizeJobModel(provider, model string) (JobModel, error) {
 	provider = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(provider), "custom:"))
 	model = strings.TrimSpace(model)
 	if provider == "" || !utf8.ValidString(provider) || utf8.RuneCountInString(provider) > jobModelFieldRunes {
-		return JobModel{}, errors.New("model provider is required")
+		return JobModel{}, errModelProvider
 	}
 	if model == "" || !utf8.ValidString(model) || utf8.RuneCountInString(model) > jobModelFieldRunes {
-		return JobModel{}, errors.New("model id is required")
+		return JobModel{}, errModelID
 	}
 	return JobModel{Provider: provider, Model: model}, nil
 }
@@ -190,7 +190,7 @@ var mcpServerNameRule = regexp.MustCompile(`^[a-z][a-z0-9_]{1,39}$`)
 // fails here.
 func ValidateMCPServers(servers []string) error {
 	if len(servers) > 32 {
-		return errors.New("mcp_servers exceeds bounds")
+		return errMCPBounds
 	}
 	for _, name := range servers {
 		if name == "soul" || !mcpServerNameRule.MatchString(name) {
@@ -208,7 +208,7 @@ func normalizePlatform(raw string) (string, error) {
 	case "imessage", "bluebubbles", "blue_bubbles":
 		return DeliverIMessage, nil
 	default:
-		return "", errors.New("deliver platform must be discord or imessage")
+		return "", errDeliverPlatform
 	}
 }
 
@@ -230,10 +230,10 @@ func NormalizeDeliver(d Deliver) (Deliver, error) {
 	}
 	out := Deliver{Platform: platform, ChatID: strings.TrimSpace(d.ChatID), UserID: strings.TrimSpace(d.UserID)}
 	if out.ChatID == "" {
-		return Deliver{}, errors.New("deliver chat_id is required")
+		return Deliver{}, errDeliverChat
 	}
 	if out.UserID != "" && platform == DeliverDiscord && !discordUserIDRule.MatchString(out.UserID) {
-		return Deliver{}, errors.New("deliver user_id must be the Discord user ID (numeric snowflake), not a display name")
+		return Deliver{}, errDeliverUser
 	}
 	return out, nil
 }
@@ -305,7 +305,7 @@ func (s *Store) Release(id string) {
 
 func (s *Store) dir() (string, error) {
 	if s == nil || s.root == "" {
-		return "", errors.New("cron store is unavailable")
+		return "", errStoreDown
 	}
 	return filepath.Join(s.root, "cron"), nil
 }
@@ -460,7 +460,7 @@ func ScanPrompt(prompt string) error {
 	lower := strings.ToLower(prompt)
 	for _, phrase := range injectionPhrases {
 		if strings.Contains(lower, phrase) {
-			return errors.New("prompt failed injection scan")
+			return errPromptScan
 		}
 	}
 	return nil
@@ -473,7 +473,7 @@ func ParseSchedule(raw string, now time.Time) (Schedule, time.Time, error) {
 	now = now.UTC()
 	s := strings.TrimSpace(raw)
 	if s == "" {
-		return Schedule{}, time.Time{}, errors.New("schedule is required")
+		return Schedule{}, time.Time{}, errScheduleRequired
 	}
 	lower := strings.ToLower(s)
 	if rest, ok := strings.CutPrefix(lower, "in "); ok {
@@ -488,7 +488,7 @@ func ParseSchedule(raw string, now time.Time) (Schedule, time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		next := t.UTC()
 		if !next.After(now) {
-			return Schedule{}, time.Time{}, errors.New("one-shot schedule must be in the future")
+			return Schedule{}, time.Time{}, errOneshotFuture
 		}
 		return Schedule{Kind: ScheduleOnce, RunAt: utcISO(next), Display: "once at " + next.Format("2006-01-02 15:04")}, next, nil
 	}
@@ -507,7 +507,7 @@ func ParseSchedule(raw string, now time.Time) (Schedule, time.Time, error) {
 		}
 		return Schedule{Kind: ScheduleCron, Expr: s, Display: s}, next, nil
 	}
-	return Schedule{}, time.Time{}, errors.New("schedule must be like 30m, every 2h, every monday 9am, 0 9 * * *, an RFC3339 one-shot, or in 30m")
+	return Schedule{}, time.Time{}, errScheduleSyntax
 }
 
 // ScheduleNext computes the next UTC occurrence after now for a stored schedule.
@@ -517,22 +517,22 @@ func ScheduleNext(sched Schedule, now time.Time) (time.Time, error) {
 	case ScheduleOnce:
 		t, err := time.Parse(time.RFC3339, strings.TrimSpace(sched.RunAt))
 		if err != nil {
-			return time.Time{}, errors.New("one-shot run_at does not parse")
+			return time.Time{}, errOneshotParse
 		}
 		return t.UTC(), nil
 	case ScheduleInterval:
 		if sched.Minutes <= 0 {
-			return time.Time{}, errors.New("interval minutes must be positive")
+			return time.Time{}, errIntervalPositive
 		}
 		return now.Add(time.Duration(sched.Minutes) * time.Minute), nil
 	case ScheduleCron:
 		fields := strings.Fields(sched.Expr)
 		if len(fields) != 5 {
-			return time.Time{}, errors.New("cron expression must have 5 fields")
+			return time.Time{}, errCronFields
 		}
 		return nextCron(fields, now)
 	default:
-		return time.Time{}, errors.New("unknown schedule kind")
+		return time.Time{}, errScheduleKind
 	}
 }
 
@@ -578,12 +578,12 @@ func parseDurationWord(s string) (time.Duration, error) {
 			num := strings.TrimSuffix(lower, unit)
 			n, err := strconv.Atoi(strings.TrimSpace(num))
 			if err != nil || n <= 0 {
-				return 0, errors.New("invalid duration")
+				return 0, errCronDuration
 			}
 			return time.Duration(n) * mult[unit], nil
 		}
 	}
-	return 0, errors.New("invalid duration")
+	return 0, errCronDuration
 }
 
 var weekdays = map[string]time.Weekday{
@@ -620,7 +620,7 @@ func parseEverySchedule(rest, display string, now time.Time) (Schedule, time.Tim
 	}
 	weekday, ok := weekdays[day]
 	if !ok {
-		return Schedule{}, time.Time{}, errors.New("invalid every schedule")
+		return Schedule{}, time.Time{}, errEverySchedule
 	}
 	hour, min := 9, 0
 	if strings.TrimSpace(timePart) != "" {
@@ -653,17 +653,17 @@ func parseClock(s string) (int, int, error) {
 		var err error
 		hour, err = strconv.Atoi(strings.TrimSpace(parts[0]))
 		if err != nil {
-			return 0, 0, errors.New("invalid time")
+			return 0, 0, errCronTime
 		}
 		min, err = strconv.Atoi(strings.TrimSpace(parts[1]))
 		if err != nil {
-			return 0, 0, errors.New("invalid time")
+			return 0, 0, errCronTime
 		}
 	} else {
 		var err error
 		hour, err = strconv.Atoi(strings.TrimSpace(s))
 		if err != nil {
-			return 0, 0, errors.New("invalid time")
+			return 0, 0, errCronTime
 		}
 	}
 	if meridiem == "pm" && hour < 12 {
@@ -673,7 +673,7 @@ func parseClock(s string) (int, int, error) {
 		hour = 0
 	}
 	if hour < 0 || hour > 23 || min < 0 || min > 59 {
-		return 0, 0, errors.New("invalid time")
+		return 0, 0, errCronTime
 	}
 	return hour, min, nil
 }
@@ -707,7 +707,7 @@ func parseCronField(field string, min, max int) (cronField, error) {
 			var err error
 			step, err = strconv.Atoi(pieces[1])
 			if err != nil || step <= 0 {
-				return out, errors.New("invalid cron step")
+				return out, errCronStep
 			}
 		}
 		lo, hi := min, max
@@ -717,23 +717,23 @@ func parseCronField(field string, min, max int) (cronField, error) {
 				var err error
 				lo, err = strconv.Atoi(bounds[0])
 				if err != nil {
-					return out, errors.New("invalid cron range")
+					return out, errCronRange
 				}
 				hi, err = strconv.Atoi(bounds[1])
 				if err != nil {
-					return out, errors.New("invalid cron range")
+					return out, errCronRange
 				}
 			} else {
 				var err error
 				lo, err = strconv.Atoi(base)
 				if err != nil {
-					return out, errors.New("invalid cron value")
+					return out, errCronValue
 				}
 				hi = lo
 			}
 		}
 		if lo < min || hi > max || lo > hi {
-			return out, errors.New("cron value out of range")
+			return out, errCronValueRange
 		}
 		for v := lo; v <= hi; v += step {
 			out.values[v] = true
@@ -825,5 +825,5 @@ func nextCron(fields []string, now time.Time) (time.Time, error) {
 			}
 		}
 	}
-	return time.Time{}, errors.New("no cron occurrence within 8 years")
+	return time.Time{}, errNoOccurrence
 }

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -49,7 +48,7 @@ func AddMCPServer(root, profile, name string, spec MCPServerSpec) error {
 			return mcpServerYAML{}, err
 		}
 		if strings.TrimSpace(next.URL) == "" && strings.TrimSpace(next.Command) == "" {
-			return mcpServerYAML{}, errors.New("server needs exactly one of --url or --command")
+			return mcpServerYAML{}, errManagedServerSpec
 		}
 		_ = current
 		return next, nil
@@ -141,7 +140,7 @@ func mutateMCPServer(root, profile, name string, mustExist bool, mutate func(mcp
 	var current mcpServerYAML
 	if child != nil {
 		if err := child.Decode(&current); err != nil {
-			return errors.New("configuration file is not valid YAML")
+			return errManagedYAML
 		}
 	}
 	next, err := mutate(current)
@@ -166,7 +165,7 @@ func mutateMCPServer(root, profile, name string, mustExist bool, mutate func(mcp
 // Missing documents never occur here: readManagedDocRaw guarantees a mapping.
 func mcpServersNode(doc *yaml.Node, _ bool) (*yaml.Node, error) {
 	if doc == nil || doc.Kind != yaml.MappingNode {
-		return nil, errors.New("configuration file is not valid YAML")
+		return nil, errManagedYAML
 	}
 	return mappingManagedChild(doc, "mcp_servers"), nil
 }
@@ -187,7 +186,7 @@ func removeMappingKey(node *yaml.Node, key string) bool {
 func applyMCPServerSpec(base mcpServerYAML, spec MCPServerSpec) (mcpServerYAML, error) {
 	if spec.URL != nil && spec.Command != nil &&
 		strings.TrimSpace(*spec.URL) != "" && strings.TrimSpace(*spec.Command) != "" {
-		return mcpServerYAML{}, errors.New("specify exactly one transport: url or command, not both")
+		return mcpServerYAML{}, errManagedTransport
 	}
 	out := base
 	if out.Env == nil && (len(spec.EnvSet) > 0 || len(spec.EnvRemove) > 0) {

@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"gopkg.in/yaml.v3"
 	"net"
@@ -901,13 +900,13 @@ func NormalizeGatewayIdentifier(platform, value string) (string, error) {
 	switch platform {
 	case "discord":
 		if !regexp.MustCompile(`^[0-9]+$`).MatchString(value) {
-			return "", errors.New("invalid Discord identity")
+			return "", errManagedDiscordID
 		}
 	case "imessage":
 		if strings.Contains(value, "@") {
 			value = strings.ToLower(value)
 			if strings.ContainsAny(value, " \t\r\n") {
-				return "", errors.New("invalid iMessage identity")
+				return "", errManagedIMessageID
 			}
 		} else {
 			value = strings.NewReplacer(" ", "", "-", "", "(", "", ")", "").Replace(value)
@@ -918,7 +917,7 @@ func NormalizeGatewayIdentifier(platform, value string) (string, error) {
 				value = "+" + value
 			}
 			if !regexp.MustCompile(`^\+[0-9]{7,15}$`).MatchString(value) {
-				return "", errors.New("invalid iMessage identity")
+				return "", errManagedIMessageID
 			}
 		}
 	default:
