@@ -697,7 +697,7 @@ func TestParentModelUnknownProviderFailsClosed(t *testing.T) {
 	defer cleanup()
 
 	ctx := requestctx.WithParentModel(dispatchContext(testPrincipal(), "discord:dm:24"), "pinned-parent-model", "ghost")
-	if _, _, _, _, err := m.resolveTarget(ctx); err == nil || err.Error() != `delegate: provider "ghost" has no usable endpoint` {
+	if _, _, _, _, err := m.resolveTarget(ctx); err == nil || err.Error() != `delegate: provider "ghost" has no usable endpoint: delegate provider has no usable endpoint` {
 		t.Fatalf("unknown parent provider err = %v", err)
 	}
 }
