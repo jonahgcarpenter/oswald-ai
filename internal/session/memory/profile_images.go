@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
@@ -125,7 +124,7 @@ func (s *ProfileStore) SessionImages(ctx context.Context, owner, key string, gen
 // until its first selected asset is persisted; foreground work is serialized.
 func (s *ProfileStore) ReserveImageVersion(ctx context.Context, owner, key string, generation int, imageID string, minimum int) (int, error) {
 	if imageID == "" || len(imageID) > 64 || minimum < 0 || minimum == int(^uint(0)>>1) {
-		return 0, errors.New("invalid profile image version")
+		return 0, errImageVersion
 	}
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {
@@ -149,7 +148,7 @@ func (s *ProfileStore) ReserveImageVersion(ctx context.Context, owner, key strin
 		}
 	}
 	if maximum == int(^uint(0)>>1) {
-		return 0, errors.New("profile image version exhausted")
+		return 0, errImageExhausted
 	}
 	maximum++
 	for _, record := range records {

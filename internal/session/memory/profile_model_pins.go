@@ -9,6 +9,8 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
 const (
@@ -19,7 +21,7 @@ const (
 
 // errSessionModelValue classifies a present-but-unreadable conversation model
 // pin. Its text names the state_meta schema path and never the stored bytes.
-var errSessionModelValue = errors.New("state_meta session_model value is invalid")
+var errSessionModelValue = config.NewCodedError("session_model_value", "state_meta session_model value is invalid")
 
 // unreadableSessionModel marks a stored pin value that exists but cannot be
 // interpreted. UnreadablePin is the duck-typed marker consumed by the agent
@@ -127,17 +129,17 @@ func (s *ProfileStore) SetSessionModel(ctx context.Context, owner, sessionKey, p
 	provider = strings.TrimPrefix(strings.TrimSpace(provider), "custom:")
 	model = strings.TrimSpace(model)
 	if !validSessionModelField(provider) {
-		return errors.New("invalid profile session model provider")
+		return errModelProvider
 	}
 	if !validSessionModelField(model) {
-		return errors.New("invalid profile session model name")
+		return errModelName
 	}
 	encoded, err := json.Marshal(profileSessionModel{Version: 1, Provider: provider, Model: model})
 	if err != nil {
 		return fmt.Errorf("encode profile session model pin: %w", err)
 	}
 	if len(encoded) > sessionModelValueLimit {
-		return errors.New("profile session model pin exceeds limit")
+		return errModelPinLimit
 	}
 	_, remainder, _ := strings.Cut(sessionKey, ":")
 	if _, err := s.db.SQL().ExecContext(ctx, `INSERT INTO state_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, sessionModelKey(source, remainder), string(encoded)); err != nil {

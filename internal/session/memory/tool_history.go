@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
 const (
@@ -99,13 +101,23 @@ func EmptyToolHistory() ToolHistory {
 	return ToolHistory{Version: ToolHistoryVersion, Batches: []ToolHistoryBatch{}}
 }
 
+// Typed tool-history failures. Each sentinel carries a fixed error_code so
+// warn/error logs name the exact check instead of unknown_error.
+var (
+	errToolHistoryVersion = config.NewCodedError("session_tool_history_version", "unsupported tool history version")
+	errToolHistoryBatch   = config.NewCodedError("session_tool_history_batch", "tool history batch has no calls")
+	errToolHistoryCall    = config.NewCodedError("session_tool_history_call", "tool history call is incomplete")
+	errToolHistorySize    = config.NewCodedError("session_tool_history_size", "tool history exceeds limit")
+	errToolHistoryInvalid = config.NewCodedError("session_tool_history_invalid", "invalid tool history")
+)
+
 // EncodeToolHistory validates and bounds a trace for atomic session storage.
 func EncodeToolHistory(history ToolHistory) (string, string, error) {
 	if history.Version == 0 {
 		history.Version = ToolHistoryVersion
 	}
 	if history.Version != ToolHistoryVersion {
-		return "", "", fmt.Errorf("unsupported tool history version %d", history.Version)
+		return "", "", fmt.Errorf("unsupported tool history version %d: %w", history.Version, errToolHistoryVersion)
 	}
 	if history.Batches == nil {
 		history.Batches = []ToolHistoryBatch{}
@@ -113,13 +125,13 @@ func EncodeToolHistory(history ToolHistory) (string, string, error) {
 	for batchIndex := range history.Batches {
 		batch := &history.Batches[batchIndex]
 		if len(batch.Calls) == 0 {
-			return "", "", fmt.Errorf("tool history batch %d has no calls", batchIndex)
+			return "", "", fmt.Errorf("tool history batch %d has no calls: %w", batchIndex, errToolHistoryBatch)
 		}
 		for callIndex := range batch.Calls {
 			call := &batch.Calls[callIndex]
 			call.Name = strings.TrimSpace(call.Name)
 			if call.Name == "" || strings.TrimSpace(call.Status) == "" || !validToolResultName(*call) {
-				return "", "", fmt.Errorf("tool history call %d:%d is incomplete", batchIndex, callIndex)
+				return "", "", fmt.Errorf("tool history call %d:%d is incomplete: %w", batchIndex, callIndex, errToolHistoryCall)
 			}
 			if call.Arguments == nil {
 				call.Arguments = map[string]interface{}{}
@@ -138,7 +150,7 @@ func EncodeToolHistory(history ToolHistory) (string, string, error) {
 		}
 	}
 	if len(encoded) > MaxToolHistoryBytes {
-		return "", "", fmt.Errorf("tool history exceeds %d bytes", MaxToolHistoryBytes)
+		return "", "", fmt.Errorf("tool history exceeds %d bytes: %w", MaxToolHistoryBytes, errToolHistorySize)
 	}
 	return string(encoded), ToolHistorySearchText(history), nil
 }
@@ -153,15 +165,15 @@ func DecodeToolHistory(encoded string) (ToolHistory, error) {
 		return ToolHistory{}, fmt.Errorf("decode tool history: %w", err)
 	}
 	if history.Version != ToolHistoryVersion || history.Batches == nil {
-		return ToolHistory{}, fmt.Errorf("invalid tool history")
+		return ToolHistory{}, errToolHistoryInvalid
 	}
 	for batchIndex, batch := range history.Batches {
 		if len(batch.Calls) == 0 {
-			return ToolHistory{}, fmt.Errorf("tool history batch %d has no calls", batchIndex)
+			return ToolHistory{}, fmt.Errorf("tool history batch %d has no calls: %w", batchIndex, errToolHistoryBatch)
 		}
 		for callIndex, call := range batch.Calls {
 			if strings.TrimSpace(call.Name) == "" || strings.TrimSpace(call.Status) == "" || !validToolResultName(call) {
-				return ToolHistory{}, fmt.Errorf("tool history call %d:%d is incomplete", batchIndex, callIndex)
+				return ToolHistory{}, fmt.Errorf("tool history call %d:%d is incomplete: %w", batchIndex, callIndex, errToolHistoryCall)
 			}
 		}
 	}
