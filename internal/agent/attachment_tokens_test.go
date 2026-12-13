@@ -199,8 +199,7 @@ func TestAttachmentTokenConfinement(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Same-profile system paths with image content now attach via the
-	// generic fallback: the extension gate that rejected them for MEDIA
-	// no longer drops them for ATTACHMENT.
+	// generic fallback: the old extension gate no longer drops them.
 	stateImg := filepath.Join(ws, "state.db")
 	if err := os.WriteFile(stateImg, data, 0o600); err != nil {
 		t.Fatal(err)

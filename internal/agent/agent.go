@@ -1522,10 +1522,10 @@ finalize:
 	// and persist the stripped text so tokens never re-fire. Generated images
 	// have no automatic delivery; they attach only through ATTACHMENT tokens.
 	if strings.Contains(finalContent, "ATTACHMENT:") {
-		stripped, mediaAttachments := a.resolveResponseAttachments(ctx, reqLog, gateway, senderID, finalContent, outputAttachments)
+		stripped, newAttachments := a.resolveResponseAttachments(ctx, reqLog, gateway, senderID, finalContent, outputAttachments)
 		finalContent = stripped
-		outputAttachments = append(outputAttachments, mediaAttachments...)
-		if strings.TrimSpace(finalContent) == "" && len(mediaAttachments) == 0 {
+		outputAttachments = append(outputAttachments, newAttachments...)
+		if strings.TrimSpace(finalContent) == "" && len(newAttachments) == 0 {
 			finalContent = emptyResponseFallback
 			if streamCallback != nil {
 				streamCallback(StreamChunk{Type: ChunkContent, Text: finalContent})
@@ -1601,7 +1601,7 @@ finalize:
 	if providerErrorText != "" {
 		responseKind = "provider_error"
 	}
-	// Attachments-only turns (MEDIA/FILE tokens stripped all visible text) still
+	// Attachments-only turns (ATTACHMENT tokens stripped all visible text) still
 	// persist so delivery gating and history stay consistent.
 	if (finalContent != "" || len(outputAttachments) > 0) && a.userMemory != nil && sessionGeneration > 0 && !request.Stateless {
 		persistenceStatus = "failed"
