@@ -128,7 +128,19 @@ degradation, ERROR for startup failures and stopped gateways. `chat.completed`/`
 carry `duration_ms` plus the `queue_wait_ms`/`agent_duration_ms`/`delivery_duration_ms` latency split
 and `input_tokens`/`output_tokens` for long-term metrics; per-model counts stay DEBUG-only
 (`gateway.request.complete`). Failures at any level carry a classified `error_code` via `ErrorField`
-(never raw error text), plus `outcome`/`status` and correlation. Correlate by `request_id`; never add
+(never raw error text), plus `outcome`/`status` and correlation. `error_code` is a fixed
+bounded classification (`config.ErrorCode`): every known failure mode in every
+area carries a package-level `*config.CodedError` sentinel (one `errors.go`
+per package, lowercase snake_case area-prefixed codes, fixed developer-owned
+message), created with `config.NewCodedError` and propagated bare or `%w`-wrapped
+so the code survives context layers. To add a failure mode, add a sentinel in
+your package's `errors.go` — never a bare `errors.New` and never dynamic text
+in the classified message. `%v`-formatting an error discards its chain: use
+`%w` (identical text, preserved code). `unknown_error` after full coverage
+means a bug or an unexpected third-party return, never a known check — the two
+deliberate exceptions are the vault TOTP fill (scrubbed secret text cannot
+carry `%w` without reintroducing unscrubbed text into the model-visible
+result) and non-error panic recoveries. Correlate by `request_id`; never add
 requested/completed or chat/tool/diagnostic counts together — a missing completion may mean still
 running. `app.started` means composition finished, not listener readiness. Use
 `log.Server(component)` for infrastructure and `log.Agent(...)` for request work, and propagate
