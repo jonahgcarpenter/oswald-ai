@@ -390,3 +390,99 @@ func TestSupportFileWritesRefused(t *testing.T) {
 		t.Fatal("missing remove accepted")
 	}
 }
+
+func TestRemoveWholeSkill(t *testing.T) {
+	managed := seedLibrary(t)
+	store := NewStore(managed)
+	removed, err := store.Remove("review")
+	if err != nil {
+		t.Fatalf("remove skill: %v", err)
+	}
+	if removed.LoadName != "review" {
+		t.Fatalf("load name = %q", removed.LoadName)
+	}
+	if _, err := os.Stat(filepath.Join(managed, "review")); !os.IsNotExist(err) {
+		t.Fatalf("skill dir still present: %v", err)
+	}
+	if _, err := store.View("review", "", ""); err == nil {
+		t.Fatal("removed skill still viewable")
+	}
+	names := map[string]bool{}
+	for _, skill := range store.List("") {
+		names[skill.LoadName] = true
+	}
+	if names["review"] || !names["deploy"] {
+		t.Fatalf("catalog after remove = %v", names)
+	}
+	if _, err := store.Remove("ghost"); err == nil {
+		t.Fatal("missing skill remove accepted")
+	}
+}
+
+func TestRemoveWholeSkillWithCategoryPrunesParent(t *testing.T) {
+	managed := t.TempDir()
+	store := NewStore(managed)
+	if _, err := store.Create("ship", "Ship fast", "Ship it.", "code"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Unique names load bare even when categorized; the qualified form is
+	// only for same-name duplicates.
+	if _, err := store.Remove("ship"); err != nil {
+		t.Fatalf("remove category skill: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(managed, "code", "ship")); !os.IsNotExist(err) {
+		t.Fatalf("skill dir still present: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(managed, "code")); !os.IsNotExist(err) {
+		t.Fatalf("empty category parent not pruned: %v", err)
+	}
+}
+
+func TestRemoveWholeSkillKeepsNonEmptyCategory(t *testing.T) {
+	managed := t.TempDir()
+	store := NewStore(managed)
+	if _, err := store.Create("one", "One thing", "Body one.", "code"); err != nil {
+		t.Fatalf("create one: %v", err)
+	}
+	if _, err := store.Create("two", "Two thing", "Body two.", "code"); err != nil {
+		t.Fatalf("create two: %v", err)
+	}
+	if _, err := store.Remove("one"); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(managed, "code", "two", "SKILL.md")); err != nil {
+		t.Fatalf("sibling skill missing: %v", err)
+	}
+}
+
+func TestRemoveWholeSkillRefusals(t *testing.T) {
+	managed := seedLibrary(t)
+	store := NewStore(managed)
+	bindPlugin(t, store, "acme")
+	if _, err := store.Remove("acme/shipped"); err == nil {
+		t.Fatal("plugin whole-skill remove accepted")
+	} else if !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("wrong read-only error: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(managed, "dup-a", "same"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeSkillMD(t, filepath.Join(managed, "dup-a", "same"),
+		"---\nname: same\ndescription: Same thing\n---\n\nBody A.\n")
+	if err := os.MkdirAll(filepath.Join(managed, "dup-b", "same"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeSkillMD(t, filepath.Join(managed, "dup-b", "same"),
+		"---\nname: same\ndescription: Same thing\n---\n\nBody B.\n")
+	if _, err := store.Remove("same"); err == nil {
+		t.Fatal("ambiguous whole-skill remove accepted")
+	} else if !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("wrong ambiguous error: %v", err)
+	}
+	if _, err := store.Remove("dup-a/same"); err != nil {
+		t.Fatalf("qualified remove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(managed, "dup-a", "same")); !os.IsNotExist(err) {
+		t.Fatalf("qualified skill dir still present: %v", err)
+	}
+}

@@ -320,3 +320,54 @@ func TestSupportingFileActionsEndToEnd(t *testing.T) {
 		t.Fatalf("action error missing remove: %v", err)
 	}
 }
+
+func TestRemoveWholeSkillThroughTool(t *testing.T) {
+	root := seedManaged(t)
+	handler := NewHandler(root)
+	if _, err := handler(skillContext(), map[string]interface{}{
+		"action": "create", "name": "review", "file_path": "references/api.md", "content": "# API\nUse v2.\n",
+	}); err != nil {
+		t.Fatalf("create file: %v", err)
+	}
+	result, err := handler(skillContext(), map[string]interface{}{"action": "remove", "name": "review"})
+	if err != nil {
+		t.Fatalf("remove skill: %v", err)
+	}
+	if !strings.Contains(result.Content, `"review" removed`) {
+		t.Fatalf("unexpected remove content %q", result.Content)
+	}
+	if _, err := os.Stat(filepath.Join(root, "skills", "review")); !os.IsNotExist(err) {
+		t.Fatalf("skill dir still present: %v", err)
+	}
+	if _, err := handler(skillContext(), map[string]interface{}{"action": "view", "name": "review"}); err == nil {
+		t.Fatal("removed skill still viewable")
+	}
+	listed, err := handler(skillContext(), map[string]interface{}{"action": "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(listed.Content, "review") {
+		t.Fatalf("removed skill still listed: %q", listed.Content)
+	}
+}
+
+func TestRemoveWholeSkillAmbiguousAndPlugin(t *testing.T) {
+	root := seedManaged(t)
+	handler := NewHandler(root)
+	if _, err := handler(skillContext(), map[string]interface{}{"action": "remove", "name": "ghost"}); err == nil {
+		t.Fatal("missing skill remove accepted")
+	}
+	pluginDir := filepath.Join(t.TempDir(), "demo", "skills", "shipped")
+	if err := os.MkdirAll(pluginDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pluginDir, "SKILL.md"), []byte("---\nname: shipped\ndescription: Bundled skill\n---\n\nBundled body.\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	bound := NewHandlerWithPlugins(root, []skills.PluginRoot{{Key: "demo", Dir: filepath.Dir(pluginDir)}})
+	if _, err := bound(skillContext(), map[string]interface{}{"action": "remove", "name": "demo/shipped"}); err == nil {
+		t.Fatal("plugin whole-skill remove accepted")
+	} else if !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("wrong read-only error: %v", err)
+	}
+}

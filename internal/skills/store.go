@@ -483,7 +483,8 @@ func (s *Store) UpdateFile(name, filePath, oldText, newContent string) (Skill, e
 }
 
 // RemoveFile deletes one supporting file from a managed skill. SKILL.md
-// itself is never removable here: skill deletion stays a CLI operation.
+// itself is never removable here: omit file_path to delete the whole skill
+// via Remove instead.
 func (s *Store) RemoveFile(name, filePath string) (Skill, error) {
 	skill, err := s.resolveManagedSkill(name)
 	if err != nil {
@@ -508,6 +509,52 @@ func (s *Store) RemoveFile(name, filePath string) (Skill, error) {
 	}
 	if err := os.Remove(abs); err != nil {
 		return Skill{}, errStoreDown
+	}
+	return skill, nil
+}
+
+// Remove deletes one managed skill directory in full: SKILL.md plus all
+// supporting files and subdirectories. Plugin-bundled skills stay read-only;
+// ambiguous names still require the category-qualified form via
+// resolveManagedSkill. The single-level category parent is pruned when the
+// removal leaves it empty.
+func (s *Store) Remove(name string) (Skill, error) {
+	skill, err := s.resolveManagedSkill(name)
+	if err != nil {
+		return Skill{}, err
+	}
+	managed := strings.TrimSpace(s.managed)
+	if managed == "" {
+		return Skill{}, errStoreDown
+	}
+	managedBase, err := filepath.EvalSymlinks(managed)
+	if err != nil {
+		return Skill{}, errStoreDown
+	}
+	info, err := os.Lstat(skill.Dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Skill{}, fmt.Errorf("unknown skill %q: %w", name, errUnknownSkill)
+		}
+		return Skill{}, errStoreDown
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return Skill{}, errStoreDown
+	}
+	dirBase, err := filepath.EvalSymlinks(skill.Dir)
+	if err != nil {
+		return Skill{}, errStoreDown
+	}
+	if dirBase == managedBase || !strings.HasPrefix(dirBase, managedBase+string(filepath.Separator)) {
+		return Skill{}, errStoreDown
+	}
+	if err := os.RemoveAll(dirBase); err != nil {
+		return Skill{}, errStoreDown
+	}
+	if parent := filepath.Dir(dirBase); parent != managedBase {
+		if entries, err := os.ReadDir(parent); err == nil && len(entries) == 0 {
+			_ = os.Remove(parent)
+		}
 	}
 	return skill, nil
 }

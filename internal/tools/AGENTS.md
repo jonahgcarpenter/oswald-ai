@@ -27,9 +27,11 @@ which gateways map to and the API intersects with caller `named`/`allowed_tools`
   leaf package; catalog/index/reads owned by `internal/skills/`): `list` (compact
   name/description/category index, 200-row cap), `view` (full body or one supporting file),
   `create` (slug-validated new `SKILL.md`, or `file_path` supporting file in an existing
-  skill), `update`/`remove` (supporting-file shapes via `file_path`; updates keep exact
-  unique `old_text` and never bump `version:`, `remove` never takes `SKILL.md` itself;
-  plugin skills read-only for every write shape). Installed plugin skill views carry a plugin-runtime footer (bare-name
+  skill), `update` (body or `file_path` supporting file; updates keep exact
+  unique `old_text` and never bump `version:`), `remove` (whole skill when
+  `file_path` is omitted, else one supporting file via `file_path`;
+  `file_path: SKILL.md` stays refused; plugin skills read-only for every write
+  shape). Installed plugin skill views carry a plugin-runtime footer (bare-name
   invocation, other-systems-docs disclaimer); profile skills and
   supporting-file reads carry none. Unknown arguments rejected; authenticated principal required.
   Full searchable history.
