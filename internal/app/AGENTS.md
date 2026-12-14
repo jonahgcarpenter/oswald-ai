@@ -91,10 +91,13 @@ fires twice, so rapid successive writes coalesce.
   turn by default (text-only, consumed after the next tool result); unconsumed steers auto-run
   as the next turn.
 - `/model` shows `Current: <provider>/<model>` with `(context N)` when the window was
-  reported, plus configured providers; `/model <provider>`
+  reported, plus configured providers and (when configured) a numbered `Favorites:`
+  section (max 5, `model_favorites` in `state_meta`); `/model <provider>`
   lists that provider's models live (capped at 40 with an ellipsis note); `/model
   <provider>/<model>` pins the conversation — live from the next turn, survives `/new`, changed
-  only by setting another model. `/model <provider>/<model> --global` writes the acting profile's
+  only by setting another model; `/model <number>` pins that favorite; `/model fav
+  <list|add|remove>` manages favorites (`add`/`remove` take `<provider>/<model>`,
+  `remove` also takes the list number). `/model <provider>/<model> --global` writes the acting profile's
   `model.provider` + `model.default` through the mediated config path (staged validation,
   last-known-good, one atomic commit), applies live via the reload applier on its next watcher
   tick, and pins the acting conversation; it runs under the per-profile writer fence.
