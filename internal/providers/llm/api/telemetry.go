@@ -103,7 +103,7 @@ func (c *Client) beginMeasurement(ctx context.Context, model, operation, transpo
 			fields = append(fields, config.F("time_to_first_output_ms", *m.firstOutput))
 		}
 		switch m.doneReason {
-		case "stop", "length", "tool_calls", "function_call", "content_filter":
+		case "stop", "length", "tool_calls", "content_filter":
 			fields = append(fields, config.F("done_reason", m.doneReason))
 		}
 		if code := config.HTTPStatus(err); code != 0 {

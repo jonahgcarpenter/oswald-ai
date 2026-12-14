@@ -698,10 +698,16 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	// absolute per-turn backstop.
 	emptyConsecutive := 0
 	emptyTotal := 0
+	// lengthContinued bounds max_tokens truncation recovery to a single
+	// continuation pass. lengthPrefix preserves the truncated partial text so
+	// the resumed answer is concatenated, not replaced.
+	lengthContinued := false
+	var lengthPrefix strings.Builder
+	var lengthPrefixThinking strings.Builder
 	useFallback := func(content string) {
 		accumulatedContent.Reset()
 		accumulatedContent.WriteString(content)
-		lastResp = &llm.ChatResponse{Model: target.Model, Message: llm.ChatMessage{Role: "assistant", Content: content}}
+		lastResp = &llm.ChatResponse{Model: target.Model, Message: llm.ChatMessage{Role: "assistant", Content: content}, DoneReason: llm.FinishStop}
 		if streamCallback != nil {
 			streamCallback(StreamChunk{Type: ChunkContent, Text: content})
 		}
@@ -903,6 +909,16 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			if errors.Is(err, context.Canceled) {
 				return nil, err
 			}
+			// A failed continuation after length truncation still delivers the
+			// preserved partial as a visibly truncated turn instead of a
+			// generic provider error. lastResp still holds the length partial.
+			if lengthPrefix.Len() > 0 && lastResp != nil && llm.NormalizeFinishReason(lastResp.DoneReason) == llm.FinishLength {
+				reqLog.Warn("agent.response.length_continue_failed", "length continuation failed; delivering truncated partial",
+					config.F("status", "degraded"),
+					config.ErrorField(err),
+				)
+				goto finalize
+			}
 			if err != nil && llm.IsContextLengthExceededError(err) {
 				useFallback(contextCompactionFallback)
 				goto finalize
@@ -1018,35 +1034,147 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			config.F("tool_call_count", len(resp.Message.ToolCalls)),
 			config.F("thinking_chars", len(resp.Message.Thinking)),
 			config.F("content_chars", len(resp.Message.Content)),
+			config.F("finish_reason", llm.NormalizeFinishReason(resp.DoneReason)),
 		)
 
-		// No tool calls — the model is done, unless it produced no visible
-		// response. In that case inject a static continue prompt once and run
-		// another iteration with the full tool catalog intact so tool-driven
-		// work can continue.
-		if len(resp.Message.ToolCalls) == 0 {
-			// A steered follow-up always forces one more model call so the
-			// correction is never swallowed by loop exit and never fires a
-			// dead call on unchanged messages.
-			if drainSteers() > 0 {
-				continue
-			}
-			visibleContent := accumulatedContent.String()
-			if visibleContent == "" {
-				visibleContent = resp.Message.Content
-			}
-			if strings.TrimSpace(visibleContent) == "" && emptyConsecutive < maxConsecutiveEmptyRetries && emptyTotal < maxEmptyRetriesPerTurn {
-				emptyConsecutive++
-				emptyTotal++
-				messages = append(messages, llm.ChatMessage{Role: "user", Content: emptyResponseRetryPrompt})
-				reqLog.Warn("agent.response.empty_retry", "model returned no visible response; retrying",
-					config.F("thinking_chars", len(resp.Message.Thinking)),
-					config.F("retry_attempt", emptyTotal),
-					config.F("status", "retry"),
+		// The provider terminal finish reason is the authoritative
+		// turn-complete signal. Content shape alone never completes a turn.
+		doneReason := llm.NormalizeFinishReason(resp.DoneReason)
+		hasTools := len(resp.Message.ToolCalls) > 0
+		if doneReason == "" {
+			reqLog.Warn("agent.response.missing_finish_reason", "provider omitted finish reason; using text-shape fallback",
+				config.F("tool_call_count", len(resp.Message.ToolCalls)),
+				config.F("status", "degraded"),
+			)
+		}
+
+		// max_tokens truncation never delivers partial text as finished.
+		// Append the partial assistant message and run one bounded
+		// continuation pass; a second length still truncates the turn.
+		if doneReason == llm.FinishLength {
+			if len(resp.Message.ToolCalls) > 0 {
+				reqLog.Warn("agent.response.length_with_tools", "ignoring partial tool calls from length-truncated response",
+					config.F("tool_call_count", len(resp.Message.ToolCalls)),
+					config.F("status", "degraded"),
 				)
-				continue
 			}
-			reqLog.Debug("agent.loop.complete", "agent loop completed", config.F("iteration_count", iteration))
+			if lengthContinued {
+				reqLog.Debug("agent.loop.complete", "agent loop completed on repeated length truncation",
+					config.F("iteration_count", iteration),
+					config.F("finish_reason", doneReason),
+				)
+				break
+			}
+			lengthContinued = true
+			partialContent := resp.Message.Content
+			if partialContent == "" {
+				partialContent = accumulatedContent.String()
+			}
+			if strings.TrimSpace(partialContent) != "" {
+				lengthPrefix.WriteString(partialContent)
+			}
+			if strings.TrimSpace(resp.Message.Thinking) != "" {
+				lengthPrefixThinking.WriteString(resp.Message.Thinking)
+			}
+			// Preserve the partial for model context: the continuation
+			// resumes where the truncation cut off.
+			messages = append(messages, resp.Message)
+			reqLog.Warn("agent.response.length_continue", "length-truncated response; running one continuation pass",
+				config.F("iteration", iteration),
+				config.F("status", "retry"),
+			)
+			continue
+		}
+		// A length-truncated prefix was recovered: tool and text paths below
+		// operate on the resumed turn, while finalize prepends the prefix.
+		if hasTools && doneReason != llm.FinishContentFilter {
+			if doneReason != "" && doneReason != llm.FinishToolCalls {
+				reqLog.Warn("agent.response.finish_mismatch", "tool calls with non-tool finish reason; executing tools",
+					config.F("finish_reason", doneReason),
+					config.F("tool_call_count", len(resp.Message.ToolCalls)),
+					config.F("status", "degraded"),
+				)
+			}
+		} else if !hasTools {
+			if doneReason == llm.FinishToolCalls {
+				reqLog.Warn("agent.response.tool_calls_missing", "tool_calls finish reason without parsable calls; treating as empty",
+					config.F("status", "degraded"),
+				)
+			} else if doneReason == llm.FinishContentFilter {
+				reqLog.Debug("agent.loop.complete", "agent loop completed on content filter",
+					config.F("iteration_count", iteration),
+					config.F("finish_reason", doneReason),
+					config.F("status", "degraded"),
+				)
+				break
+			} else {
+				// stop / empty legacy fallback / unknown: text completes the
+				// turn unless it is blank (empty-retry) or steered.
+				// A steered follow-up always forces one more model call so the
+				// correction is never swallowed by loop exit and never fires a
+				// dead call on unchanged messages.
+				if drainSteers() > 0 {
+					continue
+				}
+				visibleContent := accumulatedContent.String()
+				if visibleContent == "" {
+					visibleContent = resp.Message.Content
+				}
+				if lengthPrefix.Len() > 0 {
+					visibleContent = lengthPrefix.String() + visibleContent
+				}
+				if strings.TrimSpace(visibleContent) == "" && emptyConsecutive < maxConsecutiveEmptyRetries && emptyTotal < maxEmptyRetriesPerTurn {
+					emptyConsecutive++
+					emptyTotal++
+					messages = append(messages, llm.ChatMessage{Role: "user", Content: emptyResponseRetryPrompt})
+					reqLog.Warn("agent.response.empty_retry", "model returned no visible response; retrying",
+						config.F("thinking_chars", len(resp.Message.Thinking)),
+						config.F("retry_attempt", emptyTotal),
+						config.F("status", "retry"),
+					)
+					continue
+				}
+				reqLog.Debug("agent.loop.complete", "agent loop completed",
+					config.F("iteration_count", iteration),
+					config.F("finish_reason", doneReason),
+				)
+				break
+			}
+			if doneReason == llm.FinishToolCalls {
+				// Claimed tool_calls but nothing parsable: give the model one
+				// empty-retry chance with tools intact before degrading.
+				if drainSteers() > 0 {
+					continue
+				}
+				visibleContent := accumulatedContent.String()
+				if visibleContent == "" {
+					visibleContent = resp.Message.Content
+				}
+				if strings.TrimSpace(visibleContent) == "" && emptyConsecutive < maxConsecutiveEmptyRetries && emptyTotal < maxEmptyRetriesPerTurn {
+					emptyConsecutive++
+					emptyTotal++
+					messages = append(messages, llm.ChatMessage{Role: "user", Content: emptyResponseRetryPrompt})
+					reqLog.Warn("agent.response.empty_retry", "tool_calls reason without tools; retrying",
+						config.F("retry_attempt", emptyTotal),
+						config.F("status", "retry"),
+					)
+					continue
+				}
+				reqLog.Debug("agent.loop.complete", "agent loop completed on tool_calls without tools",
+					config.F("iteration_count", iteration),
+					config.F("finish_reason", doneReason),
+					config.F("status", "degraded"),
+				)
+				break
+			}
+		} else {
+			// content_filter with partial tool calls: never execute partial
+			// invocations; deliver the text as a degraded filtered turn.
+			reqLog.Debug("agent.loop.complete", "agent loop completed on content filter with partial tools ignored",
+				config.F("iteration_count", iteration),
+				config.F("finish_reason", doneReason),
+				config.F("status", "degraded"),
+			)
 			break
 		}
 		// The response did productive work, so the per-occurrence blank
@@ -1077,7 +1205,8 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				}
 				reqLog.Debug("agent.loop.client_tools", "returning caller-owned tool calls",
 					config.F("iteration", iteration),
-					config.F("tool_call_count", len(clientCalls)))
+					config.F("tool_call_count", len(clientCalls)),
+					config.F("finish_reason", llm.NormalizeFinishReason(resp.DoneReason)))
 				response := &Response{Kind: "tool_calls", Model: target.Model, Response: finalContent, Thinking: finalThinking, ToolCalls: clientCalls, OswaldTools: oswaldTimeline, ServiceTier: request.ServiceTier}
 				response.setObservedUsage(usage.Snapshot())
 				return response, nil
@@ -1490,14 +1619,32 @@ finalize:
 	// Extract the final response content. The LLM client already handles
 	// thinking-to-content promotion for non-streaming calls.
 	// When progress is displayed, content is tracked separately via the callback.
+	// A length-truncated prefix is prepended so the resumed answer is whole.
 	finalContent := accumulatedContent.String()
 	if finalContent == "" && lastResp != nil {
 		finalContent = lastResp.Message.Content
+	}
+	if lengthPrefix.Len() > 0 {
+		prefix := lengthPrefix.String()
+		// A failed continuation leaves lastResp holding the same partial
+		// already saved in the prefix; do not duplicate it.
+		if finalContent == "" {
+			finalContent = prefix
+		} else if finalContent != prefix {
+			finalContent = prefix + finalContent
+		}
 	}
 
 	finalThinking := accumulatedThinking.String()
 	if finalThinking == "" && lastResp != nil {
 		finalThinking = lastResp.Message.Thinking
+	}
+	if lengthPrefixThinking.Len() > 0 && !strings.Contains(finalThinking, lengthPrefixThinking.String()) {
+		finalThinking = lengthPrefixThinking.String() + finalThinking
+	}
+	finalDoneReason := ""
+	if lastResp != nil {
+		finalDoneReason = llm.NormalizeFinishReason(lastResp.DoneReason)
 	}
 	if strings.TrimSpace(finalContent) == "" {
 		// The in-loop empty retries already gave the model two more turns
@@ -1607,14 +1754,14 @@ finalize:
 		persistenceStatus = "failed"
 		storedReplay := memory.SessionTurn{UserText: userMemoryContent, AssistantText: finalContent, ToolNames: uniqueToolNames(toolAnnotations), ToolHistory: toolHistory}
 		completedPressure := tokenbudget.EstimateCompletedRequest(promptContext.EstimatedBefore, storedReplay.UserText, memory.SessionTurnMessages(storedReplay))
-		finishReason := "stop"
+		finishReason := llm.FinishStop
 		completionTokens := 0
 		if providerErrorText != "" {
 			finishReason = "error"
 		}
 		if lastResp != nil {
-			if strings.TrimSpace(lastResp.DoneReason) != "" {
-				finishReason = strings.TrimSpace(lastResp.DoneReason)
+			if normalized := llm.NormalizeFinishReason(lastResp.DoneReason); normalized != "" {
+				finishReason = normalized
 			}
 			completionTokens = lastResp.CompletionTokens
 		}
@@ -1638,7 +1785,7 @@ finalize:
 	}
 
 	responseStatus := "ok"
-	if temporaryParserFallback || imageSizeFallbackUsed || toolGovernanceStopReason != "" || finalContent == contextCompactionFallback || finalContent == generatedImagePartialResponse || providerErrorText != "" {
+	if temporaryParserFallback || imageSizeFallbackUsed || toolGovernanceStopReason != "" || finalContent == contextCompactionFallback || finalContent == generatedImagePartialResponse || providerErrorText != "" || finalDoneReason == llm.FinishLength || finalDoneReason == llm.FinishContentFilter {
 		responseStatus = "degraded"
 	}
 	reqLog.Debug("agent.response.detail", "completed agent response",
@@ -1646,6 +1793,7 @@ finalize:
 		config.F("response_chars", len(finalContent)),
 		config.F("thinking_chars", len(finalThinking)),
 		config.F("tool_call_count", toolExecutionCount),
+		config.F("finish_reason", finalDoneReason),
 		config.F("duration_ms", time.Since(startedAt).Milliseconds()),
 		config.F("status", responseStatus),
 	)
@@ -1661,12 +1809,12 @@ finalize:
 		SourceTurnID:      storedTurn.ID,
 		SessionGeneration: storedTurn.Generation,
 		ServiceTier:       request.ServiceTier,
-		Truncated:         toolGovernanceStopReason == iterationBudgetStopReason,
+		Truncated:         toolGovernanceStopReason == iterationBudgetStopReason || finalDoneReason == llm.FinishLength,
 	}
 	if lastResp != nil {
-		switch strings.TrimSpace(lastResp.DoneReason) {
-		case "length", "content_filter":
-			final.FinishReason = strings.TrimSpace(lastResp.DoneReason)
+		switch llm.NormalizeFinishReason(lastResp.DoneReason) {
+		case llm.FinishLength, llm.FinishContentFilter:
+			final.FinishReason = llm.NormalizeFinishReason(lastResp.DoneReason)
 		}
 	}
 	final.setObservedUsage(usage.Snapshot())

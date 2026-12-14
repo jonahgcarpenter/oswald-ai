@@ -195,7 +195,11 @@ func (c *Client) Chat(ctx context.Context, req llm.ChatRequest, cb func(llm.Chat
 	if cb != nil {
 		cb(llm.ChatMessage{Role: "assistant", Content: text})
 	}
-	return &llm.ChatResponse{Model: model, Message: llm.ChatMessage{Role: "assistant", Content: text}, DurationMS: time.Since(started).Milliseconds(), DoneReason: "stop"}, nil
+	// The CLI wrapper surfaces assistant text only: no length, content_filter,
+	// or tool-call stop reasons are available, so every successful turn reports
+	// a clean stop. Length handling and tool routing still apply downstream via
+	// the shared llm.Finish* contract.
+	return &llm.ChatResponse{Model: model, Message: llm.ChatMessage{Role: "assistant", Content: text}, DurationMS: time.Since(started).Milliseconds(), DoneReason: llm.FinishStop}, nil
 }
 
 // parseStreamJSON extracts assistant text from `claude -p --output-format

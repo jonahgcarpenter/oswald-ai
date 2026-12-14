@@ -28,14 +28,16 @@ type Response struct {
 	// Error so runtime telemetry keeps provider failures distinct.
 	ToolChoiceError string `json:"-"`
 	// FinishReason carries the terminal provider stop reason for text
-	// answers ("stop" or "length"). Empty behaves as "stop"; tool_calls
-	// answers are reported separately via ToolCalls.
+	// answers ("stop", "length", "content_filter"). Empty behaves as "stop";
+	// tool_calls answers are reported separately via ToolCalls. length means
+	// the turn ended on max_tokens truncation (Truncated is true).
 	FinishReason string `json:"-"`
 	// ServiceTier echoes the caller's validated service_tier request value
 	// in completion responses. Empty omits it.
 	ServiceTier string `json:"-"`
-	// Truncated reports that the turn halted on the per-request model
-	// iteration cap: results above may be partial.
+	// Truncated reports a partial turn: provider max_tokens truncation
+	// (finish_reason length) or the per-request model iteration cap. Results
+	// above may be partial.
 	Truncated bool   `json:"-"`
 	Model     string `json:"model"`
 	Response  string `json:"response,omitempty"`
