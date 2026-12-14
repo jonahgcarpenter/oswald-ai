@@ -52,7 +52,9 @@ File-scoped `CreateFile`/`UpdateFile`/`RemoveFile` write only single-level paths
 directly under `references/`, `templates/`, `scripts/`, or `assets/` inside
 managed skills (plugin roots refuse with their origin); the 1 MiB and 64-file
 caps, symlink/escape/NUL refusals, and the 64-file listing bound apply to
-writes as well as reads. `remove` never takes `SKILL.md` itself and updates to
+writes as well as reads. Whole-skill `Remove` deletes the skill directory
+(confined inside the managed root, symlink-refused, empty single-level
+category parent pruned); `file_path: SKILL.md` stays refused and updates to
 supporting files never bump `version:`.
 
 ## Tests

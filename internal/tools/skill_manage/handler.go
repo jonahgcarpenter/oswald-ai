@@ -206,6 +206,13 @@ func update(store *skills.Store, name, oldText, content, filePath string) (gover
 }
 
 func remove(store *skills.Store, name, filePath string) (governance.Result, error) {
+	if strings.TrimSpace(filePath) == "" {
+		skill, err := store.Remove(name)
+		if err != nil {
+			return governance.Result{}, fmt.Errorf("skill_manage: %w", err)
+		}
+		return governance.Result{Content: fmt.Sprintf("Skill %q removed.", skill.LoadName), Outcome: governance.OutcomeProductive}, nil
+	}
 	skill, err := store.RemoveFile(name, filePath)
 	if err != nil {
 		return governance.Result{}, fmt.Errorf("skill_manage: %w", err)
