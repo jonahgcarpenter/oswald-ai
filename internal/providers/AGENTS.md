@@ -15,9 +15,10 @@ Backends live underneath and all implement `llm.Chatter`:
   sync-first `POST /v1/chat/completions` and `POST /v1/embeddings` with Bifrost async
   submit/poll fallback, SSE streaming (`data:` lines, 1 MiB scanner buffer,
   index-sorted `delta.tool_calls` with missing-index disambiguation, `[DONE]`
-  terminates, `stream_options.include_usage`), tolerant wire (`arguments` string or
-  object, `content` string/parts/null, `finish_reason: function_call` → `tool_calls`,
-  `error` string/object plus `detail`/`message` shapes, `required:[]` always emitted
+  terminates, `stream_options.include_usage`, empty final chunks never erase the
+  terminal reason), tolerant wire (`arguments` string or
+  object, `content` string/parts/null, `finish_reason` normalized via
+  `llm.NormalizeFinishReason`, `error` string/object plus `detail`/`message` shapes, `required:[]` always emitted
   explicitly, usage with `completion_tokens_details`/`output_tokens_details`
   reasoning nests), and once-only alias retries (`max_tokens` →
   `max_completion_tokens`, drop `parallel_tool_calls`). Auth is bearer plus virtual

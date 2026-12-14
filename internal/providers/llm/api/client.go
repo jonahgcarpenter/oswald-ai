@@ -663,7 +663,7 @@ func (c *Client) decodeChatResponse(ctx context.Context, rawBody []byte, model s
 		msg.Role = "assistant"
 	}
 	durationMS := time.Since(startedAt).Milliseconds()
-	doneReason := normalizeFinishReason(choice.FinishReason)
+	doneReason := llm.NormalizeFinishReason(choice.FinishReason)
 	if m := measurementFromContext(ctx); m != nil {
 		m.doneReason = doneReason
 	}
@@ -677,15 +677,6 @@ func (c *Client) decodeChatResponse(ctx context.Context, rawBody []byte, model s
 		DurationMS:       durationMS,
 		DoneReason:       doneReason,
 	}, nil
-}
-
-func normalizeFinishReason(reason string) string {
-	switch strings.TrimSpace(reason) {
-	case "function_call":
-		return "tool_calls"
-	default:
-		return strings.TrimSpace(reason)
-	}
 }
 
 func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model string, startedAt time.Time, chatStreamCallback func(chunk llm.ChatMessage)) (*llm.ChatResponse, error) {
@@ -753,9 +744,9 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 		if !ok {
 			continue
 		}
-		final.DoneReason = normalizeFinishReason(choice.FinishReason)
-		if choice.FinishReason != "" {
-			m.doneReason = normalizeFinishReason(choice.FinishReason)
+		if strings.TrimSpace(choice.FinishReason) != "" {
+			final.DoneReason = llm.NormalizeFinishReason(choice.FinishReason)
+			m.doneReason = final.DoneReason
 		}
 		content := contentToString(choice.Delta.Content)
 		thinking := firstNonEmpty(choice.Delta.ReasoningContent, choice.Delta.Thinking, choice.Delta.Reasoning)

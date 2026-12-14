@@ -566,7 +566,7 @@ func (c *Client) doChat(ctx context.Context, tokens TokenSet, req llm.ChatReques
 	}
 	switch completed.Status {
 	case "completed":
-		final.DoneReason = "stop"
+		final.DoneReason = llm.FinishStop
 	case "incomplete":
 		kind := ""
 		if completed.IncompleteDetails != nil {
@@ -575,13 +575,15 @@ func (c *Client) doChat(ctx context.Context, tokens TokenSet, req llm.ChatReques
 				kind = strings.TrimSpace(completed.IncompleteDetails.Reason)
 			}
 		}
-		switch kind {
-		case "max_output_tokens", "length":
-			final.DoneReason = "length"
-		case "content_filter":
-			final.DoneReason = "content_filter"
-		default:
-			final.DoneReason = "stop"
+		final.DoneReason = llm.NormalizeFinishReason(kind)
+		if final.DoneReason == "" {
+			final.DoneReason = llm.FinishStop
+		}
+		// An incomplete response without a recognized kind still means the
+		// model did not cleanly stop; unknown kinds stay visible via
+		// NormalizeFinishReason instead of collapsing silently.
+		if final.DoneReason != llm.FinishLength && final.DoneReason != llm.FinishContentFilter && final.DoneReason != llm.FinishStop {
+			final.DoneReason = llm.FinishStop
 		}
 	default:
 		if completed.Error != nil && strings.TrimSpace(completed.Error.Message) != "" {
@@ -590,6 +592,11 @@ func (c *Client) doChat(ctx context.Context, tokens TokenSet, req llm.ChatReques
 		}
 		status, outcome = "error", "error"
 		return nil, fmt.Errorf("codex chat failed (status %q): %w", strings.TrimSpace(completed.Status), errCodexFailed)
+	}
+	// Tool calls dominate the terminal reason across providers: a completed
+	// Codex response carrying function calls is a tool turn, not a clean stop.
+	if len(calls) > 0 {
+		final.DoneReason = llm.FinishToolCalls
 	}
 	usage.Status = status
 	usage.UsageReported = completed.Usage.reported
