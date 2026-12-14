@@ -679,10 +679,6 @@ func (c *Client) decodeChatResponse(ctx context.Context, rawBody []byte, model s
 	}, nil
 }
 
-func normalizeFinishReason(reason string) string {
-	return llm.NormalizeFinishReason(reason)
-}
-
 func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model string, startedAt time.Time, chatStreamCallback func(chunk llm.ChatMessage)) (*llm.ChatResponse, error) {
 	requestLog := c.requestLog(ctx, model)
 	m := measurementFromContext(ctx)

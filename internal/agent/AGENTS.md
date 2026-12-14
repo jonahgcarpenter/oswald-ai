@@ -38,11 +38,13 @@ if pressure >= 70%: Summarize(pre-keep turns + previous summary) -> merged markd
 if over 100%: trim pre-keep turns to 70% first (still searchable), then compact as above
 for iteration:
     response = chatWithImageRetries() // up to 5 attempts, shrinking images
-    normalize tool call IDs; record usage
-    if response has no tool calls:
-        if blank and consecutive/total retry budget remains:
-            append review nudge; continue // resets on productive iterations
-        break
+    normalize tool call IDs; record usage; normalize finish_reason (llm.NormalizeFinishReason)
+    switch finish_reason (authoritative; content shape never completes a turn):
+        length: append partial assistant message; if first length: continue once (concatenate on recovery); else break truncated
+        tool_calls (or tools present with stop/empty/unknown mismatch): tool path below (length/content_filter partial tools are ignored, never executed)
+        stop / empty legacy / unknown with no tools: if steered: continue; if blank and retry budget remains: append review nudge; continue; else break
+        content_filter with no tools (or with tools ignored): break degraded
+        tool_calls with no parsable tools: empty-retry once, else break degraded
     append assistant message
     for each call in order:
         stream tool_call; BeforeExecution (governance)
@@ -52,7 +54,7 @@ for iteration:
     break loop on GlobalStopReason (degraded final answer)
 if governance exhausted: final tool-less call announcing the spent budget
     (one retry with the same review nudge if it returns blank)
-finalize: pick final content, resolve ATTACHMENT, AppendPendingSessionTurn (skipped if stateless)
+finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendPendingSessionTurn with normalized AssistantFinishReason (skipped if stateless)
 ```
 
 ## Invariants (every change is reviewed against these)
