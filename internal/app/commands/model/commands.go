@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
+	"github.com/jonahgcarpenter/oswald-ai/internal/session/memory"
 )
 
 const (
@@ -54,10 +56,19 @@ func (f DefaultsFunc) SetProfileDefault(ctx context.Context, provider, model str
 	return f(ctx, provider, model)
 }
 
+// Favorites reads and writes the profile's favorite models (max 5).
+// Implementations persist per profile in state_meta; absent rows read empty.
+type Favorites interface {
+	ModelFavorites(ctx context.Context, owner string) ([]memory.ModelFavorite, error)
+	AddModelFavorite(ctx context.Context, owner, provider, model string) ([]memory.ModelFavorite, error)
+	RemoveModelFavorite(ctx context.Context, owner, provider, model string) ([]memory.ModelFavorite, error)
+}
+
 type handler struct {
 	router   Router
 	pins     Pins
 	defaults Defaults
+	favs     Favorites
 }
 
 // New creates the /model command.
@@ -65,8 +76,15 @@ func New(router Router, pins Pins, defaults Defaults) commands.Handler {
 	return &handler{router: router, pins: pins, defaults: defaults}
 }
 
+// NewWithFavorites creates the /model command with favorites support.
+// A nil favs keeps legacy behavior: no Favorites section, numeric and fav
+// subcommands fall through to provider routing.
+func NewWithFavorites(router Router, pins Pins, defaults Defaults, favs Favorites) commands.Handler {
+	return &handler{router: router, pins: pins, defaults: defaults, favs: favs}
+}
+
 func (h *handler) Definition() commands.Definition {
-	return commands.Definition{Name: "model", Summary: "Show or set the model for this conversation", Usage: "/model [provider] | /model <provider>/<model> [--global]"}
+	return commands.Definition{Name: "model", Summary: "Show or set the model for this conversation", Usage: "/model [provider] | /model <provider>/<model> [--global] | /model <number> | /model fav <list|add|remove>"}
 }
 
 func (h *handler) Execute(ctx context.Context, req commands.Request) (commands.Result, error) {
@@ -75,7 +93,9 @@ func (h *handler) Execute(ctx context.Context, req commands.Request) (commands.R
 	}
 	globalProvider, globalModel, isGlobal := globalSelectionArgs(req.Args)
 	if !isGlobal {
-		if len(req.Args) > 1 {
+		// fav subcommands validate their own arity below.
+		if len(req.Args) > 0 && h.favs != nil && strings.TrimSpace(req.Args[0]) == "fav" {
+		} else if len(req.Args) > 1 {
 			return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}, nil
 		}
 		for _, arg := range req.Args {
@@ -92,6 +112,15 @@ func (h *handler) Execute(ctx context.Context, req commands.Request) (commands.R
 	}
 	if len(req.Args) == 0 {
 		return h.show(ctx, req), nil
+	}
+
+	if h.favs != nil && strings.TrimSpace(req.Args[0]) == "fav" {
+		return h.fav(ctx, req), nil
+	}
+	if h.favs != nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(req.Args[0])); err == nil && len(req.Args) == 1 {
+			return h.setNumber(ctx, req, n), nil
+		}
 	}
 
 	arg := strings.TrimSpace(req.Args[0])
@@ -160,6 +189,14 @@ func (h *handler) show(ctx context.Context, req commands.Request) commands.Resul
 	} else {
 		fmt.Fprintf(&text, "Current: %s/%s\n", target.Provider, target.Model)
 	}
+	if h.favs != nil {
+		if favorites, err := h.favs.ModelFavorites(ctx, owner); err == nil && len(favorites) > 0 {
+			text.WriteString("Favorites:\n")
+			for i, fav := range favorites {
+				fmt.Fprintf(&text, "  %d. %s (%s)\n", i+1, fav.Model, fav.Provider)
+			}
+		}
+	}
 	if len(statuses) == 0 {
 		text.WriteString("Providers: none configured\n")
 	} else {
@@ -172,7 +209,11 @@ func (h *handler) show(ctx context.Context, req commands.Request) commands.Resul
 			}
 		}
 	}
-	text.WriteString("Use /model <provider> to list its models, /model <provider>/<model> to set.")
+	if h.favs != nil {
+		text.WriteString("Use /model <number> or /model <provider>/<model> to set. Use /model fav add <provider>/<model> to save a favorite (max 5).")
+	} else {
+		text.WriteString("Use /model <provider> to list its models, /model <provider>/<model> to set.")
+	}
 
 	return commands.Result{Text: text.String(), Outcome: commands.Outcome{Status: "ok", Operation: "model.show"}}
 }
@@ -201,7 +242,189 @@ func (h *handler) list(ctx context.Context, provider string) commands.Result {
 	return commands.Result{Text: modelListText(models), Outcome: commands.Outcome{Status: "ok", Operation: "model.list"}}
 }
 
-// set validates the provider and model, then persists the conversation pin.
+// setNumber pins the Nth favorite (1-based as shown by show/fav list).
+func (h *handler) setNumber(ctx context.Context, req commands.Request, n int) commands.Result {
+	favorites, err := h.favs.ModelFavorites(ctx, req.Principal.CanonicalUserID)
+	if err != nil {
+		return commands.Result{
+			Text:    "Could not load favorites.",
+			Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.set"},
+		}
+	}
+	if n < 1 || n > len(favorites) {
+		return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+	}
+	fav := favorites[n-1]
+	return h.set(ctx, req, fav.Provider, fav.Model)
+}
+
+// fav dispatches /model fav <list|add|remove>.
+func (h *handler) fav(ctx context.Context, req commands.Request) commands.Result {
+	args := req.Args[1:]
+	sub := ""
+	if len(args) > 0 {
+		sub = strings.TrimSpace(args[0])
+	}
+	switch sub {
+	case "", "list":
+		if len(args) > 1 {
+			return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+		}
+		return h.favList(ctx, req)
+	case "add":
+		if len(args) != 2 {
+			return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+		}
+		return h.favAdd(ctx, req, args[1])
+	case "remove":
+		if len(args) != 2 {
+			return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+		}
+		return h.favRemove(ctx, req, args[1])
+	default:
+		return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+	}
+}
+
+// favList renders the numbered favorites list.
+func (h *handler) favList(ctx context.Context, req commands.Request) commands.Result {
+	favorites, err := h.favs.ModelFavorites(ctx, req.Principal.CanonicalUserID)
+	if err != nil {
+		return commands.Result{
+			Text:    "Could not load favorites.",
+			Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.fav_list"},
+		}
+	}
+	if len(favorites) == 0 {
+		return commands.Result{Text: "(no favorites)", Outcome: commands.Outcome{Status: "ok", Operation: "model.fav_list"}}
+	}
+	var text strings.Builder
+	text.WriteString("Favorites:\n")
+	for i, fav := range favorites {
+		fmt.Fprintf(&text, "  %d. %s (%s)\n", i+1, fav.Model, fav.Provider)
+	}
+	return commands.Result{Text: strings.TrimRight(text.String(), "\n"), Outcome: commands.Outcome{Status: "ok", Operation: "model.fav_list"}}
+}
+
+// favAdd validates and saves one favorite (max 5).
+func (h *handler) favAdd(ctx context.Context, req commands.Request, selector string) commands.Result {
+	provider, model, ok := cutProviderModel(selector)
+	if !ok {
+		return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+	}
+	if !h.router.HasProvider(provider) {
+		return commands.Result{
+			Text:    unknownProviderText(provider, h.router.Providers()),
+			Outcome: commands.Outcome{Status: "rejected", ReasonCode: "unknown_provider", Operation: "model.fav_add"},
+		}
+	}
+	if !utf8.ValidString(model) || utf8.RuneCountInString(model) > modelRuneLimit {
+		return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+	}
+	existing, err := h.favs.ModelFavorites(ctx, req.Principal.CanonicalUserID)
+	if err != nil {
+		return commands.Result{
+			Text:    "Could not load favorites.",
+			Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.fav_add"},
+		}
+	}
+	already := false
+	for _, fav := range existing {
+		if fav.Provider == provider && fav.Model == model {
+			already = true
+			break
+		}
+	}
+	if !already && len(existing) >= 5 {
+		return commands.Result{
+			Text:    "Favorites list is full (5). Remove one with /model fav remove <provider>/<model>.",
+			Outcome: commands.Outcome{Status: "rejected", ReasonCode: "operation_failed", Operation: "model.fav_add"},
+		}
+	}
+	favorites, err := h.favs.AddModelFavorite(ctx, req.Principal.CanonicalUserID, provider, model)
+	if err != nil {
+		return commands.Result{
+			Text:    "Could not save the favorite.",
+			Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.fav_add"},
+		}
+	}
+	return commands.Result{
+		Text:    fmt.Sprintf("Saved favorite %s/%s (%d of 5).", provider, model, len(favorites)),
+		Outcome: commands.Outcome{Status: "ok", Operation: "model.fav_add", IsChanged: true, AffectedCount: 1},
+	}
+}
+
+// favRemove deletes one favorite by provider/model or by list number.
+func (h *handler) favRemove(ctx context.Context, req commands.Request, selector string) commands.Result {
+	selector = strings.TrimSpace(selector)
+	if n, err := strconv.Atoi(selector); err == nil {
+		favorites, err := h.favs.ModelFavorites(ctx, req.Principal.CanonicalUserID)
+		if err != nil {
+			return commands.Result{
+				Text:    "Could not load favorites.",
+				Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.fav_remove"},
+			}
+		}
+		if n < 1 || n > len(favorites) {
+			return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+		}
+		fav := favorites[n-1]
+		return h.removeFavorite(ctx, req, fav.Provider, fav.Model)
+	}
+	provider, model, ok := cutProviderModel(selector)
+	if !ok {
+		return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+	}
+	return h.removeFavorite(ctx, req, provider, model)
+}
+
+func (h *handler) removeFavorite(ctx context.Context, req commands.Request, provider, model string) commands.Result {
+	before, err := h.favs.ModelFavorites(ctx, req.Principal.CanonicalUserID)
+	if err != nil {
+		return commands.Result{
+			Text:    "Could not load favorites.",
+			Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.fav_remove"},
+		}
+	}
+	found := false
+	for _, fav := range before {
+		if fav.Provider == provider && fav.Model == model {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return commands.Result{
+			Text:    fmt.Sprintf("Favorite not found: %s/%s.", provider, model),
+			Outcome: commands.Outcome{Status: "rejected", ReasonCode: "not_found", Operation: "model.fav_remove"},
+		}
+	}
+	if _, err := h.favs.RemoveModelFavorite(ctx, req.Principal.CanonicalUserID, provider, model); err != nil {
+		return commands.Result{
+			Text:    "Could not remove the favorite.",
+			Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.fav_remove"},
+		}
+	}
+	return commands.Result{
+		Text:    fmt.Sprintf("Removed favorite %s/%s.", provider, model),
+		Outcome: commands.Outcome{Status: "ok", Operation: "model.fav_remove", IsChanged: true, AffectedCount: 1},
+	}
+}
+
+// cutProviderModel splits and normalizes a provider/model selector.
+func cutProviderModel(selector string) (provider, model string, ok bool) {
+	selector = strings.TrimSpace(selector)
+	if !strings.Contains(selector, "/") {
+		return "", "", false
+	}
+	provider, model, _ = strings.Cut(selector, "/")
+	provider = normalizeProvider(provider)
+	model = strings.TrimSpace(model)
+	if provider == "" || model == "" {
+		return "", "", false
+	}
+	return provider, model, true
+}
 func (h *handler) set(ctx context.Context, req commands.Request, provider, model string) commands.Result {
 	if !h.router.HasProvider(provider) {
 		return commands.Result{
