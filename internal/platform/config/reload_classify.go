@@ -29,7 +29,8 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 		old.BlueBubblesGroupRequireMention == next.BlueBubblesGroupRequireMention)
 	add("providers", reflect.DeepEqual(old.LLMGatewayURL, next.LLMGatewayURL) &&
 		reflect.DeepEqual(old.LLMGatewayAPIKey, next.LLMGatewayAPIKey) &&
-		old.LLMGatewayProvider == next.LLMGatewayProvider)
+		old.LLMGatewayProvider == next.LLMGatewayProvider &&
+		reflect.DeepEqual(old.ProviderEndpoints, next.ProviderEndpoints))
 	routingChanged, windowChanged, overridesChanged, otherChanged := profileRoutingDiff(old.Profiles, next.Profiles)
 	add("model", old.LLMGatewayModel == next.LLMGatewayModel && !routingChanged)
 	add("model_window", old.ModelContextWindow == next.ModelContextWindow && !windowChanged)
@@ -86,7 +87,10 @@ func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowCha
 		if oldProfile.LLMGatewayModel != nextProfile.LLMGatewayModel ||
 			oldProfile.LLMGatewayProvider != nextProfile.LLMGatewayProvider ||
 			oldProfile.LLMGatewayURL != nextProfile.LLMGatewayURL ||
-			oldProfile.LLMGatewayAPIKey != nextProfile.LLMGatewayAPIKey {
+			oldProfile.LLMGatewayAPIKey != nextProfile.LLMGatewayAPIKey ||
+			oldProfile.LLMGatewayAuthKind != nextProfile.LLMGatewayAuthKind ||
+			oldProfile.LLMGatewayVirtualKey != nextProfile.LLMGatewayVirtualKey ||
+			!reflect.DeepEqual(oldProfile.ProviderEndpoints, nextProfile.ProviderEndpoints) {
 			routingChanged = true
 		}
 		if oldProfile.ModelContextWindow != nextProfile.ModelContextWindow {
@@ -118,6 +122,9 @@ func withoutModelRouting(cfg *Config) *Config {
 	snapshot.LLMGatewayProvider = ""
 	snapshot.LLMGatewayURL = ""
 	snapshot.LLMGatewayAPIKey = ""
+	snapshot.LLMGatewayAuthKind = ""
+	snapshot.LLMGatewayVirtualKey = ""
+	snapshot.ProviderEndpoints = nil
 	snapshot.ModelContextWindow = 0
 	snapshot.ChannelOverrides = nil
 	return &snapshot

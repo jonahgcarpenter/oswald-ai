@@ -29,20 +29,6 @@ func IsPermanentChatProviderError(err error) bool {
 	return errors.As(err, &httpErr) && httpErr.StatusCode >= http.StatusBadRequest && httpErr.StatusCode < http.StatusInternalServerError && httpErr.StatusCode != http.StatusRequestTimeout && httpErr.StatusCode != http.StatusTooEarly && httpErr.StatusCode != http.StatusTooManyRequests
 }
 
-// IsTemporaryOllamaToolParserError identifies a narrow upstream Ollama/Qwen
-// tool-parser failure. Remove this workaround when the provider no longer
-// turns malformed generated tool markup into HTTP 500 responses.
-func IsTemporaryOllamaToolParserError(err error) bool {
-	var httpErr *ChatHTTPError
-	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusInternalServerError {
-		return false
-	}
-	body := strings.ToLower(httpErr.Body)
-	return strings.Contains(body, "expected element type") ||
-		strings.Contains(body, "xml syntax error") ||
-		(strings.Contains(body, "xml") && strings.Contains(body, "unexpected eof"))
-}
-
 // IsOllamaModelRunnerStoppedError identifies the upstream failure returned when
 // Ollama stops a model runner while processing a request.
 func IsOllamaModelRunnerStoppedError(err error) bool {
@@ -70,4 +56,25 @@ func IsContextLengthExceededError(err error) bool {
 		strings.Contains(body, "prompt too long") ||
 		strings.Contains(body, "maximum context") ||
 		strings.Contains(body, "max_tokens")
+}
+
+// RetryableStreamError marks a provider stream failure that is safe to retry
+// once with the identical request: incomplete streams, missing tool-call
+// identity, or provider-reported transient failures such as server_error.
+type RetryableStreamError struct {
+	Message string
+}
+
+func (e *RetryableStreamError) Error() string {
+	if e == nil || strings.TrimSpace(e.Message) == "" {
+		return "retryable provider stream error"
+	}
+	return strings.TrimSpace(e.Message)
+}
+
+// IsRetryableStreamError reports whether err is a typed retryable stream
+// failure from any protocol adapter.
+func IsRetryableStreamError(err error) bool {
+	var target *RetryableStreamError
+	return errors.As(err, &target)
 }

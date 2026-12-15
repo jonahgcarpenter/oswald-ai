@@ -63,10 +63,16 @@ const (
 var webhookPathRE = regexp.MustCompile(`^/[A-Za-z0-9._/-]{1,127}$`)
 var webhookCallbackLabelRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
+type providerModelYAML struct {
+	Transport string `yaml:"transport"`
+}
+
 type providerYAML struct {
-	API  string  `yaml:"api"`
-	Key  *string `yaml:"key"`
-	Auth string  `yaml:"auth"`
+	API              string                       `yaml:"api"`
+	Key              *string                      `yaml:"key"`
+	Auth             string                       `yaml:"auth"`
+	DefaultTransport string                       `yaml:"default_transport"`
+	Models           map[string]providerModelYAML `yaml:"models"`
 }
 
 type modelYAML struct {

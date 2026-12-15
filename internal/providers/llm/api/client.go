@@ -662,6 +662,11 @@ func (c *Client) decodeChatResponse(ctx context.Context, rawBody []byte, model s
 	if msg.Role == "" {
 		msg.Role = "assistant"
 	}
+	for _, tc := range msg.ToolCalls {
+		if strings.TrimSpace(tc.Function.Name) == "" {
+			return nil, &llm.RetryableStreamError{Message: "LLM gateway chat response tool call is missing name"}
+		}
+	}
 	durationMS := time.Since(startedAt).Milliseconds()
 	doneReason := llm.NormalizeFinishReason(choice.FinishReason)
 	if m := measurementFromContext(ctx); m != nil {
@@ -811,8 +816,8 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 		sort.Ints(indices)
 		for _, i := range indices {
 			part := toolParts[i]
-			if part == nil || part.Name == "" {
-				continue
+			if part == nil || strings.TrimSpace(part.Name) == "" {
+				return nil, &llm.RetryableStreamError{Message: "LLM gateway chat stream tool call is missing name"}
 			}
 			final.Message.ToolCalls = append(final.Message.ToolCalls, llm.ToolCall{ID: firstNonEmpty(part.ID, fmt.Sprintf("call_stream_%d", i+1)), Function: llm.ToolFunction{Name: part.Name, Arguments: decodeToolArguments(part.Arguments), RawArguments: part.Arguments}})
 		}

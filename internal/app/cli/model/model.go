@@ -18,9 +18,11 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/help"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
+	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm/anthropic"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm/api"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm/chatgpt"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm/claude"
+	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm/gemini"
 )
 
 // Exit codes mirror the parent cli convention without importing it.
@@ -188,6 +190,11 @@ func listCmd(ctx context.Context, t *target, stdout, stderr io.Writer) int {
 	for index, name := range names {
 		index, name := index, name
 		endpoint := active.ProviderEndpoints[name]
+		if endpoint.Transport == "" {
+			if transport, _ := config.ResolveModelTransport(name, endpoint, active.LLMGatewayModel); transport != "" {
+				endpoint.Transport = string(transport)
+			}
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -244,7 +251,14 @@ func subscriptionModels(ctx context.Context, active *config.Config, name string,
 		}
 		return claude.StaticModels(), nil
 	default:
-		return api.NewClient(endpoint.URL, endpoint.APIKey, active.LLMGatewayVirtualKey, nil).ListModels(ctx)
+		switch config.Transport(endpoint.Transport) {
+		case config.TransportAnthropicMessages:
+			return anthropic.NewClient(endpoint.URL, endpoint.APIKey, nil).ListModels(ctx)
+		case config.TransportGeminiGenerateContent:
+			return gemini.NewClient(endpoint.URL, endpoint.APIKey, nil).ListModels(ctx)
+		default:
+			return api.NewClient(endpoint.URL, endpoint.APIKey, active.LLMGatewayVirtualKey, nil).ListModels(ctx)
+		}
 	}
 }
 

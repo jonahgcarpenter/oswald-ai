@@ -46,6 +46,10 @@ type ChatMessage struct {
 	ToolCalls  []ToolCall   `json:"tool_calls,omitempty"`
 	ToolName   string       `json:"tool_name,omitempty"`
 	ToolCallID string       `json:"tool_call_id,omitempty"`
+	// Phase identifies a provider-emitted assistant text channel when the
+	// transport exposes one (Responses commentary/final_answer). Empty means
+	// the transport has no separate channel metadata.
+	Phase string `json:"phase,omitempty"`
 }
 
 // ToolParameterProperty describes a single property within a tool's parameter schema.

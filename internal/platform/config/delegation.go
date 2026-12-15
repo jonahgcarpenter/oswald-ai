@@ -27,9 +27,13 @@ const (
 // Retained per provider so subagent dispatch can build a client for a
 // non-default provider without re-reading operator files.
 type ProviderEndpoint struct {
-	URL      string
-	APIKey   string
-	AuthKind string
+	URL              string
+	APIKey           string
+	AuthKind         string
+	DefaultTransport string            // explicit provider default_transport config
+	ModelTransports  map[string]string // explicit per-model transport overrides
+	CatalogProvider  string            // matched embedded catalog provider id
+	Transport        string            // resolved per-call copy used by client factories
 }
 
 // Subscription provider auth kinds. Empty and "key" are the historical static
@@ -150,8 +154,13 @@ func applyDelegation(cfg *Config, doc documentYAML, providers map[string]provide
 	return nil
 }
 
-// resolveProviderEndpoints retains every declared provider's transport so a
-// delegate turn can dial a non-default provider at dispatch time. Resolution
+func catalogIDFor(providerName, endpointURL, authKind string) string {
+	if provider := matchCatalogProvider(providerName, endpointURL, authKind); provider != nil {
+		return provider.ID
+	}
+	return ""
+}
+
 // resolveProviderEndpoints retains every declared provider's transport so a
 // delegate turn can dial a non-default provider at dispatch time. Resolution
 // is best-effort and never fails validation: unusable entries are skipped
@@ -181,10 +190,10 @@ func resolveProviderEndpoints(providers map[string]providerYAML) map[string]Prov
 					continue
 				}
 				endpoint.Path = strings.TrimSuffix(strings.TrimRight(endpoint.Path, "/"), "/v1")
-				out[name] = ProviderEndpoint{URL: endpoint.String(), AuthKind: kind}
+				out[name] = ProviderEndpoint{URL: endpoint.String(), AuthKind: kind, DefaultTransport: strings.TrimSpace(provider.DefaultTransport), ModelTransports: explicitTransportMap(provider), CatalogProvider: catalogIDFor(name, endpoint.String(), kind)}
 				continue
 			}
-			out[name] = ProviderEndpoint{AuthKind: kind}
+			out[name] = ProviderEndpoint{AuthKind: kind, DefaultTransport: strings.TrimSpace(provider.DefaultTransport), ModelTransports: explicitTransportMap(provider), CatalogProvider: catalogIDFor(name, "", kind)}
 			continue
 		}
 		if kind == ProviderAuthChatGPT {
@@ -193,7 +202,7 @@ func resolveProviderEndpoints(providers map[string]providerYAML) map[string]Prov
 			if provider.Key != nil || strings.TrimSpace(provider.API) != "" {
 				continue
 			}
-			out[name] = ProviderEndpoint{URL: DefaultChatGPTAPI, AuthKind: kind}
+			out[name] = ProviderEndpoint{URL: DefaultChatGPTAPI, AuthKind: kind, CatalogProvider: catalogIDFor(name, DefaultChatGPTAPI, kind)}
 			continue
 		}
 		endpoint, err := url.Parse(strings.TrimSpace(provider.API))
@@ -205,7 +214,7 @@ func resolveProviderEndpoints(providers map[string]providerYAML) map[string]Prov
 		if provider.Key != nil {
 			key = *provider.Key
 		}
-		out[name] = ProviderEndpoint{URL: endpoint.String(), APIKey: key, AuthKind: ProviderAuthKey}
+		out[name] = ProviderEndpoint{URL: endpoint.String(), APIKey: key, AuthKind: ProviderAuthKey, DefaultTransport: strings.TrimSpace(provider.DefaultTransport), ModelTransports: explicitTransportMap(provider), CatalogProvider: catalogIDFor(name, endpoint.String(), ProviderAuthKey)}
 	}
 	return out
 }

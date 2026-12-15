@@ -8,9 +8,15 @@ headers, credentials). Tool packages must never be imported from here.
 `llm/` is the model contract only: `types.go` (`Chat`/`Embed`, `Chatter`/`Embedder`,
 public request/response types), `models.go` (`ModelEntry`), `errors.go`
 (`ChatHTTPError` plus retry classifiers `IsPermanentChatProviderError` for 4xx minus
-408/425/429, `IsTemporaryOllamaToolParserError`, `IsContextLengthExceededError`).
+408/425/429, typed `RetryableStreamError` for one-shot stream retries, `IsContextLengthExceededError`).
 Backends live underneath and all implement `llm.Chatter`:
 
+* Transport selection lives in `internal/platform/config/transport.go`: provider/model
+  auto-detection from the embedded catalog (canonical base URL/name matching) plus explicit
+  `providers.<name>.default_transport` and `providers.<name>.models.<id>.transport` overrides.
+  Resolved transports: `chat_completions`, `responses`, `anthropic_messages`,
+  `gemini_generate_content`. Clients are cached per provider/endpoint/credential/transport; no
+  provider-name branches live in routing or agent code.
 * `llm/api/` is the broad OpenAI-compatible client (`Client`, formerly `GatewayClient`):
   sync-first `POST /v1/chat/completions` and `POST /v1/embeddings` with Bifrost async
   submit/poll fallback, SSE streaming (`data:` lines, 1 MiB scanner buffer,
@@ -24,6 +30,12 @@ Backends live underneath and all implement `llm.Chatter`:
   `max_completion_tokens`, drop `parallel_tool_calls`). Auth is bearer plus virtual
   key, plus `ChatGPT-Account-Id`/`originator` when set and `x-opencode-session`
   affinity. Tool wire names derive from correlated invocation IDs.
+* `llm/api/responses.go` is the generic phase-aware OpenAI Responses transport
+  (`ResponsesClient`): assistant history preserves `commentary`/`final_answer` phases,
+  function calls/outputs preserve correlation across iterations, `response.failed`/incomplete
+  streams map to typed retryable errors or canonical finish reasons, and usage carries cache/reasoning buckets.
+* `llm/anthropic/` speaks native Anthropic Messages (`/v1/messages`) and `llm/gemini/` speaks native
+  Gemini `generateContent`/`streamGenerateContent`, including tools, thinking, usage, and model listing.
 * `llm/chatgpt/` owns the ChatGPT subscription transport: profile-scoped OAuth tokens under
 `<profile>/providers/<name>/auth.json` (0700/0600, flock refresh fence, single-use rotation),
 browser PKCE on `127.0.0.1:1455` with device-flow fallback, per-request bearer resolution with
