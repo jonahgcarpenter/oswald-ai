@@ -11,7 +11,7 @@ const Name = "session_search"
 func Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        Name,
-		Description: "Recall past conversations: search or read old Oswald sessions (FTS5), or scroll inside one. Four shapes, picked by args: `query` = discovery (top-N matching sessions, top result fully hydrated); `session_id` + `around_message_id` = scroll (window of messages around an anchor); `session_id` alone = read a whole session — pass the id segment of an `@session:<profile>/<id>` link (the profile segment is not an argument); no args = browse recent sessions. Group conversations merge every member slice chronologically into one view with per-message profile/sender attribution — no profile argument needed. Your DMs stay private to you: in a group turn you see your DMs plus the live group, never other users' DMs or other groups. Results are actual DB messages, no LLM. Searches conversation history ONLY — when the user gave a direct source (URL, file, contact, live system), inspect that first; never conclude 'not found' from history alone. Use for questions about past conversations: 'what did we do about X', 'where did we leave Y'. When referring the user to a session, write its `link` value verbatim inline (it renders as a titled link).",
+		Description: "Recall past conversations: search or read old Oswald sessions (FTS5), or scroll inside one. Four search shapes, picked by args: `query` = discovery (top-N matching sessions, top result fully hydrated); `session_id` + `around_message_id` = scroll (window of messages around an anchor); `session_id` alone = read a whole session — pass the id segment of an `@session:<profile>/<id>` link (the profile segment is not an argument); no args = browse recent sessions; a fifth reasoning-detail shape uses `session_id` + `message_id` + `reasoning_offset`/`reasoning_limit`. Group conversations merge every member slice chronologically into one view with per-message profile/sender attribution — no profile argument needed. Your DMs stay private to you: in a group turn you see your DMs plus the live group, never other users' DMs or other groups. Results are actual DB messages, no LLM. Pass include_reasoning=true to include assistant traces; fetch unbounded reasoning for one message via session_id + message_id + reasoning_offset/reasoning_limit. Searches conversation history ONLY — when the user gave a direct source (URL, file, contact, live system), inspect that first; never conclude 'not found' from history alone. Use for questions about past conversations: 'what did we do about X', 'where did we leave Y'. When referring the user to a session, write its `link` value verbatim inline (it renders as a titled link).",
 		Parameters: llm.ToolParameters{Type: "object", Properties: map[string]llm.ToolParameterProperty{
 			"query": {
 				Type:        "string",
@@ -62,6 +62,25 @@ func Definition() llm.ToolDefinition {
 			"role_filter": {
 				Type:        "string",
 				Description: "Optional. Comma-separated roles to include. Discovery defaults to 'user,assistant' (tool output is usually noise). Pass 'user,assistant,tool' to include tool output (debugging tool behaviour) or 'tool' to search tool output only.",
+			},
+			"include_reasoning": {
+				Type:        "boolean",
+				Description: "Optional. Include stored assistant reasoning traces in message results (default false). Long traces are bounded by the result envelope and marked reasoning_truncated; fetch the full trace for one message with session_id + message_id + reasoning_offset/reasoning_limit.",
+				Default:     false,
+			},
+			"message_id": {
+				Type:        "integer",
+				Description: "Reasoning-detail shape. Assistant message id from a previous result; requires session_id and returns a bounded reasoning chunk. Conflicts with query, around_message_id, window, and role_filter.",
+			},
+			"reasoning_offset": {
+				Type:        "integer",
+				Description: "Reasoning-detail shape only. Rune offset into the stored reasoning (default 0).",
+				Default:     0,
+			},
+			"reasoning_limit": {
+				Type:        "integer",
+				Description: "Reasoning-detail shape only. Max runes to return in this chunk (default 4000, max 8000; envelope may shrink further).",
+				Default:     4000,
 			},
 		}},
 	}

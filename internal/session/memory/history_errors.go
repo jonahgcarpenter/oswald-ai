@@ -12,6 +12,7 @@ var (
 	errTurnText                = config.NewCodedError("session_turn_text", "invalid profile exchange text")
 	errTurnPressure            = config.NewCodedError("session_turn_pressure", "invalid profile exchange pressure")
 	errTurnFinishReason        = config.NewCodedError("session_turn_finish_reason", "invalid profile exchange finish reason")
+	errTurnAgentStopReason     = config.NewCodedError("session_turn_agent_stop_reason", "invalid profile exchange agent stop reason")
 	errTurnReasoning           = config.NewCodedError("session_turn_reasoning", "invalid profile exchange reasoning")
 	errTurnTokenCount          = config.NewCodedError("session_turn_token_count", "invalid profile exchange token count")
 	errTurnPlatformMessageID   = config.NewCodedError("session_turn_platform_message_id", "invalid profile exchange platform message id")

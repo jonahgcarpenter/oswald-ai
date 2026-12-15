@@ -237,13 +237,29 @@ func (a *Agent) recordChatUsage(ctx context.Context, reqLog *config.Logger, owne
 	if model == "" {
 		return
 	}
+	cacheRead := max(0, resp.CacheReadTokens)
+	cacheWrite := max(0, resp.CacheWriteTokens)
+	inputTokens := max(0, resp.PromptTokens-cacheRead-cacheWrite)
+	reportedCalls := 0
+	if resp.UsageReported || resp.PromptTokens > 0 || resp.CompletionTokens > 0 || resp.CacheReadTokens > 0 || resp.CacheWriteTokens > 0 || resp.ReasoningTokens > 0 {
+		reportedCalls = 1
+	}
+	completeCalls := 0
+	if resp.UsageComplete && reportedCalls == 1 {
+		completeCalls = 1
+	}
 	record := memory.ModelUsageRecord{
 		SessionID: sessionKey, UserID: owner, Generation: generation,
 		Model: model, BillingProvider: strings.TrimSpace(billingProvider),
-		BillingBaseURL:   strings.TrimSpace(billingBaseURL),
-		ApiCalls:         1,
-		PromptTokens:     max(0, resp.PromptTokens),
-		CompletionTokens: max(0, resp.CompletionTokens),
+		BillingBaseURL:     strings.TrimSpace(billingBaseURL),
+		ApiCalls:           1,
+		PromptTokens:       inputTokens,
+		CompletionTokens:   max(0, resp.CompletionTokens),
+		CacheReadTokens:    cacheRead,
+		CacheWriteTokens:   cacheWrite,
+		ReasoningTokens:    max(0, resp.ReasoningTokens),
+		UsageReportedCalls: reportedCalls,
+		UsageCompleteCalls: completeCalls,
 	}
 	if err := a.userMemory.RecordModelUsage(ctx, record); err != nil {
 		reqLog.Debug("agent.session_memory.usage_failed", "failed to record session model usage",

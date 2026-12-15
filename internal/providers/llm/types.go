@@ -154,6 +154,11 @@ type ChatResponse struct {
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int
+	CacheReadTokens  int
+	CacheWriteTokens int
+	ReasoningTokens  int
+	UsageReported    bool
+	UsageComplete    bool
 	DurationMS       int64
 	DoneReason       string
 }

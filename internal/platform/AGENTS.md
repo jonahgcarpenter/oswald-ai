@@ -47,11 +47,13 @@ lifecycle to the default scope.
 
 ## State handles (`database/`)
 
-`OpenState` initializes an empty profile `state.db` transactionally with one version-1
-`schema_version` row and verifies by comparing every schema object (generated ones included)
+`OpenState` initializes an empty profile `state.db` transactionally at the current
+`schema_version` and verifies by comparing every schema object (generated ones included)
 against the `schema.sql` baseline with formatting-insensitive token normalization. Existing
-incompatible, drifted, or foreign-key-violating databases fail closed — there are no migrations,
-no account APIs, and no upgrade path. DSN pins foreign keys, secure delete, WAL with synchronous
+databases with an older stored version run the ordered embedded SQL migration chain
+(`internal/platform/database/migrations/`) inside the same transaction, update `schema_version`,
+and re-verify the resulting schema; newer, drifted, or foreign-key-violating databases fail closed
+with the original database left unchanged. DSN pins foreign keys, secure delete, WAL with synchronous
 NORMAL, a 5s busy timeout, immediate transactions, and a 1,000-page checkpoint; one connection max.
 Maintenance runs immediately then hourly: at most 100 expired sessions and 100 timed-out pending
 exchanges per transaction, 24h inactivity, 15-minute pending timeout, passive WAL checkpoint.

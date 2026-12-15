@@ -41,8 +41,12 @@ which gateways map to and the API intersects with caller `named`/`allowed_tools`
   a group `session_id` merges every member slice chronologically (live slice omitted as
   already in context) with per-message `profile`/`sender`/`scope` attribution, and `link`
   values stay verbatim `@session:<profile>/<id>`. DMs and other groups fail closed as
-  `session not found in this group`. Envelopes stay within 14,000 runes via progressive
-  reduction that preserves navigation and attribution while marking truncation.
+  `session not found in this group`. `include_reasoning` (default false) adds bounded assistant
+  reasoning traces with `reasoning_truncated`/`original_reasoning_chars`; the fifth detail shape
+  `session_id` + `message_id` + `reasoning_offset`/`reasoning_limit` pages the full stored trace
+  in bounded chunks (`reasoning_has_more`/`next_reasoning_offset`). Envelopes stay within
+  14,000 runes via progressive reduction that preserves navigation and attribution while marking
+  truncation.
 - `web_search` — query ≤400 runes/50 words, ≤100 results requested (default 5), 16 KiB
   model envelope with tracking-stripped destinations.
 - `vision_analyze` — question ≤2,000 runes, optional 4-int region, cached-or-URL sources.

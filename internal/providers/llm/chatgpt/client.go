@@ -369,7 +369,9 @@ type codexErrorDetail struct {
 // absent usage is never mistaken for zero usage.
 type codexUsage struct {
 	reported, promptReported, completionReported, totalReported, reasoningReported bool
+	cacheReadReported, cacheWriteReported                                          bool
 	PromptTokens, CompletionTokens, TotalTokens, ReasoningTokens                   int
+	CacheReadTokens, CacheWriteTokens                                              int
 }
 
 func (u *codexUsage) UnmarshalJSON(data []byte) error {
@@ -397,18 +399,42 @@ func (u *codexUsage) UnmarshalJSON(data []byte) error {
 	if v, ok := at("total_tokens"); ok {
 		u.TotalTokens, u.totalReported = v, true
 	}
-	if raw, ok := fields["output_tokens_details"]; ok && string(raw) != "null" {
-		var details struct {
-			ReasoningTokens json.RawMessage `json:"reasoning_tokens"`
-		}
-		if err := json.Unmarshal(raw, &details); err == nil && len(details.ReasoningTokens) > 0 && string(details.ReasoningTokens) != "null" {
-			var v int
-			if err := json.Unmarshal(details.ReasoningTokens, &v); err == nil && v >= 0 {
-				u.ReasoningTokens, u.reasoningReported = v, true
+	for _, key := range []string{"output_tokens_details", "completion_tokens_details"} {
+		if raw, ok := fields[key]; ok && string(raw) != "null" {
+			var details struct {
+				ReasoningTokens json.RawMessage `json:"reasoning_tokens"`
+			}
+			if err := json.Unmarshal(raw, &details); err == nil && len(details.ReasoningTokens) > 0 && string(details.ReasoningTokens) != "null" {
+				var v int
+				if err := json.Unmarshal(details.ReasoningTokens, &v); err == nil && v >= 0 {
+					u.ReasoningTokens, u.reasoningReported = v, true
+				}
 			}
 		}
 	}
-	u.reported = u.promptReported || u.completionReported || u.totalReported || u.reasoningReported
+	for _, key := range []string{"input_tokens_details", "prompt_tokens_details"} {
+		if raw, ok := fields[key]; ok && string(raw) != "null" {
+			var details struct {
+				CachedTokens     json.RawMessage `json:"cached_tokens"`
+				CacheWriteTokens json.RawMessage `json:"cache_write_tokens"`
+			}
+			if err := json.Unmarshal(raw, &details); err == nil {
+				if len(details.CachedTokens) > 0 && string(details.CachedTokens) != "null" {
+					var v int
+					if err := json.Unmarshal(details.CachedTokens, &v); err == nil && v >= 0 {
+						u.CacheReadTokens, u.cacheReadReported = v, true
+					}
+				}
+				if len(details.CacheWriteTokens) > 0 && string(details.CacheWriteTokens) != "null" {
+					var v int
+					if err := json.Unmarshal(details.CacheWriteTokens, &v); err == nil && v >= 0 {
+						u.CacheWriteTokens, u.cacheWriteReported = v, true
+					}
+				}
+			}
+		}
+	}
+	u.reported = u.promptReported || u.completionReported || u.totalReported || u.reasoningReported || u.cacheReadReported || u.cacheWriteReported
 	return nil
 }
 
@@ -556,6 +582,8 @@ func (c *Client) doChat(ctx context.Context, tokens TokenSet, req llm.ChatReques
 		status, outcome = "error", "error"
 		return nil, ferr
 	}
+	validUsage := completed.Usage.PromptTokens >= 0 && completed.Usage.CompletionTokens >= 0 && completed.Usage.TotalTokens >= 0 && completed.Usage.ReasoningTokens >= 0 && completed.Usage.CacheReadTokens >= 0 && completed.Usage.CacheWriteTokens >= 0
+	usageReported := completed.Usage.reported && validUsage
 	final := &llm.ChatResponse{
 		Model:            firstNonEmpty(completed.Model, strings.TrimSpace(req.Model)),
 		Message:          llm.ChatMessage{Role: "assistant", Content: content, Thinking: thinking, ToolCalls: calls},
@@ -563,6 +591,11 @@ func (c *Client) doChat(ctx context.Context, tokens TokenSet, req llm.ChatReques
 		PromptTokens:     completed.Usage.PromptTokens,
 		CompletionTokens: completed.Usage.CompletionTokens,
 		TotalTokens:      completed.Usage.TotalTokens,
+		CacheReadTokens:  completed.Usage.CacheReadTokens,
+		CacheWriteTokens: completed.Usage.CacheWriteTokens,
+		ReasoningTokens:  completed.Usage.ReasoningTokens,
+		UsageReported:    usageReported,
+		UsageComplete:    usageReported && completed.Usage.promptReported && completed.Usage.completionReported,
 	}
 	switch completed.Status {
 	case "completed":

@@ -125,10 +125,10 @@ func membersJSON(members []groupMemberHandle) []memberJSON {
 	return out
 }
 
-func renderAttributed(messages []attributedMessage, limit int) []messageJSON {
+func renderAttributed(messages []attributedMessage, limit int, includeReasoning bool) []messageJSON {
 	out := make([]messageJSON, 0, len(messages))
 	for _, attributed := range messages {
-		out = append(out, toJSON(attributed.message, false, limit, attributed.profile, attributed.sender, attributed.scope))
+		out = append(out, toJSON(attributed.message, false, limit, attributed.profile, attributed.sender, attributed.scope, includeReasoning))
 	}
 	return out
 }
@@ -149,7 +149,7 @@ func sortAttributed(messages []attributedMessage) {
 // readGroup merges every member slice of one group conversation into a single
 // chronological read. DMs never enter: membership is listed per group prefix,
 // and peer DM rows live under different keys.
-func readGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID, source, group string) (governance.Result, error) {
+func readGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID, source, group string, includeReasoning bool) (governance.Result, error) {
 	members, chatName, liveOmitted, err := collectGroupMembers(ctx, ownerStore, peers, owner, liveSessionID, source, group)
 	if err != nil {
 		return governance.Result{}, err
@@ -183,10 +183,10 @@ func readGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[s
 	sortAttributed(merged)
 	var window []messageJSON
 	if total <= readHead+readTail {
-		window = renderAttributed(merged, messageContentRunes)
+		window = renderAttributed(merged, messageContentRunes, includeReasoning)
 	} else {
-		window = append(window, renderAttributed(merged[:readHead], messageContentRunes)...)
-		window = append(window, renderAttributed(merged[len(merged)-readTail:], messageContentRunes)...)
+		window = append(window, renderAttributed(merged[:readHead], messageContentRunes, includeReasoning)...)
+		window = append(window, renderAttributed(merged[len(merged)-readTail:], messageContentRunes, includeReasoning)...)
 	}
 	response, err := buildGroupRead(sessionID, groupLabel(source, group, chatName), membersJSON(members), meta, total, liveOmitted, window)
 	if err != nil {
@@ -198,7 +198,7 @@ func readGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[s
 // scrollGroup centers a merged chronological window on an anchor living in
 // one member slice. The anchor session_id selects the member; the merged
 // neighbors come from every member by timestamp.
-func scrollGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID, source, group string, anchor sessionAnchor, anchorID int64, window int) (governance.Result, error) {
+func scrollGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID, source, group string, anchor sessionAnchor, anchorID int64, window int, includeReasoning bool) (governance.Result, error) {
 	window = max(minWindow, min(window, maxWindow))
 	members, chatName, _, err := collectGroupMembers(ctx, ownerStore, peers, owner, liveSessionID, source, group)
 	if err != nil {
@@ -254,7 +254,7 @@ func scrollGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map
 	}
 	low := max(0, index-window)
 	high := min(len(merged), index+window+1)
-	windowed := renderAttributed(merged[low:high], windowContentRunes)
+	windowed := renderAttributed(merged[low:high], windowContentRunes, includeReasoning)
 	for i := range windowed {
 		if low+i == index {
 			windowed[i].Anchor = true

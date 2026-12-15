@@ -668,12 +668,19 @@ func (c *Client) decodeChatResponse(ctx context.Context, rawBody []byte, model s
 		m.doneReason = doneReason
 	}
 
+	validUsage := gatewayResp.Usage.PromptTokens >= 0 && gatewayResp.Usage.CompletionTokens >= 0 && gatewayResp.Usage.TotalTokens >= 0 && gatewayResp.Usage.ReasoningTokens >= 0 && gatewayResp.Usage.CacheReadTokens >= 0 && gatewayResp.Usage.CacheWriteTokens >= 0
+	usageReported := gatewayResp.Usage.reported && validUsage
 	return &llm.ChatResponse{
 		Model:            firstNonEmpty(gatewayResp.Model, model),
 		Message:          msg,
 		PromptTokens:     gatewayResp.Usage.PromptTokens,
 		CompletionTokens: gatewayResp.Usage.CompletionTokens,
 		TotalTokens:      gatewayResp.Usage.TotalTokens,
+		CacheReadTokens:  gatewayResp.Usage.CacheReadTokens,
+		CacheWriteTokens: gatewayResp.Usage.CacheWriteTokens,
+		ReasoningTokens:  gatewayResp.Usage.ReasoningTokens,
+		UsageReported:    usageReported,
+		UsageComplete:    usageReported && gatewayResp.Usage.promptReported && gatewayResp.Usage.completionReported,
 		DurationMS:       durationMS,
 		DoneReason:       doneReason,
 	}, nil
@@ -744,10 +751,15 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 		if chunk.Model != "" {
 			final.Model = chunk.Model
 		}
-		if usageReported(chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens, chunk.Usage.TotalTokens) {
+		if chunk.Usage.reported || usageReported(chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens, chunk.Usage.TotalTokens) {
 			final.PromptTokens = chunk.Usage.PromptTokens
 			final.CompletionTokens = chunk.Usage.CompletionTokens
 			final.TotalTokens = chunk.Usage.TotalTokens
+			final.CacheReadTokens = chunk.Usage.CacheReadTokens
+			final.CacheWriteTokens = chunk.Usage.CacheWriteTokens
+			final.ReasoningTokens = chunk.Usage.ReasoningTokens
+			final.UsageReported = chunk.Usage.reported || usageReported(chunk.Usage.PromptTokens, chunk.Usage.CompletionTokens, chunk.Usage.TotalTokens)
+			final.UsageComplete = final.UsageReported && chunk.Usage.promptReported && chunk.Usage.completionReported
 		}
 		choice, ok := firstChoice(chunk)
 		if !ok {
@@ -813,6 +825,10 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 			}
 			final.Message.ToolCalls = append(final.Message.ToolCalls, llm.ToolCall{ID: firstNonEmpty(part.ID, fmt.Sprintf("call_stream_%d", i+1)), Function: llm.ToolFunction{Name: part.Name, Arguments: decodeToolArguments(part.Arguments), RawArguments: part.Arguments}})
 		}
+	}
+	if m.invalidUsage {
+		final.UsageReported = false
+		final.UsageComplete = false
 	}
 	final.DurationMS = time.Since(startedAt).Milliseconds()
 	return &final, nil

@@ -136,7 +136,7 @@ func TestSchemaSQLNormalizationPreservesQuotedValues(t *testing.T) {
 }
 
 func TestProfileStateRejectsVersionChangesWithoutRepair(t *testing.T) {
-	for _, mutation := range []string{`DELETE FROM schema_version`, `UPDATE schema_version SET version=2`, `INSERT INTO schema_version VALUES(1)`} {
+	for _, mutation := range []string{`DELETE FROM schema_version`, `UPDATE schema_version SET version=3`, `INSERT INTO schema_version VALUES(1)`} {
 		t.Run(mutation, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "state.db")
 			db, err := OpenState(context.Background(), path, nil)
@@ -331,4 +331,120 @@ func TestProfileStateDisplayOrderTriggersAndFTSFilters(t *testing.T) {
 	if err := db.SQL().QueryRow(`SELECT COUNT(*) FROM messages WHERE id IN (1,2) AND display_identity IS NULL`).Scan(&count); err != nil || count != 2 {
 		t.Fatal("display identity invalidation failed", err)
 	}
+}
+
+func TestProfileStateMigratesV1ToV2PreservingData(t *testing.T) {
+	ctx := context.Background()
+	legacy, err := os.ReadFile("testdata/schema_v1.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "state.db")
+	raw, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(string(legacy)); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO schema_version(version) VALUES (1); INSERT INTO sessions(id,source,started_at,profile_name,chat_id,chat_type) VALUES ('ses_legacy','discord',1,'alice','dm-1','dm'); INSERT INTO messages(session_id,role,content,reasoning,reasoning_content,reasoning_details,codex_reasoning_items,codex_message_items,timestamp) VALUES ('ses_legacy','assistant','answer','trace','trace','details','items','items',1); INSERT INTO session_model_usage(session_id,model,api_call_count,input_tokens,output_tokens) VALUES ('ses_legacy','example/model',1,10,2);`); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	raw.Close()
+	db, err := OpenState(ctx, path, nil)
+	if err != nil {
+		t.Fatalf("migrate v1: %v", err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.SQL().QueryRow(`SELECT version FROM schema_version`).Scan(&version); err != nil || version != ProfileSchemaVersion {
+		t.Fatalf("schema version=%d err=%v", version, err)
+	}
+	columns, err := tableColumns(db.SQL(), "messages")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dropped := range []string{"reasoning_content", "reasoning_details", "codex_reasoning_items", "codex_message_items"} {
+		if columns[dropped] {
+			t.Fatalf("dropped column %s survived migration", dropped)
+		}
+	}
+	if !columns["reasoning"] || !columns["agent_stop_reason"] {
+		t.Fatalf("target message columns missing: %v", columns)
+	}
+	var content, reasoning string
+	if err := db.SQL().QueryRow(`SELECT content,reasoning FROM messages WHERE session_id='ses_legacy'`).Scan(&content, &reasoning); err != nil || content != "answer" || reasoning != "trace" {
+		t.Fatalf("message data changed: content=%q reasoning=%q err=%v", content, reasoning, err)
+	}
+	var reported, complete int
+	if err := db.SQL().QueryRow(`SELECT usage_reported_calls,usage_complete_calls FROM session_model_usage WHERE session_id='ses_legacy'`).Scan(&reported, &complete); err != nil || reported != 0 || complete != 0 {
+		t.Fatalf("usage migration defaults wrong: reported=%d complete=%d err=%v", reported, complete, err)
+	}
+	db.Close()
+	db, err = OpenState(ctx, path, nil)
+	if err != nil {
+		t.Fatalf("reopen migrated db: %v", err)
+	}
+	db.Close()
+}
+
+func TestProfileStateMigrationRollsBackOnSchemaMismatch(t *testing.T) {
+	ctx := context.Background()
+	legacy, err := os.ReadFile("testdata/schema_v1.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "state.db")
+	raw, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(string(legacy)); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO schema_version(version) VALUES (1); CREATE TABLE extra_operator_table(value TEXT); INSERT INTO extra_operator_table(value) VALUES ('keep');`); err != nil {
+		raw.Close()
+		t.Fatal(err)
+	}
+	raw.Close()
+	if _, err := OpenState(ctx, path, nil); !errors.Is(err, ErrIncompatibleSchema) {
+		t.Fatalf("mismatched migration error=%v", err)
+	}
+	raw, err = sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	var version int
+	if err := raw.QueryRow(`SELECT version FROM schema_version`).Scan(&version); err != nil || version != 1 {
+		t.Fatalf("version changed after rollback: %d err=%v", version, err)
+	}
+	var keep string
+	if err := raw.QueryRow(`SELECT value FROM extra_operator_table`).Scan(&keep); err != nil || keep != "keep" {
+		t.Fatalf("extra table lost after rollback: %q err=%v", keep, err)
+	}
+	var reasoningContentColumns int
+	if err := raw.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='reasoning_content'`).Scan(&reasoningContentColumns); err != nil || reasoningContentColumns != 1 {
+		t.Fatalf("migration did not roll back: count=%d err=%v", reasoningContentColumns, err)
+	}
+}
+
+func tableColumns(db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out[name] = true
+	}
+	return out, rows.Err()
 }

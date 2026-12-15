@@ -36,6 +36,7 @@ type SearchMessage struct {
 	ToolName   string
 	ToolCalls  string
 	ToolCallID string
+	Reasoning  string
 	History    ToolHistory
 	Timestamp  time.Time
 }
@@ -62,7 +63,7 @@ const (
 	// Generation equality is intentionally not required: /new keeps prior
 	// sessions as searchable history, and nothing eager-deletes stored rows.
 	searchEligible       = `s.profile_name=?`
-	searchMessageColumns = `m.id,m.role,COALESCE(m.content,''),COALESCE(m.tool_name,''),COALESCE(m.tool_calls,''),COALESCE(m.tool_call_id,''),m.timestamp,COALESCE(v.value,'')`
+	searchMessageColumns = `m.id,m.role,COALESCE(m.content,''),COALESCE(m.tool_name,''),COALESCE(m.tool_calls,''),COALESCE(m.tool_call_id,''),m.timestamp,COALESCE(v.value,''),COALESCE(m.reasoning,'')`
 	searchMessageJoin    = ` FROM messages m JOIN sessions s ON s.id=m.session_id LEFT JOIN state_meta v ON m.role='assistant' AND v.key=('oswald:v1:turn:'||m.session_id||':'||m.id) `
 )
 
@@ -155,7 +156,7 @@ func scanSearchMessage(scan scanFunc) (SearchMessage, error) {
 	var message SearchMessage
 	var timestamp float64
 	var encoded string
-	if err := scan(&message.ID, &message.Role, &message.Content, &message.ToolName, &message.ToolCalls, &message.ToolCallID, &timestamp, &encoded); err != nil {
+	if err := scan(&message.ID, &message.Role, &message.Content, &message.ToolName, &message.ToolCalls, &message.ToolCallID, &timestamp, &encoded, &message.Reasoning); err != nil {
 		return message, err
 	}
 	message.Timestamp = secondsToTime(timestamp)

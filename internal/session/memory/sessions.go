@@ -291,8 +291,11 @@ func (s *ProfileStore) refreshSessionLedger(ctx context.Context, tx *sql.Tx, id 
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET
  input_tokens=COALESCE((SELECT SUM(input_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
  output_tokens=COALESCE((SELECT SUM(output_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
+ cache_read_tokens=COALESCE((SELECT SUM(cache_read_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
+ cache_write_tokens=COALESCE((SELECT SUM(cache_write_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
+ reasoning_tokens=COALESCE((SELECT SUM(reasoning_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
  api_call_count=COALESCE((SELECT SUM(api_call_count) FROM session_model_usage WHERE session_id=? AND task=''),0)
- WHERE id=?`, id, id, id, id); err != nil {
+ WHERE id=?`, id, id, id, id, id, id, id); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT tool_name FROM messages WHERE session_id=? AND role='tool' AND tool_name IS NOT NULL AND tool_name<>'' ORDER BY tool_name`, id)

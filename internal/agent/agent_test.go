@@ -569,7 +569,7 @@ func TestProcessDisablesToolsAfterIterationBudget(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("register tool: %v", err)
 	}
-	agent, _ := newTestAgent(t, chat, nil, reg)
+	agent, fixture := newTestAgent(t, chat, nil, reg)
 	agent.toolPolicy.MaxToolIterations = 1
 
 	resp, err := processAgent(agent, "req-1", "imessage", "session-1", "user-1", "Display", "question", nil, nil)
@@ -578,6 +578,13 @@ func TestProcessDisablesToolsAfterIterationBudget(t *testing.T) {
 	}
 	if resp.Response != "finished without tools" || resp.Kind != "tool_limit" {
 		t.Fatalf("unexpected response %q", resp.Response)
+	}
+	var finishReason, agentStopReason sql.NullString
+	if err := fixture.sql.QueryRow(`SELECT finish_reason,agent_stop_reason FROM messages WHERE session_id=(SELECT id FROM sessions WHERE profile_name='user-1' AND session_key='imessage:session-1' ORDER BY started_at DESC LIMIT 1) AND role='assistant' AND content='finished without tools'`).Scan(&finishReason, &agentStopReason); err != nil {
+		t.Fatalf("query stop reasons: %v", err)
+	}
+	if finishReason.String != "stop" || agentStopReason.String != "global_iteration_limit" {
+		t.Fatalf("stop reasons wrong: finish_reason=%q agent_stop_reason=%q", finishReason.String, agentStopReason.String)
 	}
 	primary := primaryRequests(chat.requests)
 	if len(primary) != 2 {
@@ -1358,7 +1365,12 @@ func TestProcessInjectsSessionContextBlock(t *testing.T) {
 }
 
 func TestProcessRecordsSessionModelUsage(t *testing.T) {
-	chat := &fakeChatter{responses: []*llm.ChatResponse{{Model: "test-model", PromptTokens: 10, CompletionTokens: 3, Message: llm.ChatMessage{Role: "assistant", Content: "ok"}}}}
+	chat := &fakeChatter{responses: []*llm.ChatResponse{{
+		Model: "test-model", PromptTokens: 10, CompletionTokens: 3,
+		CacheReadTokens: 4, CacheWriteTokens: 2, ReasoningTokens: 1,
+		UsageReported: true, UsageComplete: true,
+		Message: llm.ChatMessage{Role: "assistant", Content: "ok"},
+	}}}
 	agent, fixture := newTestAgent(t, chat, nil, nil)
 	agent.SetBillingBaseURL("https://models.example/v1")
 	if _, err := processAgent(agent, "req-1", "discord", "discord:dm:usage", "user-1", "Display", "question", nil, nil); err != nil {
@@ -1369,7 +1381,7 @@ func TestProcessRecordsSessionModelUsage(t *testing.T) {
 		t.Fatalf("usage=%+v err=%v", usage, err)
 	}
 	row := usage[0]
-	if row.Model != "test-model" || row.Task != "" || row.ApiCalls != 1 || row.PromptTokens != 10 || row.CompletionTokens != 3 {
+	if row.Model != "test-model" || row.Task != "" || row.ApiCalls != 1 || row.PromptTokens != 4 || row.CompletionTokens != 3 || row.CacheReadTokens != 4 || row.CacheWriteTokens != 2 || row.ReasoningTokens != 1 || row.UsageReportedCalls != 1 || row.UsageCompleteCalls != 1 {
 		t.Fatalf("usage row mismatch: %+v", row)
 	}
 	if row.BillingProvider != "test-provider" || row.BillingBaseURL != "https://models.example/v1" {
@@ -1377,6 +1389,13 @@ func TestProcessRecordsSessionModelUsage(t *testing.T) {
 	}
 	if row.FirstSeen <= 0 || row.LastSeen < row.FirstSeen {
 		t.Fatalf("usage window malformed: %+v", row)
+	}
+	var input, output, cacheRead, cacheWrite, reasoning, calls int
+	if err := fixture.sql.QueryRow(`SELECT input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,reasoning_tokens,api_call_count FROM sessions WHERE profile_name='user-1' AND session_key='discord:dm:usage'`).Scan(&input, &output, &cacheRead, &cacheWrite, &reasoning, &calls); err != nil {
+		t.Fatalf("query session usage mirror: %v", err)
+	}
+	if input != 4 || output != 3 || cacheRead != 4 || cacheWrite != 2 || reasoning != 1 || calls != 1 {
+		t.Fatalf("session usage mirror wrong: input=%d output=%d cache_read=%d cache_write=%d reasoning=%d calls=%d", input, output, cacheRead, cacheWrite, reasoning, calls)
 	}
 }
 

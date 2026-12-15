@@ -26,7 +26,7 @@ type gatewayMeasurement struct {
 type gatewayMeasurementKey struct{}
 
 func (m *gatewayMeasurement) observeUsage(usage gatewayUsage) {
-	m.invalidUsage = m.invalidUsage || usage.PromptTokens < 0 || usage.CompletionTokens < 0 || usage.TotalTokens < 0 || usage.ReasoningTokens < 0
+	m.invalidUsage = m.invalidUsage || usage.PromptTokens < 0 || usage.CompletionTokens < 0 || usage.TotalTokens < 0 || usage.ReasoningTokens < 0 || usage.CacheReadTokens < 0 || usage.CacheWriteTokens < 0
 	// Invalid observations must not erase previously reported valid counts.
 	if usage.promptReported && usage.PromptTokens >= 0 {
 		m.usage.PromptTokens, m.usage.promptReported = usage.PromptTokens, true
@@ -39,6 +39,12 @@ func (m *gatewayMeasurement) observeUsage(usage gatewayUsage) {
 	}
 	if usage.reasoningReported && usage.ReasoningTokens >= 0 {
 		m.usage.ReasoningTokens, m.usage.reasoningReported = usage.ReasoningTokens, true
+	}
+	if usage.cacheReadReported && usage.CacheReadTokens >= 0 {
+		m.usage.CacheReadTokens, m.usage.cacheReadReported = usage.CacheReadTokens, true
+	}
+	if usage.cacheWriteReported && usage.CacheWriteTokens >= 0 {
+		m.usage.CacheWriteTokens, m.usage.cacheWriteReported = usage.CacheWriteTokens, true
 	}
 	m.usage.reported = m.usage.reported || usage.reported
 }
@@ -64,7 +70,7 @@ func (c *Client) beginMeasurement(ctx context.Context, model, operation, transpo
 	ctx = requestctx.WithMetadata(ctx, meta)
 	ctx = context.WithValue(ctx, gatewayMeasurementKey{}, m)
 	return ctx, func(err error) {
-		invalidUsage := m.invalidUsage || m.usage.PromptTokens < 0 || m.usage.CompletionTokens < 0 || m.usage.TotalTokens < 0 || m.usage.ReasoningTokens < 0
+		invalidUsage := m.invalidUsage || m.usage.PromptTokens < 0 || m.usage.CompletionTokens < 0 || m.usage.TotalTokens < 0 || m.usage.ReasoningTokens < 0 || m.usage.CacheReadTokens < 0 || m.usage.CacheWriteTokens < 0
 		completeUsage := err == nil && !invalidUsage && m.usage.promptReported && m.usage.totalReported && (operation == "embedding" || m.usage.completionReported)
 		status, outcome := "ok", "ok"
 		if m.malformed > 0 || invalidUsage {
