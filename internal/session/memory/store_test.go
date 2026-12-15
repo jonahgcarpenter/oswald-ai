@@ -352,7 +352,7 @@ func TestAppendPersistsToolTranscriptRows(t *testing.T) {
 			{Name: "memory", Arguments: map[string]interface{}{"op": "y"}, Result: "result two", Status: "succeeded", ExecutedAt: time.Now().UTC().Format(time.RFC3339Nano)},
 		},
 	}}}
-	turn, err := s.AppendPendingSessionTurn(ctx, SessionTurnWrite{UserID: "alice", SessionID: key, Generation: 1, UserText: "hello", AssistantText: "done", History: history, AssistantFinishReason: "stop", AssistantReasoning: "thinking trace", AssistantReasoningContent: "thinking trace", AssistantTokenCount: 42, UserPlatformMessageID: "msg-123", Pressure: SessionPromptPressure{Tokens: 1, Limit: 100, Version: "v1"}})
+	turn, err := s.AppendPendingSessionTurn(ctx, SessionTurnWrite{UserID: "alice", SessionID: key, Generation: 1, UserText: "hello", AssistantText: "done", History: history, AssistantFinishReason: "stop", AssistantReasoning: "thinking trace", AssistantTokenCount: 42, UserPlatformMessageID: "msg-123", Pressure: SessionPromptPressure{Tokens: 1, Limit: 100, Version: "v1"}})
 	if err != nil {
 		t.Fatal(err)
 	}

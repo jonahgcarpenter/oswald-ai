@@ -38,6 +38,13 @@ exchanges per maintenance pass, 15-minute pending timeout, passive WAL checkpoin
   Conversation-keyed so it survives `/new`; runtime-owned, never swept (deliberately absent from
   the `SweepProfile` prefix list), and changed only by setting another model.
 - `sessions.origin_json` (≤8 KiB): `{version:1, generation, ttl, platform/chat/user/profile}`.
+- Usage: `session_model_usage` is the per-session/per-model/provider/task ledger with canonical
+  non-overlapping cost buckets (`input_tokens` uncached, `output_tokens`, `cache_read_tokens`,
+  `cache_write_tokens`, informational `reasoning_tokens`) plus `usage_reported_calls` /
+  `usage_complete_calls`; `sessions` mirrors the main `task=''` counters and carries the
+  `source`/`chat_type`/`chat_id` keys used for derived per-chat rollups. Assistant rows keep
+  `reasoning` (canonical trace), `finish_reason` (provider reason), and `agent_stop_reason`
+  (governance/iteration override); the four legacy reasoning columns were dropped in schema v2.
 
 Search is a disposable in-memory FTS5 projection over eligible rows — no new persisted index. The
 live session and its forks are excluded from discovery and browse; older lineage generations stay

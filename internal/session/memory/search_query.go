@@ -227,3 +227,30 @@ func (s *ProfileStore) ActiveSessionID(ctx context.Context, owner, key string, g
 func (s *ProfileStore) Profile() string { return s.profile }
 
 // SessionSummaryFor returns stored session metadata for one session id.
+
+// MessageReasoning returns one stored message's role and canonical reasoning
+// trace for an owned session. found is false when the message does not belong
+// to the addressed session slice.
+func (s *ProfileStore) MessageReasoning(ctx context.Context, owner, sessionID string, id int64) (role, reasoning string, found bool, err error) {
+	if owner != s.profile {
+		return "", "", false, errSearchScope
+	}
+	if id <= 0 {
+		return "", "", false, errAnchorRequired
+	}
+	resolved, err := s.resolveSearchSession(ctx, owner, sessionID)
+	if err != nil {
+		return "", "", false, err
+	}
+	if resolved == "" {
+		return "", "", false, errSessionNotFound
+	}
+	err = s.db.SQL().QueryRowContext(ctx, `SELECT m.role,COALESCE(m.reasoning,'') FROM messages m JOIN sessions s ON s.id=m.session_id WHERE m.session_id=? AND m.id=? AND `+searchEligible, resolved, id, owner).Scan(&role, &reasoning)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	return role, reasoning, true, nil
+}

@@ -33,11 +33,11 @@ CREATE TABLE messages (
  session_id TEXT NOT NULL REFERENCES sessions(id), role TEXT NOT NULL, content TEXT,
  tool_call_id TEXT, tool_calls TEXT, tool_name TEXT, effect_disposition TEXT,
  timestamp REAL NOT NULL, token_count INTEGER, finish_reason TEXT, reasoning TEXT,
- reasoning_content TEXT, reasoning_details TEXT, codex_reasoning_items TEXT,
- codex_message_items TEXT, platform_message_id TEXT, observed INTEGER DEFAULT 0,
+ platform_message_id TEXT, observed INTEGER DEFAULT 0,
  _compressed_summary INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
  compacted INTEGER NOT NULL DEFAULT 0, api_content TEXT, display_kind TEXT,
- display_metadata TEXT, display_identity BLOB, display_order INTEGER
+ display_metadata TEXT, display_identity BLOB, display_order INTEGER,
+ agent_stop_reason TEXT
 );
 CREATE TABLE session_model_usage (
  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -49,6 +49,8 @@ CREATE TABLE session_model_usage (
  reasoning_tokens INTEGER NOT NULL DEFAULT 0, estimated_cost_usd REAL NOT NULL DEFAULT 0,
  actual_cost_usd REAL NOT NULL DEFAULT 0, cost_status TEXT, cost_source TEXT,
  first_seen REAL, last_seen REAL,
+ usage_reported_calls INTEGER NOT NULL DEFAULT 0,
+ usage_complete_calls INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY (session_id, model, billing_provider, billing_base_url, billing_mode, task)
 );
 CREATE TABLE state_meta (key TEXT PRIMARY KEY, value TEXT);

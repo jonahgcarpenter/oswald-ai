@@ -133,16 +133,15 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if !utf8.ValidString(input.AssistantFinishReason) || len(input.AssistantFinishReason) > 64 {
 		return result, errTurnFinishReason
 	}
-	if !utf8.ValidString(input.AssistantReasoning) || !utf8.ValidString(input.AssistantReasoningContent) {
+	if !utf8.ValidString(input.AssistantAgentStopReason) || len(input.AssistantAgentStopReason) > 64 {
+		return result, errTurnAgentStopReason
+	}
+	if !utf8.ValidString(input.AssistantReasoning) {
 		return result, errTurnReasoning
 	}
 	reasoning := input.AssistantReasoning
 	if runeCount := utf8.RuneCountInString(reasoning); runeCount > 32768 {
 		reasoning = string([]rune(reasoning)[:32768])
-	}
-	reasoningContent := input.AssistantReasoningContent
-	if runeCount := utf8.RuneCountInString(reasoningContent); runeCount > 32768 {
-		reasoningContent = string([]rune(reasoningContent)[:32768])
 	}
 	if input.AssistantTokenCount < 0 {
 		return result, errTurnTokenCount
@@ -283,7 +282,8 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if input.AssistantTokenCount > 0 {
 		tokenCount = input.AssistantTokenCount
 	}
-	assistantRow, err := tx.ExecContext(ctx, `INSERT INTO messages(session_id,role,content,finish_reason,reasoning,reasoning_content,token_count,display_identity,timestamp,active) VALUES(?,'assistant',?,?,?,?,?,?,?,0)`, id, input.AssistantText, finishReason, nullString(reasoning), nullString(reasoningContent), tokenCount, displayIdentity("assistant", &input.AssistantText, seconds, nil, nil, nil), seconds)
+	agentStopReason := strings.TrimSpace(input.AssistantAgentStopReason)
+	assistantRow, err := tx.ExecContext(ctx, `INSERT INTO messages(session_id,role,content,finish_reason,reasoning,agent_stop_reason,token_count,display_identity,timestamp,active) VALUES(?,'assistant',?,?,?,?,?,?,?,0)`, id, input.AssistantText, finishReason, nullString(reasoning), nullString(agentStopReason), tokenCount, displayIdentity("assistant", &input.AssistantText, seconds, nil, nil, nil), seconds)
 	if err != nil {
 		return result, err
 	}

@@ -27,15 +27,16 @@ const (
 )
 
 type discoveryArgs struct {
-	Query         string
-	Limit         int
-	Sort          string
-	Detail        string
-	After         *time.Time
-	Before        *time.Time
-	Exclude       []string
-	Roles         map[string]bool
-	LiveSessionID string
+	Query            string
+	Limit            int
+	Sort             string
+	Detail           string
+	After            *time.Time
+	Before           *time.Time
+	Exclude          []string
+	Roles            map[string]bool
+	IncludeReasoning bool
+	LiveSessionID    string
 }
 
 // NewHandler returns the model-facing session_search handler. Each call is
@@ -81,15 +82,33 @@ func NewHandler(store *memory.ProfileStore, peerMaps ...map[string]*memory.Profi
 		}
 		sessionID, hasSession := stringArg(args, "session_id")
 		anchor, hasAnchor := intArg(args, "around_message_id")
+		messageID, hasMessage := intArg(args, "message_id")
 		_, hasQuery := stringArg(args, "query")
+		includeReasoning, _ := boolArg(args, "include_reasoning")
+		if hasMessage {
+			_, hasWindow := args["window"]
+			_, hasRoleFilter := args["role_filter"]
+			if !hasSession || hasQuery || hasAnchor || hasWindow || hasRoleFilter {
+				return governance.Result{}, errReasoningScope
+			}
+			offset := intArgDefault(args, "reasoning_offset", 0)
+			limit := intArgDefault(args, "reasoning_limit", defaultReasoningLimit)
+			return reasoningDetail(ctx, ownerStore, peers, owner, liveSessionID, sessionID, messageID, offset, limit)
+		}
+		if _, ok := args["reasoning_offset"]; ok {
+			return governance.Result{}, errReasoningScope
+		}
+		if _, ok := args["reasoning_limit"]; ok {
+			return governance.Result{}, errReasoningScope
+		}
 		if hasSession && hasAnchor {
-			return scroll(ctx, ownerStore, peers, owner, liveSessionID, sessionID, anchor, intArgDefault(args, "window", defaultWindow))
+			return scroll(ctx, ownerStore, peers, owner, liveSessionID, sessionID, anchor, intArgDefault(args, "window", defaultWindow), includeReasoning)
 		}
 		if hasSession {
 			if hasQuery {
 				return governance.Result{}, errQueryXorID
 			}
-			return read(ctx, ownerStore, peers, owner, liveSessionID, sessionID)
+			return read(ctx, ownerStore, peers, owner, liveSessionID, sessionID, includeReasoning)
 		}
 		if hasAnchor {
 			return governance.Result{}, errAroundNeedsID
@@ -123,7 +142,11 @@ func rejectUnknownFields(args map[string]interface{}) error {
 			if _, ok := args[key].(string); !ok {
 				return fmt.Errorf("session_search: %s must be a string: %w", key, errMustBeString)
 			}
-		case "limit", "around_message_id", "window":
+		case "include_reasoning":
+			if _, ok := boolArg(args, key); !ok {
+				return fmt.Errorf("session_search: %s must be a boolean: %w", key, errMustBeBool)
+			}
+		case "limit", "around_message_id", "window", "message_id", "reasoning_offset", "reasoning_limit":
 			if _, ok := intArg(args, key); !ok {
 				return fmt.Errorf("session_search: %s must be an integer: %w", key, errMustBeInt)
 			}
@@ -208,6 +231,7 @@ func parseDiscovery(args map[string]interface{}) (discoveryArgs, error) {
 		}
 	}
 	parsed.Roles = roleSet(args)
+	parsed.IncludeReasoning, _ = boolArg(args, "include_reasoning")
 	if parsed.After != nil && parsed.Before != nil && !parsed.After.Before(*parsed.Before) {
 		return parsed, errAfterBefore
 	}
@@ -422,7 +446,7 @@ func checkGroupRead(ctx context.Context, ownerStore *memory.ProfileStore, owner,
 	return source, group, nil
 }
 
-func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID string, anchor int64, window int) (governance.Result, error) {
+func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID string, anchor int64, window int, includeReasoning bool) (governance.Result, error) {
 	matches := findSessionStores(ctx, ownerStore, peers, owner, sessionID)
 	if len(matches) == 0 {
 		return governance.Result{}, errSessionNotFound
@@ -432,7 +456,7 @@ func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[stri
 		if _, _, err := checkGroupRead(ctx, ownerStore, owner, liveSessionID, target.Key); err != nil {
 			return governance.Result{}, err
 		}
-		return scrollGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group, target, anchor, window)
+		return scrollGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group, target, anchor, window, includeReasoning)
 	}
 	if target.Profile != owner {
 		return governance.Result{}, errGroupNotFound
@@ -454,14 +478,14 @@ func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[stri
 	if err != nil {
 		return governance.Result{}, err
 	}
-	response, err := buildScroll(ctx, target.Store, target.Profile, target.Profile, senderOf(summary), scopeOf(summary), target.SessionID, anchor, max(minWindow, min(window, maxWindow)), before, anchorMessage, after)
+	response, err := buildScroll(ctx, target.Store, target.Profile, target.Profile, senderOf(summary), scopeOf(summary), target.SessionID, anchor, max(minWindow, min(window, maxWindow)), includeReasoning, before, anchorMessage, after)
 	if err != nil {
 		return governance.Result{}, err
 	}
 	return governance.Result{Content: response, Outcome: governance.OutcomeProductive}, nil
 }
 
-func read(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID string) (governance.Result, error) {
+func read(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID string, includeReasoning bool) (governance.Result, error) {
 	matches := findSessionStores(ctx, ownerStore, peers, owner, sessionID)
 	if len(matches) == 0 {
 		return governance.Result{}, errSessionNotFound
@@ -471,7 +495,7 @@ func read(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string
 		if _, _, err := checkGroupRead(ctx, ownerStore, owner, liveSessionID, target.Key); err != nil {
 			return governance.Result{}, err
 		}
-		return readGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group)
+		return readGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group, includeReasoning)
 	}
 	if target.Profile != owner {
 		return governance.Result{}, errGroupNotFound
@@ -493,7 +517,7 @@ func read(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string
 	if err != nil {
 		return governance.Result{}, err
 	}
-	response, err := buildRead(target.Profile, senderOf(summary), scopeOf(summary), summary, target.SessionID, count, first, last)
+	response, err := buildRead(target.Profile, senderOf(summary), scopeOf(summary), summary, target.SessionID, count, includeReasoning, first, last)
 	if err != nil {
 		return governance.Result{}, err
 	}
@@ -562,4 +586,9 @@ func intArgDefault(args map[string]interface{}, key string, fallback int) int {
 		return int(value)
 	}
 	return fallback
+}
+
+func boolArg(args map[string]interface{}, key string) (bool, bool) {
+	value, ok := args[key].(bool)
+	return value, ok
 }

@@ -13,29 +13,50 @@ import (
 )
 
 const (
-	windowContentRunes  = 4000
-	messageContentRunes = 2000
-	bookendContentRunes = 1200
+	windowContentRunes    = 4000
+	messageContentRunes   = 2000
+	bookendContentRunes   = 1200
+	defaultReasoningLimit = 4000
+	maxReasoningLimit     = 8000
 	// envelopeRunes keeps the tool result inside the durable history bound.
 	envelopeRunes = 14000
 )
 
 type messageJSON struct {
-	ID                   int64               `json:"id"`
-	Profile              string              `json:"profile,omitempty"`
-	Sender               string              `json:"sender,omitempty"`
-	Scope                string              `json:"scope,omitempty"`
-	Role                 string              `json:"role"`
-	Content              string              `json:"content"`
-	ToolName             string              `json:"tool_name,omitempty"`
-	ToolCalls            string              `json:"tool_calls,omitempty"`
-	ToolCallID           string              `json:"tool_call_id,omitempty"`
-	ToolHistory          *memory.ToolHistory `json:"tool_history,omitempty"`
-	ToolHistoryTruncated bool                `json:"tool_history_truncated,omitempty"`
-	Timestamp            float64             `json:"timestamp"`
-	Anchor               bool                `json:"anchor,omitempty"`
-	ContentTruncated     bool                `json:"content_truncated,omitempty"`
-	OriginalContentChars int                 `json:"original_content_chars,omitempty"`
+	ID                     int64               `json:"id"`
+	Profile                string              `json:"profile,omitempty"`
+	Sender                 string              `json:"sender,omitempty"`
+	Scope                  string              `json:"scope,omitempty"`
+	Role                   string              `json:"role"`
+	Content                string              `json:"content"`
+	ToolName               string              `json:"tool_name,omitempty"`
+	ToolCalls              string              `json:"tool_calls,omitempty"`
+	ToolCallID             string              `json:"tool_call_id,omitempty"`
+	ToolHistory            *memory.ToolHistory `json:"tool_history,omitempty"`
+	ToolHistoryTruncated   bool                `json:"tool_history_truncated,omitempty"`
+	Timestamp              float64             `json:"timestamp"`
+	Anchor                 bool                `json:"anchor,omitempty"`
+	ContentTruncated       bool                `json:"content_truncated,omitempty"`
+	OriginalContentChars   int                 `json:"original_content_chars,omitempty"`
+	Reasoning              string              `json:"reasoning,omitempty"`
+	ReasoningTruncated     bool                `json:"reasoning_truncated,omitempty"`
+	OriginalReasoningChars int                 `json:"original_reasoning_chars,omitempty"`
+}
+
+type reasoningEnvelope struct {
+	Success             bool   `json:"success"`
+	Mode                string `json:"mode"`
+	SessionID           string `json:"session_id"`
+	Profile             string `json:"profile"`
+	Group               string `json:"group,omitempty"`
+	MessageID           int64  `json:"message_id"`
+	Reasoning           string `json:"reasoning"`
+	ReasoningOffset     int    `json:"reasoning_offset"`
+	ReturnedChars       int    `json:"returned_chars"`
+	ReasoningTotalChars int    `json:"reasoning_total_chars"`
+	ReasoningHasMore    bool   `json:"reasoning_has_more"`
+	NextReasoningOffset int    `json:"next_reasoning_offset,omitempty"`
+	Message             string `json:"message,omitempty"`
 }
 
 type discoverResultJSON struct {
@@ -207,26 +228,26 @@ func hydrateDiscover(ctx context.Context, store *memory.ProfileStore, owner stri
 	}
 	if !hydrate {
 		if anchor != nil {
-			result.Messages = []messageJSON{toJSON(*anchor, true, messageContentRunes, owner, session.Sender, session.Scope)}
+			result.Messages = []messageJSON{toJSON(*anchor, true, messageContentRunes, owner, session.Sender, session.Scope, parsed.IncludeReasoning)}
 		}
 		result.MessagesBefore, result.MessagesAfter, err = windowRemainder(ctx, store, owner, session.SessionID, result.Messages)
 		return result, err
 	}
 	result.Detail = "full"
 	for _, message := range before {
-		result.Messages = append(result.Messages, toJSON(message, false, windowContentRunes, owner, session.Sender, session.Scope))
+		result.Messages = append(result.Messages, toJSON(message, false, windowContentRunes, owner, session.Sender, session.Scope, parsed.IncludeReasoning))
 	}
 	if anchor != nil {
-		result.Messages = append(result.Messages, toJSON(*anchor, true, windowContentRunes, owner, session.Sender, session.Scope))
+		result.Messages = append(result.Messages, toJSON(*anchor, true, windowContentRunes, owner, session.Sender, session.Scope, parsed.IncludeReasoning))
 	}
 	for _, message := range after {
-		result.Messages = append(result.Messages, toJSON(message, false, windowContentRunes, owner, session.Sender, session.Scope))
+		result.Messages = append(result.Messages, toJSON(message, false, windowContentRunes, owner, session.Sender, session.Scope, parsed.IncludeReasoning))
 	}
 	result.MessagesBefore, result.MessagesAfter, err = windowRemainder(ctx, store, owner, session.SessionID, result.Messages)
 	if err != nil {
 		return result, err
 	}
-	result.BookendStart, result.BookendEnd, err = bookends(ctx, store, owner, session.Sender, session.Scope, session.SessionID)
+	result.BookendStart, result.BookendEnd, err = bookends(ctx, store, owner, session.Sender, session.Scope, session.SessionID, parsed.IncludeReasoning)
 	if err != nil {
 		return result, err
 	}
@@ -234,7 +255,7 @@ func hydrateDiscover(ctx context.Context, store *memory.ProfileStore, owner stri
 }
 
 // bookends returns the first and last stored messages of a session.
-func bookends(ctx context.Context, store *memory.ProfileStore, owner, sender, scope, sessionID string) ([]messageJSON, []messageJSON, error) {
+func bookends(ctx context.Context, store *memory.ProfileStore, owner, sender, scope, sessionID string, includeReasoning bool) ([]messageJSON, []messageJSON, error) {
 	first, last, count, err := store.SessionTranscript(ctx, owner, sessionID, 3, 3)
 	if err != nil || count == 0 {
 		return nil, nil, err
@@ -245,25 +266,25 @@ func bookends(ctx context.Context, store *memory.ProfileStore, owner, sender, sc
 	}
 	start := make([]messageJSON, 0, len(first))
 	for _, message := range first {
-		start = append(start, toJSON(message, false, bookendContentRunes, owner, sender, scope))
+		start = append(start, toJSON(message, false, bookendContentRunes, owner, sender, scope, includeReasoning))
 	}
 	end := make([]messageJSON, 0, len(last))
 	for _, message := range last {
-		end = append(end, toJSON(message, false, bookendContentRunes, owner, sender, scope))
+		end = append(end, toJSON(message, false, bookendContentRunes, owner, sender, scope, includeReasoning))
 	}
 	return start, end, nil
 }
 
-func buildScroll(ctx context.Context, store *memory.ProfileStore, owner, profile, sender, scope, sessionID string, anchor int64, window int, before []memory.SearchMessage, anchorMessage *memory.SearchMessage, after []memory.SearchMessage) (string, error) {
+func buildScroll(ctx context.Context, store *memory.ProfileStore, owner, profile, sender, scope, sessionID string, anchor int64, window int, includeReasoning bool, before []memory.SearchMessage, anchorMessage *memory.SearchMessage, after []memory.SearchMessage) (string, error) {
 	envelope := scrollEnvelope{Success: true, Mode: "scroll", SessionID: sessionID, Profile: profile, AroundMessageID: anchor, Window: window, Messages: []messageJSON{}}
 	for _, message := range before {
-		envelope.Messages = append(envelope.Messages, toJSON(message, false, windowContentRunes, profile, sender, scope))
+		envelope.Messages = append(envelope.Messages, toJSON(message, false, windowContentRunes, profile, sender, scope, includeReasoning))
 	}
 	if anchorMessage != nil {
-		envelope.Messages = append(envelope.Messages, toJSON(*anchorMessage, true, windowContentRunes, profile, sender, scope))
+		envelope.Messages = append(envelope.Messages, toJSON(*anchorMessage, true, windowContentRunes, profile, sender, scope, includeReasoning))
 	}
 	for _, message := range after {
-		envelope.Messages = append(envelope.Messages, toJSON(message, false, windowContentRunes, profile, sender, scope))
+		envelope.Messages = append(envelope.Messages, toJSON(message, false, windowContentRunes, profile, sender, scope, includeReasoning))
 	}
 	var err error
 	envelope.MessagesBefore, envelope.MessagesAfter, err = windowRemainder(ctx, store, owner, sessionID, envelope.Messages)
@@ -280,7 +301,7 @@ func windowRemainder(ctx context.Context, store *memory.ProfileStore, owner, ses
 	return store.SessionWindowRemainder(ctx, owner, sessionID, messages[0].ID, messages[len(messages)-1].ID)
 }
 
-func buildRead(profile, sender, scope string, summary *memory.SearchSession, sessionID string, count int, first, last []memory.SearchMessage) (string, error) {
+func buildRead(profile, sender, scope string, summary *memory.SearchSession, sessionID string, count int, includeReasoning bool, first, last []memory.SearchMessage) (string, error) {
 	meta := sessionMetaJSON{When: "", Source: "unknown"}
 	if summary != nil {
 		meta = sessionMetaJSON{When: formatWhen(summary.StartedAt), Source: summary.Source, Model: summary.Model, Title: summary.Title}
@@ -291,13 +312,13 @@ func buildRead(profile, sender, scope string, summary *memory.SearchSession, ses
 		return marshalBounded(envelope)
 	}
 	for _, message := range first {
-		envelope.Messages = append(envelope.Messages, toJSON(message, false, messageContentRunes, profile, sender, scope))
+		envelope.Messages = append(envelope.Messages, toJSON(message, false, messageContentRunes, profile, sender, scope, includeReasoning))
 	}
 	if len(last) > 0 {
 		envelope.Truncated = true
 		envelope.Message = "Session is larger than the read window; showing first and last messages. Pass around_message_id (any id above) to scroll the middle."
 		for _, message := range last {
-			envelope.Messages = append(envelope.Messages, toJSON(message, false, messageContentRunes, profile, sender, scope))
+			envelope.Messages = append(envelope.Messages, toJSON(message, false, messageContentRunes, profile, sender, scope, includeReasoning))
 		}
 	}
 	return marshalBounded(envelope)
@@ -348,7 +369,7 @@ func buildBrowse(owner string, records []memory.SessionSummaryRecord) (string, e
 	return marshalBounded(envelope)
 }
 
-func toJSON(message memory.SearchMessage, anchor bool, limit int, profile, sender, scope string) messageJSON {
+func toJSON(message memory.SearchMessage, anchor bool, limit int, profile, sender, scope string, includeReasoning bool) messageJSON {
 	content, truncated := clampRunes(message.Content, limit)
 	rendered := messageJSON{ID: message.ID, Profile: profile, Sender: sender, Scope: scope, Role: message.Role, Content: content, ToolName: message.ToolName, ToolCalls: clampToolCalls(message.ToolCalls), ToolCallID: message.ToolCallID, Timestamp: toEpoch(message.Timestamp), Anchor: anchor}
 	if len(message.History.Batches) > 0 {
@@ -358,6 +379,14 @@ func toJSON(message memory.SearchMessage, anchor bool, limit int, profile, sende
 	if truncated {
 		rendered.ContentTruncated = true
 		rendered.OriginalContentChars = utf8.RuneCountInString(message.Content)
+	}
+	if includeReasoning && message.Role == "assistant" && message.Reasoning != "" {
+		reasoning, reasoningTruncated := clampRunes(message.Reasoning, limit)
+		rendered.Reasoning = reasoning
+		if reasoningTruncated {
+			rendered.ReasoningTruncated = true
+			rendered.OriginalReasoningChars = utf8.RuneCountInString(message.Reasoning)
+		}
 	}
 	return rendered
 }
@@ -459,6 +488,16 @@ func marshalBounded(value any) (string, error) {
 				envelope.Results[i].Preview = clamp(envelope.Results[i].Preview, limit)
 			}
 			value = envelope
+		case reasoningEnvelope:
+			envelope.Reasoning = clamp(envelope.Reasoning, limit)
+			envelope.ReturnedChars = utf8.RuneCountInString(envelope.Reasoning)
+			envelope.ReasoningHasMore = envelope.ReasoningOffset+envelope.ReturnedChars < envelope.ReasoningTotalChars
+			if envelope.ReasoningHasMore {
+				envelope.NextReasoningOffset = envelope.ReasoningOffset + envelope.ReturnedChars
+			} else {
+				envelope.NextReasoningOffset = 0
+			}
+			value = envelope
 		}
 		encoded, err = json.Marshal(value)
 		if err != nil {
@@ -519,6 +558,15 @@ func shrinkMessages(messages []messageJSON, limit int) []messageJSON {
 			}
 			message.Content, message.ContentTruncated = text, true
 		}
+		if message.Reasoning != "" {
+			reasoning, cut := clampRunes(message.Reasoning, limit)
+			if cut {
+				if !message.ReasoningTruncated {
+					message.OriginalReasoningChars = utf8.RuneCountInString(message.Reasoning)
+				}
+				message.Reasoning, message.ReasoningTruncated = reasoning, true
+			}
+		}
 		if message.ToolHistory != nil {
 			history, omitted := boundedSearchHistory(*message.ToolHistory, limit)
 			message.ToolHistory, message.ToolHistoryTruncated = &history, message.ToolHistoryTruncated || omitted
@@ -528,6 +576,16 @@ func shrinkMessages(messages []messageJSON, limit int) []messageJSON {
 }
 
 func reduceMessages(messages []messageJSON) ([]messageJSON, bool) {
+	for i := range messages {
+		if messages[i].Reasoning != "" {
+			if !messages[i].ReasoningTruncated {
+				messages[i].OriginalReasoningChars = utf8.RuneCountInString(messages[i].Reasoning)
+			}
+			messages[i].Reasoning = ""
+			messages[i].ReasoningTruncated = true
+			return messages, true
+		}
+	}
 	if len(messages) > 2 {
 		remove := len(messages) / 2
 		if messages[remove].Anchor {

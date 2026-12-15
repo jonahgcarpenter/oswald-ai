@@ -154,13 +154,15 @@ type gatewayChoice struct {
 }
 
 type gatewayUsage struct {
-	reported                                          bool
-	promptReported, completionReported, totalReported bool
-	reasoningReported                                 bool
-	PromptTokens                                      int `json:"prompt_tokens,omitempty"`
-	CompletionTokens                                  int `json:"completion_tokens,omitempty"`
-	TotalTokens                                       int `json:"total_tokens,omitempty"`
-	ReasoningTokens                                   int `json:"reasoning_tokens,omitempty"`
+	reported                                                 bool
+	promptReported, completionReported, totalReported        bool
+	reasoningReported, cacheReadReported, cacheWriteReported bool
+	PromptTokens                                             int `json:"prompt_tokens,omitempty"`
+	CompletionTokens                                         int `json:"completion_tokens,omitempty"`
+	TotalTokens                                              int `json:"total_tokens,omitempty"`
+	ReasoningTokens                                          int `json:"reasoning_tokens,omitempty"`
+	CacheReadTokens                                          int `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens                                         int `json:"cache_write_tokens,omitempty"`
 }
 
 func (u *gatewayUsage) UnmarshalJSON(data []byte) error {
@@ -174,7 +176,7 @@ func (u *gatewayUsage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*u = gatewayUsage(value)
-	for key, reported := range map[string]*bool{"prompt_tokens": &u.promptReported, "completion_tokens": &u.completionReported, "total_tokens": &u.totalReported, "reasoning_tokens": &u.reasoningReported} {
+	for key, reported := range map[string]*bool{"prompt_tokens": &u.promptReported, "completion_tokens": &u.completionReported, "total_tokens": &u.totalReported, "reasoning_tokens": &u.reasoningReported, "cache_read_tokens": &u.cacheReadReported, "cache_write_tokens": &u.cacheWriteReported} {
 		if raw, ok := fields[key]; ok && string(raw) != "null" {
 			*reported = true
 			u.reported = true
@@ -183,12 +185,12 @@ func (u *gatewayUsage) UnmarshalJSON(data []byte) error {
 	// OpenAI-compatible providers may nest reasoning tokens under
 	// completion_tokens_details instead of a top-level field. Some nest
 	// under output_tokens_details instead.
-	var details map[string]json.RawMessage
 	for _, key := range []string{"completion_tokens_details", "output_tokens_details"} {
 		raw, ok := fields[key]
 		if !ok || string(raw) == "null" {
 			continue
 		}
+		var details map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &details); err == nil {
 			if raw, ok := details["reasoning_tokens"]; ok && string(raw) != "null" {
 				_ = json.Unmarshal(raw, &u.ReasoningTokens)
@@ -197,6 +199,45 @@ func (u *gatewayUsage) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
+	// Cache accounting is nested under prompt_tokens_details on OpenAI-style
+	// payloads; accept the common OpenAI-compatible aliases too.
+	for _, key := range []string{"prompt_tokens_details", "input_tokens_details"} {
+		raw, ok := fields[key]
+		if !ok || string(raw) == "null" {
+			continue
+		}
+		var details map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &details); err == nil {
+			if raw, ok := details["cached_tokens"]; ok && string(raw) != "null" {
+				_ = json.Unmarshal(raw, &u.CacheReadTokens)
+				u.cacheReadReported = true
+				u.reported = true
+			}
+			if raw, ok := details["cache_write_tokens"]; ok && string(raw) != "null" {
+				_ = json.Unmarshal(raw, &u.CacheWriteTokens)
+				u.cacheWriteReported = true
+				u.reported = true
+			}
+		}
+	}
+	parseAlias := func(target *int, reported *bool, keys ...string) {
+		if *reported {
+			return
+		}
+		for _, key := range keys {
+			raw, ok := fields[key]
+			if !ok || string(raw) == "null" {
+				continue
+			}
+			if err := json.Unmarshal(raw, target); err == nil {
+				*reported = true
+				u.reported = true
+				return
+			}
+		}
+	}
+	parseAlias(&u.CacheReadTokens, &u.cacheReadReported, "prompt_cache_hit_tokens", "cached_tokens", "cache_read_input_tokens")
+	parseAlias(&u.CacheWriteTokens, &u.cacheWriteReported, "prompt_cache_creation_tokens", "cache_created_input_tokens", "cache_creation_input_tokens", "cache_write_input_tokens")
 	return nil
 }
 

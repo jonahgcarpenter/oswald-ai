@@ -26,9 +26,12 @@ type SessionTurnWrite struct {
 	// AssistantFinishReason is the provider stop reason for the final
 	// assistant message (for example "stop"); empty defaults to "stop".
 	AssistantFinishReason string
-	// AssistantReasoning and AssistantReasoningContent carry the final
-	// model thinking traces persisted on the assistant message row.
-	AssistantReasoning, AssistantReasoningContent string
+	// AssistantAgentStopReason carries an agent-level override such as an
+	// iteration-budget or governance halt; empty means no override.
+	AssistantAgentStopReason string
+	// AssistantReasoning carries the canonical model thinking trace persisted
+	// on the assistant message row.
+	AssistantReasoning string
 	// AssistantTokenCount is the final completion token count; zero omits it.
 	AssistantTokenCount int
 	// UserPlatformMessageID is the untrusted inbound transport message

@@ -18,8 +18,9 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
-// ProfileSchemaVersion identifies the approved fresh schema, not an upgrade path.
-const ProfileSchemaVersion = 1
+// ProfileSchemaVersion identifies the current approved schema version. Existing
+// databases are migrated transactionally from older versions when opened.
+const ProfileSchemaVersion = 2
 
 //go:embed schema.sql
 var profileSchema string
@@ -209,18 +210,40 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 		}
 		initializing = true
 	} else {
-		expected, err := expectedObjects()
-		if err != nil {
-			return nil, err
+		hasVersionTable := false
+		for _, object := range objects {
+			if object.Kind == "table" && object.Name == "schema_version" {
+				hasVersionTable = true
+				break
+			}
 		}
-		if !reflect.DeepEqual(objects, expected) {
+		if !hasVersionTable {
 			return nil, ErrIncompatibleSchema
 		}
 		var count, version int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),COALESCE(MIN(version),0) FROM schema_version`).Scan(&count, &version); err != nil {
 			return nil, err
 		}
-		if count != 1 || version != ProfileSchemaVersion {
+		if count != 1 || version <= 0 || version > ProfileSchemaVersion {
+			return nil, ErrIncompatibleSchema
+		}
+		if version < ProfileSchemaVersion {
+			if err := applySchemaMigrations(ctx, tx, version, ProfileSchemaVersion); err != nil {
+				return nil, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE schema_version SET version=?`, ProfileSchemaVersion); err != nil {
+				return nil, err
+			}
+		}
+		expected, err := expectedObjects()
+		if err != nil {
+			return nil, err
+		}
+		objects, err = schemaObjects(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		if !reflect.DeepEqual(objects, expected) {
 			return nil, ErrIncompatibleSchema
 		}
 	}
