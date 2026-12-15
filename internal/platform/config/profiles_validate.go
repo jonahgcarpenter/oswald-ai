@@ -535,6 +535,15 @@ func applyDocument(cfg *Config, doc documentYAML, providers map[string]providerY
 	if err := applyDelegation(cfg, doc, providers); err != nil {
 		return err
 	}
+	for name, provider := range providers {
+		kind := NormalizeProviderAuth(provider.Auth)
+		if kind == "" {
+			continue
+		}
+		if err := validateProviderTransports(name, provider, kind); err != nil {
+			return err
+		}
+	}
 	cfg.ProviderEndpoints = resolveProviderEndpoints(providers)
 	if doc.API.Key != nil {
 		key, err := credential(doc.API.Key, false)

@@ -984,8 +984,8 @@ func TestProcessToolsDisabledBlankRetriesOnce(t *testing.T) {
 	}
 }
 
-func TestProcessRetriesTemporaryOllamaParserErrorWithTools(t *testing.T) {
-	parserErr := &llm.ChatHTTPError{StatusCode: 500, Body: `expected element type <function> but have <parameter>`}
+func TestProcessRetriesRetryableStreamErrorWithTools(t *testing.T) {
+	parserErr := &llm.RetryableStreamError{Message: "responses stream ended without completion"}
 	chat := &fakeChatter{outcomes: []fakeChatOutcome{
 		{err: parserErr},
 		{response: &llm.ChatResponse{Model: "test-model", Message: llm.ChatMessage{Role: "assistant", Content: "recovered"}}},
@@ -1017,8 +1017,8 @@ func TestProcessRetriesTemporaryOllamaParserErrorWithTools(t *testing.T) {
 	}
 }
 
-func TestProcessUsesFriendlyFallbackAfterRepeatedOllamaParserError(t *testing.T) {
-	parserErr := &llm.ChatHTTPError{StatusCode: 500, Body: `XML syntax error on line 7: unexpected EOF`}
+func TestProcessUsesFriendlyFallbackAfterRepeatedStreamError(t *testing.T) {
+	parserErr := &llm.RetryableStreamError{Message: "responses stream ended without completion"}
 	chat := &fakeChatter{outcomes: []fakeChatOutcome{{err: parserErr}, {err: parserErr}}}
 	agent, store := newTestAgent(t, chat, nil, nil)
 	var chunks []StreamChunk

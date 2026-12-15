@@ -14,10 +14,16 @@ func modelViewFor(profile *config.Config) agent.View {
 	if profile == nil {
 		return agent.View{}
 	}
+	endpoint, ok := profile.ProviderEndpoints[profile.LLMGatewayProvider]
+	if !ok {
+		endpoint = config.ProviderEndpoint{URL: profile.LLMGatewayURL, APIKey: profile.LLMGatewayAPIKey, AuthKind: profile.LLMGatewayAuthKind}
+	}
+	transport, _ := config.ResolveModelTransport(profile.LLMGatewayProvider, endpoint, profile.LLMGatewayModel)
 	return agent.View{
 		Default: agent.DefaultTarget{
 			Model:      profile.LLMGatewayModel,
 			Provider:   profile.LLMGatewayProvider,
+			Transport:  string(transport),
 			URL:        profile.LLMGatewayURL,
 			APIKey:     profile.LLMGatewayAPIKey,
 			AuthKind:   profile.LLMGatewayAuthKind,

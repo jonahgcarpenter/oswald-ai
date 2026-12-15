@@ -354,9 +354,6 @@ func TestGatewayClientChatReturnsTypedHTTPError(t *testing.T) {
 			t.Fatalf("%s exposed reflected provider content: %q", label, text)
 		}
 	}
-	if !llm.IsTemporaryOllamaToolParserError(err) {
-		t.Fatalf("expected temporary parser error classification: %v", err)
-	}
 }
 
 func TestPermanentChatProviderErrorClassification(t *testing.T) {
@@ -453,27 +450,6 @@ func captureLogs(t *testing.T, run func(*config.Logger)) string {
 	log.SetOutput(&output)
 	run(log)
 	return output.String()
-}
-
-func TestTemporaryOllamaToolParserErrorClassification(t *testing.T) {
-	tests := []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{name: "element type", err: &llm.ChatHTTPError{StatusCode: 500, Body: `expected element type <function> but have <parameter>`}, want: true},
-		{name: "xml syntax", err: &llm.ChatHTTPError{StatusCode: 500, Body: `XML syntax error on line 7: unexpected EOF`}, want: true},
-		{name: "unrelated 500", err: &llm.ChatHTTPError{StatusCode: 500, Body: `out of memory`}, want: false},
-		{name: "wrong status", err: &llm.ChatHTTPError{StatusCode: 400, Body: `XML syntax error: unexpected EOF`}, want: false},
-		{name: "ordinary error", err: errors.New("XML syntax error: unexpected EOF"), want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := llm.IsTemporaryOllamaToolParserError(tt.err); got != tt.want {
-				t.Fatalf("llm.IsTemporaryOllamaToolParserError() = %v, want %v", got, tt.want)
-			}
-		})
-	}
 }
 
 func TestOllamaModelRunnerStoppedErrorClassification(t *testing.T) {

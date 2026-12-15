@@ -282,7 +282,7 @@ func TestModelFailureAfterImagesFinalizesSelectedOutputs(t *testing.T) {
 							}
 							chat.outcomes = append(chat.outcomes, fakeChatOutcome{response: toolCallResponse(fmt.Sprint(i), name, args)})
 						}
-						parserErr := &llm.ChatHTTPError{StatusCode: 500, Body: "XML syntax error on line 7: unexpected EOF"}
+						parserErr := &llm.RetryableStreamError{Message: "responses stream ended without completion"}
 						var failure error = errors.New("synthetic provider failure")
 						switch mode {
 						case "parser_retry", "repeated_parser", "parser_context":

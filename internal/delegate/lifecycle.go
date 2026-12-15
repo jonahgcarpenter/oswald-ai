@@ -163,7 +163,7 @@ func (m *Manager) resolveExplicitTarget(cfg *config.Config) (model, provider, ur
 	if key == "" && authKind != config.ProviderAuthChatGPT && authKind != config.ProviderAuthClaudeSDK && !m.reusesParentTransport(cfg, url, key) {
 		return "", "", "", nil, errNoCredCfg
 	}
-	client, err = m.clientFor(cfg, provider, config.ProviderEndpoint{URL: url, APIKey: key, AuthKind: authKind})
+	client, err = m.clientFor(cfg, provider, config.ProviderEndpoint{URL: url, APIKey: key, AuthKind: authKind, DefaultTransport: cfg.ProviderEndpoints[provider].DefaultTransport, ModelTransports: cfg.ProviderEndpoints[provider].ModelTransports, CatalogProvider: cfg.ProviderEndpoints[provider].CatalogProvider}, model)
 	if err != nil {
 		return "", "", "", nil, err
 	}
@@ -188,7 +188,7 @@ func (m *Manager) resolveParentTarget(cfg *config.Config, parent requestctx.Pare
 	if strings.TrimSpace(endpoint.URL) == "" && strings.TrimSpace(endpoint.AuthKind) != config.ProviderAuthClaudeSDK {
 		return "", "", "", nil, false, fmt.Errorf("delegate: provider %q has no usable endpoint: %w", provider, errNoEndpoint)
 	}
-	client, err = m.clientFor(cfg, provider, config.ProviderEndpoint{URL: strings.TrimSpace(endpoint.URL), APIKey: strings.TrimSpace(endpoint.APIKey), AuthKind: strings.TrimSpace(endpoint.AuthKind)})
+	client, err = m.clientFor(cfg, provider, endpoint, model)
 	if err != nil {
 		return "", "", "", nil, false, err
 	}
@@ -213,7 +213,7 @@ func (m *Manager) resolveDefaultTarget(cfg *config.Config) (model, provider, url
 	if key == "" && authKind != config.ProviderAuthChatGPT && authKind != config.ProviderAuthClaudeSDK && !m.reusesParentTransport(cfg, url, key) {
 		return "", "", "", nil, errNoCredCfg
 	}
-	client, err = m.clientFor(cfg, provider, config.ProviderEndpoint{URL: url, APIKey: key, AuthKind: authKind})
+	client, err = m.clientFor(cfg, provider, config.ProviderEndpoint{URL: url, APIKey: key, AuthKind: authKind, DefaultTransport: cfg.ProviderEndpoints[provider].DefaultTransport, ModelTransports: cfg.ProviderEndpoints[provider].ModelTransports, CatalogProvider: cfg.ProviderEndpoints[provider].CatalogProvider}, model)
 	if err != nil {
 		return "", "", "", nil, err
 	}
@@ -231,19 +231,28 @@ func (m *Manager) reusesParentTransport(cfg *config.Config, url, key string) boo
 // clientFor returns the pinned parent client for the parent transport, else a
 // client cached by provider, URL, key, and auth kind. Subscription providers
 // with the same URL stay distinct by provider name so token stores never mix.
-func (m *Manager) clientFor(cfg *config.Config, provider string, endpoint config.ProviderEndpoint) (llm.Chatter, error) {
+func (m *Manager) clientFor(cfg *config.Config, provider string, endpoint config.ProviderEndpoint, model string) (llm.Chatter, error) {
 	url := strings.TrimSpace(endpoint.URL)
 	key := strings.TrimSpace(endpoint.APIKey)
+	transport, _ := config.ResolveModelTransport(provider, endpoint, model)
 	if m.reusesParentTransport(cfg, url, key) {
-		return m.parentClient, nil
+		parentEndpoint := config.ProviderEndpoint{URL: strings.TrimSpace(cfg.LLMGatewayURL), APIKey: strings.TrimSpace(cfg.LLMGatewayAPIKey), AuthKind: strings.TrimSpace(cfg.LLMGatewayAuthKind)}
+		if ep, ok := cfg.ProviderEndpoints[cfg.LLMGatewayProvider]; ok {
+			parentEndpoint.DefaultTransport, parentEndpoint.ModelTransports, parentEndpoint.CatalogProvider = ep.DefaultTransport, ep.ModelTransports, ep.CatalogProvider
+		}
+		parentTransport, _ := config.ResolveModelTransport(cfg.LLMGatewayProvider, parentEndpoint, cfg.LLMGatewayModel)
+		if parentTransport == transport {
+			return m.parentClient, nil
+		}
 	}
-	cacheKey := provider + "\x00" + url + "\x00" + key + "\x00" + strings.TrimSpace(endpoint.AuthKind)
+	cacheKey := provider + "\x00" + url + "\x00" + key + "\x00" + strings.TrimSpace(endpoint.AuthKind) + "\x00" + string(transport)
 	m.clientsMu.Lock()
 	defer m.clientsMu.Unlock()
 	if client, ok := m.clients[cacheKey]; ok {
 		return client, nil
 	}
-	client := m.newClient(provider, config.ProviderEndpoint{URL: url, APIKey: key, AuthKind: strings.TrimSpace(endpoint.AuthKind)}, m.vkey, m.log)
+	endpoint.URL, endpoint.APIKey, endpoint.AuthKind, endpoint.Transport = url, key, strings.TrimSpace(endpoint.AuthKind), string(transport)
+	client := m.newClient(provider, endpoint, m.vkey, m.log)
 	if client == nil {
 		return nil, errClientDown
 	}

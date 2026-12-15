@@ -739,7 +739,7 @@ func TestModelRouterConcurrentSwapAndResolve(t *testing.T) {
 
 func TestFixedTarget(t *testing.T) {
 	client := &routerTestChatter{label: "fixed"}
-	target := FixedTarget("fixed-model", "fixed-provider", "https://fixed.example.com/v1", client)
+	target := FixedTarget("fixed-model", "fixed-provider", string(config.TransportChatCompletions), "https://fixed.example.com/v1", client)
 
 	if target.Model != "fixed-model" || target.Provider != "fixed-provider" ||
 		target.BillingBaseURL != "https://fixed.example.com/v1" || target.Client != client {

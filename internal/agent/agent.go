@@ -34,6 +34,7 @@ const (
 	sessionTurnTTL                = 24 * time.Hour
 	emptyResponseRetryPrompt      = "Your previous completion contained no visible response. Review the question and continue where you left off."
 	emptyResponseFallback         = "I blanked on the actual answer. Try again and I'll take another shot."
+	commentaryResponseRetryPrompt = "Your previous message was only a commentary update without a final answer or tool call. Continue now: call the needed tool, or give the complete final answer to the user."
 	contextCompactionFallback     = "I cannot continue because I ran out of context. Any completed actions have not been undone. Try splitting the remaining task into smaller steps."
 	generatedImagePartialResponse = "The model could not finish the request. The generated images were cached but not delivered; any completed actions have not been undone. Ask again to continue editing."
 	sessionPromptPressurePrefix   = "session-prompt-pressure-v1"
@@ -105,7 +106,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	} else if a.router != nil {
 		target, degradations = a.router.Resolve(ctx, senderID, sessionKey, gateway, strings.TrimSpace(request.ChatID))
 	} else {
-		target = FixedTarget(a.model, a.provider, a.billingBaseURL, a.chatClient)
+		target = FixedTarget(a.model, a.provider, string(config.TransportChatCompletions), a.billingBaseURL, a.chatClient)
 	}
 	reqLog := a.log.Agent("agent", requestID, senderID, gateway, target.Model)
 	if name := strings.TrimSpace(displayName); name != "" {
@@ -620,7 +621,9 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				streamCallback(StreamChunk{Type: ChunkThinking, Text: chunk.Thinking})
 			}
 			if chunk.Content != "" {
-				accumulatedContent.WriteString(chunk.Content)
+				if chunk.Phase != "commentary" {
+					accumulatedContent.WriteString(chunk.Content)
+				}
 				streamCallback(StreamChunk{Type: ChunkContent, Text: chunk.Content})
 			}
 		}
@@ -698,6 +701,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	// absolute per-turn backstop.
 	emptyConsecutive := 0
 	emptyTotal := 0
+	commentaryRetries := 0
 	// lengthContinued bounds max_tokens truncation recovery to a single
 	// continuation pass. lengthPrefix preserves the truncated partial text so
 	// the resumed answer is concatenated, not replaced.
@@ -750,7 +754,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 		if lastResp != nil && strings.TrimSpace(lastResp.Model) != "" {
 			sessionModel = strings.TrimSpace(lastResp.Model)
 		}
-		modelConfig, _ := json.Marshal(map[string]any{"gateway_runtime": map[string]any{"provider": strings.TrimSpace(target.Provider), "base_url": strings.TrimSpace(target.BillingBaseURL), "api_mode": "chat_completions"}})
+		modelConfig, _ := json.Marshal(map[string]any{"gateway_runtime": map[string]any{"provider": strings.TrimSpace(target.Provider), "base_url": strings.TrimSpace(target.BillingBaseURL), "api_mode": transportOrFallback(target.Transport)}})
 		systemPromptText := ""
 		if len(promptContext.Messages) > 0 && promptContext.Messages[0].Role == "system" {
 			systemPromptText = promptContext.Messages[0].Content
@@ -926,7 +930,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			if err == nil {
 				// Continue with the response recovered after compaction.
 				reqLog.Debug("agent.model.context_retry_recovered", "model recovered after context compaction")
-			} else if len(generatedImages) > 0 && !llm.IsTemporaryOllamaToolParserError(err) {
+			} else if len(generatedImages) > 0 && !llm.IsRetryableStreamError(err) {
 				useFallback(generatedImagePartialResponse)
 				goto finalize
 			} else if imageRetriesExhausted {
@@ -936,7 +940,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				if streamCallback != nil {
 					streamCallback(StreamChunk{Type: ChunkContent, Text: imageSizeFallback})
 				}
-			} else if llm.IsTemporaryOllamaToolParserError(err) {
+			} else if llm.IsRetryableStreamError(err) {
 				// Temporary workaround for an upstream Ollama/Qwen tool-markup parser
 				// defect. Retry the identical request once and remove this branch when fixed.
 				reqLog.Warn("agent.model.temporary_parser_retry", "retrying model call after upstream tool parser failure",
@@ -976,7 +980,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 						}
 						goto finalize
 					}
-					if llm.IsTemporaryOllamaToolParserError(err) {
+					if llm.IsRetryableStreamError(err) {
 						temporaryParserFallback = true
 						respSynthetic = true
 						resp = &llm.ChatResponse{Model: target.Model, Message: llm.ChatMessage{Role: "assistant", Content: emptyResponseFallback}}
@@ -1113,6 +1117,18 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				// A steered follow-up always forces one more model call so the
 				// correction is never swallowed by loop exit and never fires a
 				// dead call on unchanged messages.
+				if strings.TrimSpace(resp.Message.Phase) == "commentary" && len(resp.Message.ToolCalls) == 0 {
+					if commentaryRetries < 1 {
+						commentaryRetries++
+						messages = append(messages, resp.Message, llm.ChatMessage{Role: "user", Content: commentaryResponseRetryPrompt})
+						reqLog.Warn("agent.response.commentary_retry", "model ended turn on commentary-phase text; continuing",
+							config.F("retry_attempt", commentaryRetries),
+							config.F("status", "retry"))
+						continue
+					}
+					useFallback(emptyResponseFallback)
+					break
+				}
 				if drainSteers() > 0 {
 					continue
 				}
@@ -1245,6 +1261,9 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			decision := governance.Decision{ReasonCode: iterationDecision.ReasonCode}
 			var guardAdvice governance.GuardrailAdvice
 			var observeOut governance.ObserveResult
+			if !isClientTool {
+				execErr = validateToolCallArguments(tc)
+			}
 			if isClientTool {
 				// Caller-owned tools never execute server-side; leave the
 				// verbatim round-trip path to handle them. Mark allowed so
@@ -1263,7 +1282,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				isGenerated := toolName == imagegenerate.Name
 				var plannedImage requestctx.InputImage
 				selectedSlot := -1
-				if isGenerated {
+				if execErr == nil && isGenerated {
 					plannedImage, selectedSlot, execErr = planGeneratedImage(tc.Function.Arguments, contextImages, generatedImages)
 					if execErr == nil {
 						if plannedImage.ImageID == "" {
@@ -1621,7 +1640,9 @@ finalize:
 	// When progress is displayed, content is tracked separately via the callback.
 	// A length-truncated prefix is prepended so the resumed answer is whole.
 	finalContent := accumulatedContent.String()
-	if finalContent == "" && lastResp != nil {
+	if lastResp != nil && strings.TrimSpace(lastResp.Message.Phase) != "" {
+		finalContent = lastResp.Message.Content
+	} else if finalContent == "" && lastResp != nil {
 		finalContent = lastResp.Message.Content
 	}
 	if lengthPrefix.Len() > 0 {
@@ -1710,7 +1731,7 @@ finalize:
 	if lastResp != nil && strings.TrimSpace(lastResp.Model) != "" {
 		sessionModel = strings.TrimSpace(lastResp.Model)
 	}
-	modelConfig, _ := json.Marshal(map[string]any{"gateway_runtime": map[string]any{"provider": strings.TrimSpace(target.Provider), "base_url": strings.TrimSpace(target.BillingBaseURL), "api_mode": "chat_completions"}})
+	modelConfig, _ := json.Marshal(map[string]any{"gateway_runtime": map[string]any{"provider": strings.TrimSpace(target.Provider), "base_url": strings.TrimSpace(target.BillingBaseURL), "api_mode": transportOrFallback(target.Transport)}})
 	systemPromptText := ""
 	if len(promptContext.Messages) > 0 && promptContext.Messages[0].Role == "system" {
 		systemPromptText = promptContext.Messages[0].Content
@@ -1823,4 +1844,22 @@ finalize:
 	}
 	final.setObservedUsage(usage.Snapshot())
 	return final, nil
+}
+
+func transportOrFallback(transport string) string {
+	if strings.TrimSpace(transport) == "" {
+		return string(config.TransportChatCompletions)
+	}
+	return transport
+}
+
+func validateToolCallArguments(tc llm.ToolCall) error {
+	raw := strings.TrimSpace(tc.Function.RawArguments)
+	if raw == "" {
+		return nil
+	}
+	if !json.Valid([]byte(raw)) {
+		return fmt.Errorf("invalid tool arguments: the input is not valid JSON. Received: %s", truncate(raw, 500))
+	}
+	return nil
 }

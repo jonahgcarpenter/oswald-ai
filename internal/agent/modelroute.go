@@ -32,6 +32,7 @@ var ErrProviderUnknown = config.NewCodedError("agent_provider_unknown", "provide
 type Target struct {
 	Model          string
 	Provider       string
+	Transport      string
 	BillingBaseURL string
 	Client         llm.Chatter
 }
@@ -41,6 +42,7 @@ type Target struct {
 type DefaultTarget struct {
 	Model      string
 	Provider   string
+	Transport  string
 	URL        string
 	APIKey     string
 	AuthKind   string
@@ -123,11 +125,12 @@ type ModelRouter struct {
 	// defaultURL and defaultAPIKey identify the startup-pinned transport the
 	// constructor-provided defaultClient belongs to. A rotated default with a
 	// different transport is constructed and cached like any other endpoint.
-	defaultURL    string
-	defaultAPIKey string
-	newClient     NewClientFunc
-	listModels    ListModelsFunc
-	pins          SessionPinStore
+	defaultURL       string
+	defaultAPIKey    string
+	defaultTransport string
+	newClient        NewClientFunc
+	listModels       ListModelsFunc
+	pins             SessionPinStore
 
 	clientsMu sync.Mutex
 	clients   map[string]llm.Chatter
@@ -146,18 +149,40 @@ type ModelRouter struct {
 // every provider reports unavailable. pins may be nil; the pin link then
 // degrades as "store_unavailable".
 func NewModelRouter(view View, defaultClient llm.Chatter, newClient NewClientFunc, listModels ListModelsFunc, pins SessionPinStore) *ModelRouter {
-	return &ModelRouter{
-		view:          view,
-		defaultClient: defaultClient,
-		defaultURL:    view.Default.URL,
-		defaultAPIKey: view.Default.APIKey,
-		newClient:     newClient,
-		listModels:    listModels,
-		pins:          pins,
-		clients:       make(map[string]llm.Chatter),
-		listingCache:  make(map[string]listingCacheEntry),
-		knownWindows:  make(map[string]int),
+	defaultTransport := resolvedTransport(view, view.Default.Provider, endpointFor(view, view.Default.Provider, view.Default.URL, view.Default.APIKey, view.Default.AuthKind), view.Default.Model)
+	if view.Default.Transport != "" {
+		if transport, ok := config.NormalizeTransport(view.Default.Transport); ok {
+			defaultTransport = transport
+		}
 	}
+	return &ModelRouter{
+		view:             view,
+		defaultClient:    defaultClient,
+		defaultURL:       view.Default.URL,
+		defaultAPIKey:    view.Default.APIKey,
+		defaultTransport: string(defaultTransport),
+		newClient:        newClient,
+		listModels:       listModels,
+		pins:             pins,
+		clients:          make(map[string]llm.Chatter),
+		listingCache:     make(map[string]listingCacheEntry),
+		knownWindows:     make(map[string]int),
+	}
+}
+
+func endpointFor(view View, provider, fallbackURL, fallbackKey, fallbackAuth string) config.ProviderEndpoint {
+	if endpoint, ok := view.Endpoints[provider]; ok && (endpoint.URL != "" || endpoint.AuthKind != "" || endpoint.Transport != "") {
+		return endpoint
+	}
+	return config.ProviderEndpoint{URL: fallbackURL, APIKey: fallbackKey, AuthKind: fallbackAuth}
+}
+
+func resolvedTransport(view View, provider string, endpoint config.ProviderEndpoint, model string) config.Transport {
+	transport, _ := config.ResolveModelTransport(provider, endpoint, model)
+	if transport == "" {
+		return config.TransportChatCompletions
+	}
+	return transport
 }
 
 // Resolve returns the routing for one turn and any links it skipped. The
@@ -195,10 +220,14 @@ func (r *ModelRouter) SwapView(view View) {
 
 // FixedTarget wraps already-resolved fields into a Target for turns that have
 // no router (for example delegate children pinned to their parent's model).
-func FixedTarget(model, provider, billingBaseURL string, client llm.Chatter) Target {
+func FixedTarget(model, provider, transport, billingBaseURL string, client llm.Chatter) Target {
+	if strings.TrimSpace(transport) == "" {
+		transport = string(config.TransportChatCompletions)
+	}
 	return Target{
 		Model:          model,
 		Provider:       provider,
+		Transport:      transport,
 		BillingBaseURL: billingBaseURL,
 		Client:         client,
 	}
@@ -237,13 +266,15 @@ func (r *ModelRouter) resolvePin(ctx context.Context, view View, owner, sessionK
 	if model == "" {
 		return Target{}, false, "empty_model"
 	}
-	client, ok := r.clientFor(view, provider, endpoint)
+	transport := resolvedTransport(view, provider, endpoint, model)
+	client, ok := r.clientFor(view, provider, endpoint, model, transport)
 	if !ok {
 		return Target{}, false, "client_unavailable"
 	}
 	return Target{
 		Model:          model,
 		Provider:       provider,
+		Transport:      string(transport),
 		BillingBaseURL: endpoint.URL,
 		Client:         client,
 	}, true, ""
@@ -265,13 +296,15 @@ func (r *ModelRouter) resolveOverride(view View, gateway, chatID string) (Target
 	if model == "" {
 		return Target{}, false, "empty_model"
 	}
-	client, ok := r.clientFor(view, provider, endpoint)
+	transport := resolvedTransport(view, provider, endpoint, model)
+	client, ok := r.clientFor(view, provider, endpoint, model, transport)
 	if !ok {
 		return Target{}, false, "client_unavailable"
 	}
 	return Target{
 		Model:          model,
 		Provider:       provider,
+		Transport:      string(transport),
 		BillingBaseURL: endpoint.URL,
 		Client:         client,
 	}, true, ""
@@ -284,13 +317,17 @@ func (r *ModelRouter) resolveOverride(view View, gateway, chatID string) (Target
 // cannot be constructed (a wiring bug, since startup guarantees a default),
 // the link falls back to the startup client so it stays always-usable.
 func (r *ModelRouter) defaultTarget(view View) Target {
-	client, ok := r.clientFor(view, view.Default.Provider, config.ProviderEndpoint{URL: view.Default.URL, APIKey: view.Default.APIKey, AuthKind: view.Default.AuthKind})
+	provider := view.Default.Provider
+	endpoint := endpointFor(view, provider, view.Default.URL, view.Default.APIKey, view.Default.AuthKind)
+	transport := resolvedTransport(view, provider, endpoint, view.Default.Model)
+	client, ok := r.clientFor(view, provider, endpoint, view.Default.Model, transport)
 	if !ok {
 		client = r.defaultClient
 	}
 	return Target{
 		Model:          view.Default.Model,
-		Provider:       view.Default.Provider,
+		Provider:       provider,
+		Transport:      string(transport),
 		BillingBaseURL: view.Default.URL,
 		Client:         client,
 	}
@@ -303,11 +340,11 @@ func (r *ModelRouter) defaultTarget(view View) Target {
 // no client was constructed for this endpoint (nil seam or nil construction
 // result); callers must degrade the link instead of running the turn on the
 // wrong transport.
-func (r *ModelRouter) clientFor(view View, provider string, endpoint config.ProviderEndpoint) (llm.Chatter, bool) {
-	if endpoint.URL == r.defaultURL && endpoint.APIKey == r.defaultAPIKey && provider == view.Default.Provider {
+func (r *ModelRouter) clientFor(view View, provider string, endpoint config.ProviderEndpoint, model string, transport config.Transport) (llm.Chatter, bool) {
+	if endpoint.URL == r.defaultURL && endpoint.APIKey == r.defaultAPIKey && provider == view.Default.Provider && string(transport) == r.defaultTransport {
 		return r.defaultClient, true
 	}
-	cacheKey := provider + "\x00" + endpoint.URL + "\x00" + endpoint.APIKey + "\x00" + endpoint.AuthKind
+	cacheKey := provider + "\x00" + endpoint.URL + "\x00" + endpoint.APIKey + "\x00" + endpoint.AuthKind + "\x00" + string(transport)
 	r.clientsMu.Lock()
 	defer r.clientsMu.Unlock()
 	if client, ok := r.clients[cacheKey]; ok {
@@ -316,6 +353,7 @@ func (r *ModelRouter) clientFor(view View, provider string, endpoint config.Prov
 	if r.newClient == nil {
 		return nil, false
 	}
+	endpoint.Transport = string(transport)
 	client := r.newClient(provider, endpoint, view.Default.VirtualKey)
 	if client == nil {
 		return nil, false
@@ -422,13 +460,15 @@ func (r *ModelRouter) ResolveExplicit(provider, model string) (Target, error) {
 	if !ok {
 		return Target{}, fmt.Errorf("unknown model provider %q: %w", provider, errProviderUnknownFmt)
 	}
-	client, ok := r.clientFor(view, provider, endpoint)
+	transport := resolvedTransport(view, provider, endpoint, model)
+	client, ok := r.clientFor(view, provider, endpoint, model, transport)
 	if !ok {
 		return Target{}, fmt.Errorf("model provider %q is unavailable: %w", provider, errProviderDown)
 	}
 	return Target{
 		Model:          model,
 		Provider:       provider,
+		Transport:      string(transport),
 		BillingBaseURL: endpoint.URL,
 		Client:         client,
 	}, nil
