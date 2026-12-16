@@ -278,6 +278,7 @@ tools:
     command_timeout: 30s
     snapshot_threshold: 15000
     inactivity_timeout: 2m
+    persist_profile: true
     record_sessions: false
     allow_private_urls: false
     allow_insecure_urls: false

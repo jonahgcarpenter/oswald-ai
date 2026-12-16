@@ -134,3 +134,43 @@ func TestHardStopExactBlock(t *testing.T) {
 		t.Fatal("halt decision not recorded")
 	}
 }
+
+func TestRepeatedVisionScreenshotsWarnThenHalt(t *testing.T) {
+	g := New(testGlobal())
+	args := map[string]interface{}{"question": "what is shown?"}
+	fp, _ := Fingerprint("browser_vision", args, nil)
+	first := g.ObserveCall("browser_vision", args, "image-one", "id1", false, fp)
+	if first.Notice != "" {
+		t.Fatalf("first vision warned: %q", first.Notice)
+	}
+	second := g.ObserveCall("browser_vision", args, "image-two-different-bytes", "id2", false, fp)
+	if second.Kind != ReasonVisionRepeatWarn || !strings.Contains(second.Notice, "second consecutive identical browser_vision") {
+		t.Fatalf("second vision = %+v", second)
+	}
+	third := g.ObserveCall("browser_vision", args, "image-three", "id3", false, fp)
+	if third.Kind != ReasonVisionRepeatHalt || g.HaltDecision() == nil || g.HaltDecision().ReasonCode != ReasonVisionRepeatHalt {
+		t.Fatalf("third vision = %+v halt=%+v", third, g.HaltDecision())
+	}
+	// An intervening interaction resets the observation streak.
+	g = New(testGlobal())
+	g.ObserveCall("browser_vision", args, "one", "id1", false, fp)
+	g.ObserveCall("browser_act", map[string]interface{}{"action": "click"}, "clicked", "id2", false, "")
+	if out := g.ObserveCall("browser_vision", args, "two", "id3", false, fp); out.Notice != "" {
+		t.Fatalf("vision after action warned: %+v", out)
+	}
+}
+
+func TestBotChallengeLadderWarnsThenHalts(t *testing.T) {
+	g := New(testGlobal())
+	result := Result{Outcome: OutcomeUnproductive, ReasonCode: "bot_challenge"}
+	args := map[string]interface{}{"url": "https://example.com"}
+	if out := g.AfterCall("browser_navigate", args, "", result, nil); out.Action != "" {
+		t.Fatalf("first challenge = %+v", out)
+	}
+	if out := g.AfterCall("browser_navigate", args, "", result, nil); out.Action != "warn" || out.Code != ReasonChallengeWarn {
+		t.Fatalf("second challenge = %+v", out)
+	}
+	if out := g.AfterCall("browser_navigate", args, "", result, nil); out.Action != "halt" || g.HaltDecision() == nil {
+		t.Fatalf("third challenge = %+v", out)
+	}
+}

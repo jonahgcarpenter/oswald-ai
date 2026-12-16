@@ -33,7 +33,10 @@ var (
 	errBadRef         = config.NewCodedError("provider_browser_ref", "unknown element ref")
 	// errPageNotReady is the internal readiness signal; Navigate and GoBack
 	// translate it into a *PartialPageError carrying page state.
-	errPageNotReady = config.NewCodedError("provider_browser_not_ready", "browser page did not finish loading")
-	errRefShape     = config.NewCodedError("provider_browser_ref_shape", "ref must look like @e5")
-	errNavRequired  = config.NewCodedError("provider_browser_nav", "browser_navigate must be called first")
+	errPageNotReady     = config.NewCodedError("provider_browser_not_ready", "browser page did not finish loading")
+	errNavigationFailed = config.NewCodedError("provider_browser_navigation", "browser navigation failed")
+	errSessionReset     = config.NewCodedError("provider_browser_reset", "prior browser page was closed")
+	errExternalProfile  = config.NewCodedError("provider_browser_external", "browser profile is managed by the configured endpoint; clear it in that browser")
+	errRefShape         = config.NewCodedError("provider_browser_ref_shape", "ref must look like @e5 or e5")
+	errNavRequired      = config.NewCodedError("provider_browser_nav", "browser_navigate must be called first")
 )

@@ -24,7 +24,7 @@ const rectsJS = `(() => { const els=[...document.querySelectorAll('a,button,inpu
 // imagesJS lists non-data-URL images.
 const imagesJS = `JSON.stringify([...document.images].slice(0,100).map(i=>({src:i.currentSrc||i.src||'',alt:i.alt||'',width:i.naturalWidth||0,height:i.naturalHeight||0})).filter(x=>x.src&&!/^\s*data:/i.test(x.src)))`
 
-var refRE = regexp.MustCompile(`^@e(\d+)$`)
+var refRE = regexp.MustCompile(`^@?e(\d+)$`)
 
 var allowedKeys = map[string]bool{
 	"Enter": true, "Tab": true, "Escape": true, "Backspace": true,
@@ -32,7 +32,7 @@ var allowedKeys = map[string]bool{
 	"ArrowUp": true, "ArrowDown": true, "ArrowLeft": true, "ArrowRight": true, " ": true, "Space": true,
 }
 
-var botTitleRE = regexp.MustCompile(`(?i)(captcha|verify you are human|are you a robot|access denied|cloudflare|attention required|bot|c Challenge)`)
+var botTitleRE = regexp.MustCompile(`(?i)(just a moment|captcha|verify you are human|prove you.re human|are you a robot|client challenge|attention required|checking your browser|access denied|oh noes!|ddos-guard|cloudflare|turnstile)`)
 
 // fullSnapshotCap caps the stored full tree at 2M chars.
 const fullSnapshotCap = 2_000_000
@@ -114,7 +114,12 @@ func (b *LocalBackend) defaultDial(ctx context.Context, sess *browserSession) (p
 	if err != nil {
 		return nil, nil, err
 	}
-	launched, err := launcher.LaunchChromium(ctx, binary, extra, b.profileRoot)
+	var launched *launcher.LaunchedBrowser
+	if b.opts.Ephemeral || strings.TrimSpace(b.profileRoot) == "" {
+		launched, err = launcher.LaunchChromium(ctx, binary, extra, b.profileRoot)
+	} else {
+		launched, err = launcher.LaunchPersistent(ctx, binary, extra, b.profileRoot)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -220,10 +225,7 @@ func (b *LocalBackend) closeSessionLocked(sess *browserSession) {
 		sess.transport = nil
 	}
 	if sess.launched != nil {
-		if sess.launched.Cmd != nil && sess.launched.Cmd.Process != nil {
-			_ = sess.launched.Cmd.Process.Kill()
-		}
-		os.RemoveAll(sess.launched.Dir)
+		launcher.ReleaseProcess(sess.launched, true)
 		sess.launched = nil
 	}
 }
@@ -241,6 +243,84 @@ func (b *LocalBackend) touch(sess *browserSession) {
 	sess.lastActive = time.Now()
 	sess.failCount = 0
 	sess.mu.Unlock()
+}
+
+// SessionStatus reports the logical browser slot without exposing paths or
+// profile contents.
+func (b *LocalBackend) SessionStatus(profile string) SessionData {
+	out := SessionData{Session: "persistent"}
+	if strings.TrimSpace(b.opts.EndpointURL) != "" {
+		out.Session = "external"
+	} else if b.opts.Ephemeral || strings.TrimSpace(b.profileRoot) == "" {
+		out.Session = "ephemeral"
+	}
+	if out.Session == "persistent" {
+		if info, err := os.Stat(launcher.PersistentProfileDir(b.profileRoot)); err == nil && info.IsDir() {
+			out.ProfilePresent = true
+			out.SizeBytes = directorySize(launcher.PersistentProfileDir(b.profileRoot))
+		}
+	}
+	b.mu.Lock()
+	sess, ok := b.sessions[profile]
+	b.mu.Unlock()
+	if ok {
+		sess.mu.Lock()
+		out.Running = sess.transport != nil
+		sess.mu.Unlock()
+	}
+	return out
+}
+
+// ResetSession closes the current browser and replaces the persistent profile
+// with a fresh one. An ephemeral backend simply drops the current session.
+func (b *LocalBackend) ResetSession(ctx context.Context, profile string) (SessionData, error) {
+	if strings.TrimSpace(b.opts.EndpointURL) != "" {
+		return SessionData{}, errExternalProfile
+	}
+	b.mu.Lock()
+	if sess, ok := b.sessions[profile]; ok {
+		b.closeSessionLocked(sess)
+		delete(b.sessions, profile)
+	}
+	b.mu.Unlock()
+	if b.opts.Ephemeral || strings.TrimSpace(b.profileRoot) == "" {
+		return b.SessionStatus(profile), nil
+	}
+	previous, err := launcher.PrepareReplacement(b.profileRoot)
+	if err != nil {
+		return SessionData{}, err
+	}
+	sess := &browserSession{profile: profile}
+	b.mu.Lock()
+	b.sessions[profile] = sess
+	b.mu.Unlock()
+	if _, err := b.ensure(ctx, profile, true, true); err != nil {
+		launcher.RestoreReplacement(b.profileRoot, previous)
+		return SessionData{}, err
+	}
+	if previous != "" {
+		_ = os.RemoveAll(previous)
+	}
+	out := b.SessionStatus(profile)
+	out.Replaced = true
+	return out, nil
+}
+
+func directorySize(root string) int64 {
+	var total int64
+	_ = filepath.WalkDir(root, func(_ string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if info, infoErr := d.Info(); infoErr == nil {
+			total += info.Size()
+		}
+		return nil
+	})
+	return total
 }
 
 // Sweep reaps idle sessions, day-old snapshot spills, and orphaned session

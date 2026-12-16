@@ -50,6 +50,7 @@ type Config struct {
 	BrowserSnapshotThreshold int
 	BrowserInactivityTimeout time.Duration
 	BrowserRecordSessions    bool
+	BrowserPersistProfile    bool
 	BrowserAllowPrivateURLs  bool
 	// BrowserAllowInsecureURLs opts into plaintext http page loads. Default
 	// false (https only). Other schemes stay blocked regardless.

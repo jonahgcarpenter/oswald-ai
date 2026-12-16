@@ -436,3 +436,125 @@ func TestSweepReapsOrphanProfileDirs(t *testing.T) {
 		t.Fatal("fresh dir was reaped")
 	}
 }
+
+func TestNavigateSnapshotPageLineUsesNewURL(t *testing.T) {
+	page := &fakePage{title: "New Page", elements: `[{"ref":"@e1","role":"link","name":"Next"}]`, text: `"new body"`, images: `[]`, png: samplePNG()}
+	b := testBackend(map[string]*fakePage{"alice": page})
+	ctx := context.Background()
+	if _, err := b.Navigate(ctx, "alice", "https://example.com/one"); err != nil {
+		t.Fatal(err)
+	}
+	nav, err := b.Navigate(ctx, "alice", "https://example.com/two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(nav.Snapshot, "Page: https://example.com/two") {
+		t.Fatalf("snapshot header stale: %q", nav.Snapshot)
+	}
+	if nav.TextExcerpt != "new body" {
+		t.Fatalf("text excerpt = %q", nav.TextExcerpt)
+	}
+}
+
+func TestNavigateClassifiesBotChallengeAndExcerpt(t *testing.T) {
+	page := &fakePage{title: "Just a moment...", elements: `[]`, text: `"Checking if the site connection is secure"`, images: `[]`, png: samplePNG()}
+	b := testBackend(map[string]*fakePage{"alice": page})
+	nav, err := b.Navigate(context.Background(), "alice", "https://example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nav.PageStatus != "bot_challenge" || nav.ChallengeReason != "cloudflare_interstitial" {
+		t.Fatalf("challenge = %q %q", nav.PageStatus, nav.ChallengeReason)
+	}
+	if !nav.BotWarning {
+		t.Fatal("bot warning missing")
+	}
+}
+
+func TestChallengeClassifierFalsePositive(t *testing.T) {
+	if got := challengeMatch("How Cloudflare works", "A normal article about Cloudflare"); got != "" {
+		t.Fatalf("normal Cloudflare article classified as %q", got)
+	}
+	if got := challengeMatch("Just a moment...", "Enable JavaScript and cookies to continue"); got != "cloudflare_interstitial" {
+		t.Fatalf("challenge reason = %q", got)
+	}
+	if got := challengeMatch("Access Denied", ""); got != "access_denied" {
+		t.Fatalf("access denied reason = %q", got)
+	}
+}
+
+func TestBareRefAcceptedAndF5Reloads(t *testing.T) {
+	page := &fakePage{title: "Example", elements: `[{"ref":"@e1","role":"link","name":"Home"}]`, text: `"hello"`, images: `[]`, png: samplePNG()}
+	b := testBackend(map[string]*fakePage{"alice": page})
+	ctx := context.Background()
+	if _, err := b.Navigate(ctx, "alice", "https://example.com/page"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Click(ctx, "alice", "e1"); err != nil {
+		t.Fatalf("bare ref click failed: %v", err)
+	}
+	snap, err := b.Press(ctx, "alice", "F5")
+	if err != nil {
+		t.Fatalf("F5 reload failed: %v", err)
+	}
+	if snap.ElementCount != 1 {
+		t.Fatalf("F5 snapshot = %+v", snap)
+	}
+}
+
+func TestPersistentSessionResetReplacesSingleSlot(t *testing.T) {
+	root := t.TempDir()
+	failDial := false
+	b := NewLocalBackendWithDial((Options{}).Effective(), root, func(_ context.Context, _ *browserSession) (pageTransport, *launcher.LaunchedBrowser, error) {
+		if failDial {
+			return nil, nil, fmt.Errorf("synthetic launch failure")
+		}
+		return &fakePage{title: "Example", elements: `[{"ref":"@e1","role":"link","name":"Home"}]`, text: `"hello"`, images: `[]`, png: samplePNG()}, &launcher.LaunchedBrowser{Dir: launcher.PersistentProfileDir(root), Persistent: true}, nil
+	})
+	ctx := context.Background()
+	marker := filepath.Join(launcher.PersistentProfileDir(root), "Default", "Cookies")
+	if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("old cookie"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Navigate(ctx, "alice", "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	status := b.SessionStatus("alice")
+	if status.Session != "persistent" || !status.ProfilePresent || !status.Running {
+		t.Fatalf("status = %+v", status)
+	}
+	out, err := b.ResetSession(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.Replaced || !out.Running {
+		t.Fatalf("reset out = %+v", out)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("old profile content survived replacement")
+	}
+	if _, err := os.Stat(filepath.Join(root, "browser", "user-data")); err != nil {
+		t.Fatal("fresh profile missing")
+	}
+	// Failed launch restores the previous directory.
+	if _, err := b.Navigate(ctx, "alice", "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("keep me"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	failDial = true
+	if _, err := b.ResetSession(ctx, "alice"); err == nil {
+		t.Fatal("reset with failing launch succeeded")
+	}
+	data, err := os.ReadFile(marker)
+	if err != nil || string(data) != "keep me" {
+		t.Fatalf("previous profile not restored: %q %v", data, err)
+	}
+}

@@ -46,9 +46,7 @@ func (b *LocalBackend) Navigate(ctx context.Context, profile, rawURL string) (Na
 			partial = true
 			finalURL, title = partialErr.URL, partialErr.Title
 		} else {
-			if navCtx.Err() != nil {
-				b.markSuspect(sess)
-			}
+			b.markSuspect(sess)
 			return NavigateData{}, fmt.Errorf("browser navigate failed: %w", err)
 		}
 	}
@@ -60,9 +58,8 @@ func (b *LocalBackend) Navigate(ctx context.Context, profile, rawURL string) (Na
 		_ = pt.Blank(blankCtx)
 		blankCancel()
 		b.recycle(profile, sess)
-		return NavigateData{}, err
+		return NavigateData{}, fmt.Errorf("%w: %w", err, errSessionReset)
 	}
-	elements, snapshot := b.refreshElements(ctx, sess, pt)
 	sess.mu.Lock()
 	sess.currentURL = finalURL
 	sess.firstNav = true
@@ -70,14 +67,20 @@ func (b *LocalBackend) Navigate(ctx context.Context, profile, rawURL string) (Na
 	sess.lastActive = time.Now()
 	sess.failCount = 0
 	sess.mu.Unlock()
+	elements, snapshot := b.refreshElements(ctx, sess, pt)
+	excerpt := b.pageExcerpt(ctx, pt)
+	pageStatus, challengeReason := b.classifyChallenge(ctx, pt, title, excerpt)
 	return NavigateData{
-		URL:            safety.RedactSecrets(finalURL),
-		Title:          safety.RedactSecrets(title),
-		Snapshot:       snapshot,
-		ElementCount:   len(elements),
-		PendingDialogs: pendingList(pt),
-		BotWarning:     botTitleRE.MatchString(title),
-		Partial:        partial,
+		URL:             safety.RedactSecrets(finalURL),
+		Title:           safety.RedactSecrets(title),
+		Snapshot:        snapshot,
+		ElementCount:    len(elements),
+		PendingDialogs:  pendingList(pt),
+		BotWarning:      pageStatus != "",
+		TextExcerpt:     excerpt,
+		PageStatus:      pageStatus,
+		ChallengeReason: challengeReason,
+		Partial:         partial,
 	}, nil
 }
 
@@ -101,17 +104,27 @@ func (b *LocalBackend) Snapshot(ctx context.Context, profile string, full bool) 
 		return SnapshotData{}, errSnapshotFailed
 	}
 	b.touch(sess)
+	excerpt := b.pageExcerpt(ctx, pt)
+	title, _ := pt.Evaluate(timeoutCtx, "document.title")
+	pageStatus, challengeReason := b.classifyChallenge(ctx, pt, trimQuotes(title), excerpt)
+	base := SnapshotData{ElementCount: len(elements), PendingDialogs: pendingList(pt), TextExcerpt: excerpt, PageStatus: pageStatus, ChallengeReason: challengeReason}
 	if len([]rune(rendered)) <= b.opts.SnapshotThreshold {
-		return SnapshotData{Snapshot: rendered, ElementCount: len(elements), PendingDialogs: pendingList(pt)}, nil
+		base.Snapshot = rendered
+		return base, nil
 	}
 	truncated := truncateLines(rendered, b.opts.SnapshotThreshold)
 	path, spillErr := spillSnapshot(b.profileRoot, rendered)
 	if spillErr != nil {
-		return SnapshotData{Snapshot: truncated, ElementCount: len(elements), PendingDialogs: pendingList(pt), Truncated: true}, nil
+		base.Snapshot = truncated
+		base.Truncated = true
+		return base, nil
 	}
 	nextLine := strings.Count(truncated, "\n") + 1
 	truncated += fmt.Sprintf("\n[... full snapshot: read_file path=%q offset=%d limit=200]", path, nextLine)
-	return SnapshotData{Snapshot: truncated, ElementCount: len(elements), PendingDialogs: pendingList(pt), Truncated: true, Path: path}, nil
+	base.Snapshot = truncated
+	base.Truncated = true
+	base.Path = path
+	return base, nil
 }
 
 // Click activates an element by ref.
@@ -244,14 +257,17 @@ func (b *LocalBackend) Back(ctx context.Context, profile string) (NavigateData, 
 		blankCtx, blankCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_ = pt.Blank(blankCtx)
 		blankCancel()
-		return NavigateData{}, err
+		b.recycle(profile, sess)
+		return NavigateData{}, fmt.Errorf("%w: %w", err, errSessionReset)
 	}
-	elements, snapshot := b.refreshElements(ctx, sess, pt)
 	sess.mu.Lock()
 	sess.currentURL = finalURL
 	sess.lastActive = time.Now()
 	sess.mu.Unlock()
-	return NavigateData{URL: safety.RedactSecrets(finalURL), Title: safety.RedactSecrets(title), Snapshot: snapshot, ElementCount: len(elements), PendingDialogs: pendingList(pt), Partial: partial}, nil
+	elements, snapshot := b.refreshElements(ctx, sess, pt)
+	excerpt := b.pageExcerpt(ctx, pt)
+	pageStatus, challengeReason := b.classifyChallenge(ctx, pt, title, excerpt)
+	return NavigateData{URL: safety.RedactSecrets(finalURL), Title: safety.RedactSecrets(title), Snapshot: snapshot, ElementCount: len(elements), PendingDialogs: pendingList(pt), Partial: partial, TextExcerpt: excerpt, PageStatus: pageStatus, ChallengeReason: challengeReason, BotWarning: pageStatus != ""}, nil
 }
 
 // pendingList reads the transport's blocking dialog, if any. Dialog message
@@ -305,6 +321,23 @@ func (b *LocalBackend) Press(ctx context.Context, profile, key string) (Snapshot
 	if trimmed == "" {
 		return SnapshotData{}, errKeyEmpty
 	}
+	if trimmed == "F5" {
+		sess, err := b.existing(profile)
+		if err != nil {
+			return SnapshotData{}, err
+		}
+		sess.mu.Lock()
+		current := sess.currentURL
+		sess.mu.Unlock()
+		if strings.TrimSpace(current) == "" {
+			return SnapshotData{}, errNavRequired
+		}
+		nav, err := b.Navigate(ctx, profile, current)
+		if err != nil {
+			return SnapshotData{}, err
+		}
+		return SnapshotData{Snapshot: nav.Snapshot, ElementCount: nav.ElementCount, PendingDialogs: nav.PendingDialogs, TextExcerpt: nav.TextExcerpt, PageStatus: nav.PageStatus, ChallengeReason: nav.ChallengeReason}, nil
+	}
 	if !allowedKeys[trimmed] && !(utf8.RuneCountInString(trimmed) == 1 && utf8.ValidString(trimmed) && trimmed[0] >= 32) {
 		return SnapshotData{}, fmt.Errorf("unsupported key %q: %w", trimmed, errBadKey)
 	}
@@ -318,15 +351,26 @@ func (b *LocalBackend) Press(ctx context.Context, profile, key string) (Snapshot
 	sess.mu.Lock()
 	pt := sess.transport
 	sess.mu.Unlock()
-	encoded, _ := json.Marshal(trimmed)
-	pressJS := fmt.Sprintf(`(() => { const k=%s; const t=document.activeElement||document.body; const opts={key:k,bubbles:true,cancelable:true}; t.dispatchEvent(new KeyboardEvent('keydown',opts)); t.dispatchEvent(new KeyboardEvent('keypress',opts)); t.dispatchEvent(new KeyboardEvent('keyup',opts)); if(k==='Enter'){ const f=t&&t.form?t.form:(t&&t.closest?t.closest('form'):null); if(f&&f.requestSubmit){ try{f.requestSubmit();return 'submitted';}catch{} } } return 'ok'; })()`, string(encoded))
 	timeoutCtx, cancel := context.WithTimeout(ctx, b.opts.CommandTimeout)
 	defer cancel()
-	if _, err := pt.Evaluate(timeoutCtx, pressJS); err != nil {
-		if timeoutCtx.Err() != nil {
-			b.markSuspect(sess)
+	if dispatcher, ok := pt.(interface {
+		PressKey(context.Context, string) error
+	}); ok {
+		if err := dispatcher.PressKey(timeoutCtx, trimmed); err != nil {
+			if timeoutCtx.Err() != nil {
+				b.markSuspect(sess)
+			}
+			return SnapshotData{}, fmt.Errorf("browser press failed: %w", err)
 		}
-		return SnapshotData{}, fmt.Errorf("browser press failed: %w", err)
+	} else {
+		encoded, _ := json.Marshal(trimmed)
+		pressJS := fmt.Sprintf(`(() => { const k=%s; const t=document.activeElement||document.body; const opts={key:k,bubbles:true,cancelable:true}; t.dispatchEvent(new KeyboardEvent('keydown',opts)); t.dispatchEvent(new KeyboardEvent('keypress',opts)); t.dispatchEvent(new KeyboardEvent('keyup',opts)); if(k==='Enter'){ const f=t&&t.form?t.form:(t&&t.closest?t.closest('form'):null); if(f&&f.requestSubmit){ try{f.requestSubmit();return 'submitted';}catch{} } } return 'ok'; })()`, string(encoded))
+		if _, err := pt.Evaluate(timeoutCtx, pressJS); err != nil {
+			if timeoutCtx.Err() != nil {
+				b.markSuspect(sess)
+			}
+			return SnapshotData{}, fmt.Errorf("browser press failed: %w", err)
+		}
 	}
 	b.touch(sess)
 	return b.Snapshot(ctx, profile, false)

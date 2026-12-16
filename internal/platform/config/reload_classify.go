@@ -47,6 +47,7 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 		old.BrowserLaunchCommand == next.BrowserLaunchCommand && old.BrowserEndpointURL == next.BrowserEndpointURL &&
 		old.BrowserCommandTimeout == next.BrowserCommandTimeout && old.BrowserSnapshotThreshold == next.BrowserSnapshotThreshold &&
 		old.BrowserInactivityTimeout == next.BrowserInactivityTimeout && old.BrowserRecordSessions == next.BrowserRecordSessions &&
+		old.BrowserPersistProfile == next.BrowserPersistProfile &&
 		old.BrowserAllowPrivateURLs == next.BrowserAllowPrivateURLs && old.BrowserAllowInsecureURLs == next.BrowserAllowInsecureURLs &&
 		old.BrowserRestrictEvaluate == next.BrowserRestrictEvaluate &&
 		reflect.DeepEqual(old.TerminalEnvPassthrough, next.TerminalEnvPassthrough))

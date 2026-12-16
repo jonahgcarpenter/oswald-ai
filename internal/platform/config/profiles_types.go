@@ -98,6 +98,7 @@ type browserYAML struct {
 	SnapshotThreshold *int    `yaml:"snapshot_threshold"`
 	InactivityTimeout *string `yaml:"inactivity_timeout"`
 	RecordSessions    *bool   `yaml:"record_sessions"`
+	PersistProfile    *bool   `yaml:"persist_profile"`
 	AllowPrivateURLs  *bool   `yaml:"allow_private_urls"`
 	AllowInsecureURLs *bool   `yaml:"allow_insecure_urls"`
 	RestrictEvaluate  *bool   `yaml:"restrict_evaluate"`

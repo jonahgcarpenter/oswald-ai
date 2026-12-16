@@ -18,12 +18,15 @@ type PendingDialog struct {
 
 // NavigateData is the model-visible result of opening a page.
 type NavigateData struct {
-	URL            string          `json:"url"`
-	Title          string          `json:"title"`
-	Snapshot       string          `json:"snapshot"`
-	ElementCount   int             `json:"element_count"`
-	PendingDialogs []PendingDialog `json:"pending_dialogs,omitempty"`
-	BotWarning     bool            `json:"bot_warning,omitempty"`
+	URL             string          `json:"url"`
+	Title           string          `json:"title"`
+	Snapshot        string          `json:"snapshot"`
+	ElementCount    int             `json:"element_count"`
+	PendingDialogs  []PendingDialog `json:"pending_dialogs,omitempty"`
+	BotWarning      bool            `json:"bot_warning,omitempty"`
+	TextExcerpt     string          `json:"text_excerpt,omitempty"`
+	PageStatus      string          `json:"page_status,omitempty"`
+	ChallengeReason string          `json:"challenge_reason,omitempty"`
 	// Partial reports a page that never reached readiness within the
 	// navigation timeout; the snapshot covers whatever had loaded.
 	Partial bool `json:"partial,omitempty"`
@@ -31,11 +34,14 @@ type NavigateData struct {
 
 // SnapshotData is the model-visible result of reading the current page.
 type SnapshotData struct {
-	Snapshot       string          `json:"snapshot"`
-	ElementCount   int             `json:"element_count"`
-	PendingDialogs []PendingDialog `json:"pending_dialogs,omitempty"`
-	Truncated      bool            `json:"truncated,omitempty"`
-	Path           string          `json:"path,omitempty"`
+	Snapshot        string          `json:"snapshot"`
+	ElementCount    int             `json:"element_count"`
+	PendingDialogs  []PendingDialog `json:"pending_dialogs,omitempty"`
+	Truncated       bool            `json:"truncated,omitempty"`
+	Path            string          `json:"path,omitempty"`
+	TextExcerpt     string          `json:"text_excerpt,omitempty"`
+	PageStatus      string          `json:"page_status,omitempty"`
+	ChallengeReason string          `json:"challenge_reason,omitempty"`
 }
 
 // ConsoleMessage is one console log entry.
@@ -79,6 +85,16 @@ type ImagesData struct {
 	Count  int         `json:"count"`
 }
 
+// SessionData reports the single browser-profile slot. It never carries a
+// filesystem path or cookie contents.
+type SessionData struct {
+	Session        string `json:"browser_session"`
+	ProfilePresent bool   `json:"profile_present"`
+	Running        bool   `json:"running"`
+	SizeBytes      int64  `json:"size_bytes,omitempty"`
+	Replaced       bool   `json:"replaced_previous,omitempty"`
+}
+
 // ScreenshotData carries raw PNG bytes for the handler to persist.
 type ScreenshotData struct {
 	PNG []byte
@@ -100,4 +116,6 @@ type Backend interface {
 	Screenshot(ctx context.Context, profile string, annotate bool) (ScreenshotData, error)
 	RespondToDialog(ctx context.Context, profile, action, promptText, dialogID string) (SnapshotData, error)
 	VaultEval(ctx context.Context, profile, expression string) (string, error)
+	SessionStatus(profile string) SessionData
+	ResetSession(ctx context.Context, profile string) (SessionData, error)
 }

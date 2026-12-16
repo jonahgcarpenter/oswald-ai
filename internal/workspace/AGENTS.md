@@ -25,8 +25,9 @@ Same-trust file groups (`groups.go::Classify`), not a jail. True isolation means
 container; within one install every profile's files are readable, with writes gated:
 
 - **protected** (no access at all): `.env*`, `credentials.*`, `*credentials.json`, `*.pem`,
-  `*.key`, `mcp/` at any depth, plus `/proc`, `/sys`, `/dev` outside the tree. Reads and
-  writes both fail closed. Cross-profile `state.db*` is protected too (reads redirect to
+  `*.key`, `mcp/` at any depth, Oswald browser profile slots (`browser/user-data`,
+  `browser/profile.lock`, `browser/staging-*`, `browser/previous-*` at any profile depth), plus
+  `/proc`, `/sys`, `/dev` outside the tree. Reads and writes both fail closed. Cross-profile `state.db*` is protected too (reads redirect to
   `session_search`); same-profile `state.db*` reads are allowed.
 - **system-managed** (read-only, writes denied): `config.yaml`, non-scratch `cache/` (including
   `cache/browser/` spills and session dirs), `memories/` (direct reads allowed; writes go through

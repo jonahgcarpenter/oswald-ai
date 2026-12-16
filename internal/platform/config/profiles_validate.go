@@ -400,6 +400,9 @@ func applyDocument(cfg *Config, doc documentYAML, providers map[string]providerY
 	if doc.Tools.Browser.RecordSessions != nil {
 		cfg.BrowserRecordSessions = *doc.Tools.Browser.RecordSessions
 	}
+	if doc.Tools.Browser.PersistProfile != nil {
+		cfg.BrowserPersistProfile = *doc.Tools.Browser.PersistProfile
+	}
 	if doc.Tools.Browser.AllowPrivateURLs != nil {
 		cfg.BrowserAllowPrivateURLs = *doc.Tools.Browser.AllowPrivateURLs
 	}
@@ -612,7 +615,7 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &Config{ProfileRoot: root, ProfileName: "default", Profiles: map[string]*Config{}, LogLevel: LevelInfo, ComfyUIGenerationTimeout: 2 * time.Minute, BrowserCommandTimeout: 30 * time.Second, BrowserSnapshotThreshold: 15000, BrowserInactivityTimeout: 2 * time.Minute, DiscordGroupRequireMention: true, BlueBubblesGroupRequireMention: true}
+	cfg := &Config{ProfileRoot: root, ProfileName: "default", Profiles: map[string]*Config{}, LogLevel: LevelInfo, ComfyUIGenerationTimeout: 2 * time.Minute, BrowserCommandTimeout: 30 * time.Second, BrowserPersistProfile: true, BrowserSnapshotThreshold: 15000, BrowserInactivityTimeout: 2 * time.Minute, DiscordGroupRequireMention: true, BlueBubblesGroupRequireMention: true}
 	providers := map[string]providerYAML{}
 	selected := ""
 	if err := applyDocument(cfg, doc, providers, &selected); err != nil {

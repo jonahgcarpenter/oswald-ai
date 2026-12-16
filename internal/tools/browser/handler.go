@@ -29,22 +29,139 @@ type Deps struct {
 // NewHandlers returns the browser handlers keyed by tool name.
 func NewHandlers(deps Deps) map[string]registry.Handler {
 	handlers := map[string]registry.Handler{
-		NavigateName:  navigateHandler(deps),
-		SnapshotName:  snapshotHandler(deps),
-		ClickName:     clickHandler(deps),
-		TypeName:      typeHandler(deps),
-		ScrollName:    scrollHandler(deps),
-		BackName:      backHandler(deps),
-		PressName:     pressHandler(deps),
-		GetImagesName: getImagesHandler(deps),
-		VisionName:    visionHandler(deps),
-		ConsoleName:   consoleHandler(deps),
-		DialogName:    dialogHandler(deps),
+		NavigateName: navigateHandler(deps),
+		ActName:      actHandler(deps),
+		SnapshotName: snapshotHandler(deps),
+		VisionName:   visionHandler(deps),
+		ConsoleName:  consoleHandler(deps),
+		SessionName:  sessionHandler(deps),
 	}
 	for name, handler := range NewVaultHandlers(deps) {
 		handlers[name] = handler
 	}
 	return handlers
+}
+
+// actHandler dispatches the consolidated browser_act tool onto the existing
+// per-action handlers. Internal log event names stay unchanged.
+func actHandler(deps Deps) registry.Handler {
+	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
+		action, ok := stringArg(args, "action")
+		action = strings.TrimSpace(action)
+		if !ok || action == "" {
+			return governance.Result{}, errActionShape
+		}
+		var allowed []string
+		var child map[string]interface{}
+		switch action {
+		case "click":
+			allowed = []string{"ref"}
+			child = map[string]interface{}{"ref": args["ref"]}
+		case "type":
+			allowed = []string{"ref", "text"}
+			child = map[string]interface{}{"ref": args["ref"], "text": args["text"]}
+		case "scroll":
+			allowed = []string{"direction"}
+			child = map[string]interface{}{"direction": args["direction"]}
+		case "back":
+			allowed = nil
+			child = map[string]interface{}{}
+		case "press":
+			allowed = []string{"key"}
+			child = map[string]interface{}{"key": args["key"]}
+		case "dialog":
+			allowed = []string{"dialog_action", "prompt_text", "dialog_id"}
+			child = map[string]interface{}{"action": args["dialog_action"], "prompt_text": args["prompt_text"], "dialog_id": args["dialog_id"]}
+			for k, v := range child {
+				if v == nil {
+					delete(child, k)
+				}
+			}
+		default:
+			return governance.Result{}, errActionShape
+		}
+		if err := rejectUnknownArgs(args, append([]string{"action"}, allowed...)...); err != nil {
+			return governance.Result{}, err
+		}
+		switch action {
+		case "click":
+			return clickHandler(deps)(ctx, child)
+		case "type":
+			return typeHandler(deps)(ctx, child)
+		case "scroll":
+			return scrollHandler(deps)(ctx, child)
+		case "back":
+			return backHandler(deps)(ctx, child)
+		case "press":
+			return pressHandler(deps)(ctx, child)
+		case "dialog":
+			return dialogHandler(deps)(ctx, child)
+		default:
+			return governance.Result{}, errUnknownAction
+		}
+	}
+}
+
+func sessionHandler(deps Deps) registry.Handler {
+	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
+		started := time.Now()
+		meta := requestctx.MetadataFromContext(ctx)
+		principal, _ := requestctx.PrincipalFromContext(ctx)
+		agentLog := deps.Log.Agent("agent.tool.browser.session", meta.RequestID, principal.CanonicalUserID, principal.Gateway, meta.Model).With(requestctx.LogFields(ctx)...)
+		completed := func(status, outcome, action string, running bool, size int64) {
+			agentLog.Debug("agent.tool.browser.session.complete", "browser session action completed",
+				config.F("tool_name", SessionName), config.F("action", action), config.F("status", status),
+				config.F("outcome", outcome), config.F("running", running), config.F("size_bytes", size),
+				config.F("duration_ms", time.Since(started).Milliseconds()))
+		}
+		if err := ctx.Err(); err != nil {
+			completed("error", "error", "unknown", false, 0)
+			return governance.Result{}, err
+		}
+		if err := rejectUnknownArgs(args, "action"); err != nil {
+			completed("rejected", "rejected", "unknown", false, 0)
+			return governance.Result{}, err
+		}
+		action, ok := stringArg(args, "action")
+		action = strings.TrimSpace(action)
+		if !ok || (action != "status" && action != "new") {
+			completed("rejected", "rejected", action, false, 0)
+			return governance.Result{}, errUnknownAction
+		}
+		profile, err := profileFromContext(ctx)
+		if err != nil {
+			completed("rejected", "rejected", action, false, 0)
+			return governance.Result{}, err
+		}
+		var data providerbrowser.SessionData
+		if action == "new" {
+			data, err = deps.Backend.ResetSession(ctx, profile)
+		} else {
+			data = deps.Backend.SessionStatus(profile)
+		}
+		if err != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				completed("error", "error", action, false, 0)
+				return governance.Result{}, fmt.Errorf("browser session canceled: %w", ctxErr)
+			}
+			completed("error", "error", action, false, 0)
+			return governance.Result{}, err
+		}
+		payload := map[string]interface{}{
+			"browser_session": data.Session, "profile_present": data.ProfilePresent,
+			"running": data.Running, "size_bytes": data.SizeBytes,
+		}
+		if data.Replaced {
+			payload["replaced_previous"] = true
+		}
+		content, err := wrapEnvelope(SessionName, payload)
+		if err != nil {
+			completed("error", "error", action, data.Running, data.SizeBytes)
+			return governance.Result{}, err
+		}
+		completed("ok", "productive", action, data.Running, data.SizeBytes)
+		return governance.Result{Content: content, Outcome: governance.OutcomeProductive}, nil
+	}
 }
 
 func profileFromContext(ctx context.Context) (string, error) {
@@ -83,6 +200,19 @@ func boolArg(args map[string]interface{}, key string, def bool) (bool, error) {
 		return false, fmt.Errorf("%s must be a boolean: %w", key, errMustBeBool)
 	}
 	return value, nil
+}
+
+func snapshotEnvelope(source string, data providerbrowser.SnapshotData) (string, error) {
+	extra := map[string]interface{}{}
+	if data.TextExcerpt != "" {
+		extra["text_excerpt"] = data.TextExcerpt
+	}
+	if data.PageStatus != "" {
+		extra["page_status"] = data.PageStatus
+		extra["challenge_reason"] = data.ChallengeReason
+		extra["bot_detection_warning"] = "This is a bot challenge page, not the requested content. Do not retry this host or mirrors in this turn. Use an API, web search, or report the blocker."
+	}
+	return boundSnapshotExtra(source, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs, extra)
 }
 
 func navigateHandler(deps Deps) registry.Handler {
@@ -126,30 +256,41 @@ func navigateHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0, len([]rune(rawURL)))
 			return governance.Result{}, err
 		}
-		payload := map[string]interface{}{
-			"url": data.URL, "title": data.Title, "snapshot": data.Snapshot, "element_count": data.ElementCount,
+		extra := map[string]interface{}{"url": data.URL, "title": data.Title}
+		if data.TextExcerpt != "" {
+			extra["text_excerpt"] = data.TextExcerpt
 		}
-		if len(data.PendingDialogs) > 0 {
-			payload["pending_dialogs"] = data.PendingDialogs
+		if data.PageStatus != "" {
+			extra["page_status"] = data.PageStatus
+			extra["challenge_reason"] = data.ChallengeReason
 		}
-		if data.BotWarning {
-			payload["bot_detection_warning"] = "Page title '" + data.Title + "' suggests bot detection. The site may have blocked this request. " +
-				"Options: 1) Try adding delays between actions, 2) Access different pages first, " +
-				"3) Some sites have very aggressive bot detection that may be unavoidable."
+		if data.BotWarning || data.PageStatus == "bot_challenge" {
+			extra["bot_detection_warning"] = "This is a bot challenge page, not the requested content. Do not retry this host or mirrors in this turn. Use an API, web search, or report the blocker. " +
+				"Options: 1) Fall back to a site API or search result, 2) Report that manual verification is needed."
 		}
 		if data.Partial {
-			payload["partial"] = true
+			extra["partial"] = true
 		}
-		content, err := wrapEnvelope(NavigateName, payload)
+		content, err := boundSnapshotExtra(NavigateName, data.Snapshot, data.ElementCount, "", data.PendingDialogs, extra)
 		if err != nil {
 			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)), len([]rune(rawURL)))
 			return governance.Result{}, err
 		}
-		completed("ok", "ok", data.ElementCount, len([]rune(data.Snapshot)), len([]rune(rawURL)))
-		result := governance.Result{Content: content, Outcome: governance.OutcomeProductive}
+		outcome := governance.OutcomeProductive
+		outcomeLabel := "ok"
+		reason := ""
+		if data.PageStatus == "bot_challenge" {
+			outcome = governance.OutcomeUnproductive
+			outcomeLabel = "unproductive"
+			reason = "bot_challenge"
+		}
+		completed("ok", outcomeLabel, data.ElementCount, len([]rune(data.Snapshot)), len([]rune(rawURL)))
+		result := governance.Result{Content: content, Outcome: outcome, ReasonCode: reason}
 		if data.Partial {
 			result.IsDegraded = true
-			result.ReasonCode = "partial_load"
+			if result.ReasonCode == "" {
+				result.ReasonCode = "partial_load"
+			}
 		}
 		return result, nil
 	}
@@ -171,11 +312,21 @@ func snapshotHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0)
 			return governance.Result{}, err
 		}
-		if err := rejectUnknownArgs(args, "full"); err != nil {
+		if err := rejectUnknownArgs(args, "full", "images", "include_console"); err != nil {
 			completed("rejected", "rejected", 0, 0)
 			return governance.Result{}, err
 		}
 		full, err := boolArg(args, "full", false)
+		if err != nil {
+			completed("rejected", "rejected", 0, 0)
+			return governance.Result{}, err
+		}
+		includeImages, err := boolArg(args, "images", false)
+		if err != nil {
+			completed("rejected", "rejected", 0, 0)
+			return governance.Result{}, err
+		}
+		includeConsole, err := boolArg(args, "include_console", false)
 		if err != nil {
 			completed("rejected", "rejected", 0, 0)
 			return governance.Result{}, err
@@ -195,13 +346,46 @@ func snapshotHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0)
 			return governance.Result{}, err
 		}
-		content, err := boundSnapshot(SnapshotName, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs)
+		extra := map[string]interface{}{}
+		if !full && data.TextExcerpt != "" {
+			extra["text_excerpt"] = data.TextExcerpt
+		}
+		if data.PageStatus != "" {
+			extra["page_status"] = data.PageStatus
+			extra["challenge_reason"] = data.ChallengeReason
+			extra["bot_detection_warning"] = "This is a bot challenge page, not the requested content. Do not retry this host or mirrors in this turn. Use an API, web search, or report the blocker."
+		}
+		if includeImages {
+			images, imgErr := deps.Backend.Images(ctx, profile)
+			if imgErr != nil {
+				completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+				return governance.Result{}, imgErr
+			}
+			extra["images"] = images.Images
+			extra["image_count"] = images.Count
+		}
+		if includeConsole {
+			console, conErr := deps.Backend.Console(ctx, profile, false)
+			if conErr != nil {
+				completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+				return governance.Result{}, conErr
+			}
+			extra["console_messages"] = console.Messages
+			extra["js_errors"] = console.Errors
+		}
+		content, err := boundSnapshotExtra(SnapshotName, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs, extra)
 		if err != nil {
 			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
 			return governance.Result{}, err
 		}
-		completed("ok", "ok", data.ElementCount, len([]rune(data.Snapshot)))
-		return governance.Result{Content: content, Outcome: governance.OutcomeProductive}, nil
+		outcome := governance.OutcomeProductive
+		reason := ""
+		if data.PageStatus == "bot_challenge" {
+			outcome = governance.OutcomeUnproductive
+			reason = "bot_challenge"
+		}
+		completed("ok", string(outcome), data.ElementCount, len([]rune(data.Snapshot)))
+		return governance.Result{Content: content, Outcome: outcome, ReasonCode: reason}, nil
 	}
 }
 
@@ -245,7 +429,7 @@ func clickHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0)
 			return governance.Result{}, err
 		}
-		content, err := boundSnapshot(ClickName, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs)
+		content, err := snapshotEnvelope(ClickName, data)
 		if err != nil {
 			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
 			return governance.Result{}, err
@@ -301,7 +485,7 @@ func typeHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0)
 			return governance.Result{}, err
 		}
-		content, err := boundSnapshot(TypeName, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs)
+		content, err := snapshotEnvelope(TypeName, data)
 		if err != nil {
 			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
 			return governance.Result{}, err
@@ -351,7 +535,7 @@ func scrollHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0)
 			return governance.Result{}, err
 		}
-		content, err := boundSnapshot(ScrollName, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs)
+		content, err := snapshotEnvelope(ScrollName, data)
 		if err != nil {
 			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
 			return governance.Result{}, err
@@ -396,25 +580,36 @@ func backHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0)
 			return governance.Result{}, err
 		}
-		payload := map[string]interface{}{
-			"url": data.URL, "title": data.Title, "snapshot": data.Snapshot, "element_count": data.ElementCount,
+		extra := map[string]interface{}{"url": data.URL, "title": data.Title}
+		if data.TextExcerpt != "" {
+			extra["text_excerpt"] = data.TextExcerpt
 		}
-		if len(data.PendingDialogs) > 0 {
-			payload["pending_dialogs"] = data.PendingDialogs
+		if data.PageStatus != "" {
+			extra["page_status"] = data.PageStatus
+			extra["challenge_reason"] = data.ChallengeReason
+			extra["bot_detection_warning"] = "This is a bot challenge page, not the requested content. Do not retry this host or mirrors in this turn. Use an API, web search, or report the blocker."
 		}
 		if data.Partial {
-			payload["partial"] = true
+			extra["partial"] = true
 		}
-		content, err := wrapEnvelope(BackName, payload)
+		content, err := boundSnapshotExtra(BackName, data.Snapshot, data.ElementCount, "", data.PendingDialogs, extra)
 		if err != nil {
 			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
 			return governance.Result{}, err
 		}
-		completed("ok", "ok", data.ElementCount, len([]rune(data.Snapshot)))
-		result := governance.Result{Content: content, Outcome: governance.OutcomeProductive}
+		outcome := governance.OutcomeProductive
+		reason := ""
+		if data.PageStatus == "bot_challenge" {
+			outcome = governance.OutcomeUnproductive
+			reason = "bot_challenge"
+		}
+		completed("ok", string(outcome), data.ElementCount, len([]rune(data.Snapshot)))
+		result := governance.Result{Content: content, Outcome: outcome, ReasonCode: reason}
 		if data.Partial {
 			result.IsDegraded = true
-			result.ReasonCode = "partial_load"
+			if result.ReasonCode == "" {
+				result.ReasonCode = "partial_load"
+			}
 		}
 		return result, nil
 	}
@@ -460,7 +655,7 @@ func pressHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0)
 			return governance.Result{}, err
 		}
-		content, err := boundSnapshot(PressName, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs)
+		content, err := snapshotEnvelope(PressName, data)
 		if err != nil {
 			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
 			return governance.Result{}, err
@@ -665,7 +860,7 @@ func dialogHandler(deps Deps) registry.Handler {
 			completed("error", "error", 0, 0)
 			return governance.Result{}, err
 		}
-		content, err := boundSnapshot(DialogName, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs)
+		content, err := snapshotEnvelope(DialogName, data)
 		if err != nil {
 			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
 			return governance.Result{}, err

@@ -55,14 +55,18 @@ which gateways map to and the API intersects with caller `named`/`allowed_tools`
 - `video_analyze` — question ≤2,000 runes; source is a managed media path, jailed absolute workspace video, or public HTTPS URL (no data URLs); `frames` 1–8 (default 4, evenly spaced) or `timestamps` 1–8 explicit seconds (wins over frames); N=1 attaches directly, N≥2 arrives as one labeled contact sheet with per-frame cache paths for `vision_analyze` drill-down. Result text lists sampled timestamps plus a motion/audio caveat.
 - `image_generate` — prompt ≤2,000 runes, fixed landscape/square/portrait ratios, HTTPS or
   cached-cache sources only; previews are request-local, durable history keeps text.
-- `browser_*` — eleven local-headless tools (`browser/` leaf package): `navigate` opens a URL
-  and returns a compact snapshot; `snapshot`/`click`/`type`/`scroll`/`back`/`press` act by `@eN`
-  ref and refresh the snapshot; `get_images` lists non-data-URL page images; `vision` attaches a
-  native screenshot (optional annotated boxes); `console` reads buffered console/JS errors or
-  evaluates one JS expression; `dialog` accepts/dismisses a blocking native dialog surfaced in
-  `pending_dialogs`. Flat `{"success": true, ...}` envelopes inside the untrusted wrapper;
-  oversized snapshots truncate at line boundaries with the full tree spilled to
-  `cache/browser/scratch-<hash>.txt` for `read_file` paging.
+- `browser_*` — six local-headless page tools plus six vault tools (`browser/` leaf package):
+  `browser_navigate` opens a URL and returns the final URL/title, compact snapshot, bounded
+  `text_excerpt`, pending dialogs, and `page_status=bot_challenge` classification when a site
+  returns a challenge; `browser_act` summarizes click/type/scroll/back/press/dialog (refs accept
+  `@eN` or `eN`; F5 reloads through navigation); `browser_snapshot` optionally adds full text,
+  image lists, or console output; `browser_vision` attaches a native screenshot (optional
+  annotated boxes) and has a consecutive identical-call guard; `browser_console` reads buffered
+  console/JS errors or evaluates one JS expression; `browser_session` reports status or replaces
+  the profile's single persistent browser slot (`new` permanently deletes browser cookies/logins
+  but not vault credentials, with no approval gate). Flat `{"success": true, ...}` envelopes
+  inside the untrusted wrapper; oversized snapshots truncate at line boundaries with the full
+  tree spilled to `cache/browser/scratch-<hash>.txt` for `read_file` paging.
 - `browser_vault_*` — six model-blind vault tools over the same session: `list` (handles
   plus metadata, never passwords), `fill` (login password or address fields, exact-origin bound,
   card kinds refuse fail-closed), `save_login` (seals a user-supplied identifier/password/seed

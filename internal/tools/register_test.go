@@ -487,8 +487,8 @@ func TestImageGenerateFingerprintScope(t *testing.T) {
 
 func TestRegisterBrowserProviderMatrix(t *testing.T) {
 	browserNames := toolbrowser.Names()
-	if len(browserNames) != 11 {
-		t.Fatalf("browser tools = %d, want 11", len(browserNames))
+	if len(browserNames) != 6 {
+		t.Fatalf("browser tools = %d, want 6", len(browserNames))
 	}
 	if got := len(toolbrowser.VaultNames()); got != 6 {
 		t.Fatalf("vault tools = %d, want 6", got)
@@ -544,19 +544,19 @@ func TestBrowserFingerprintsHashPayloadText(t *testing.T) {
 	cfg := testConfig()
 	cfg.BrowserEndpointURL = "http://127.0.0.1:9222"
 	reg := newTestRegistry(t, cfg)
-	typePolicy, ok := reg.Policy(toolbrowser.TypeName)
+	typePolicy, ok := reg.Policy(toolbrowser.ActName)
 	if !ok || typePolicy.NormalizeArgs == nil {
-		t.Fatal("missing browser_type normalize policy")
+		t.Fatal("missing browser_act normalize policy")
 	}
-	base, err := governance.Fingerprint(toolbrowser.TypeName, map[string]interface{}{"ref": "@e3", "text": "hello"}, typePolicy.NormalizeArgs)
+	base, err := governance.Fingerprint(toolbrowser.ActName, map[string]interface{}{"action": "type", "ref": "@e3", "text": "hello"}, typePolicy.NormalizeArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	same, err := governance.Fingerprint(toolbrowser.TypeName, map[string]interface{}{"ref": " @e3 ", "text": "hello"}, typePolicy.NormalizeArgs)
+	same, err := governance.Fingerprint(toolbrowser.ActName, map[string]interface{}{"action": "type", "ref": " @e3 ", "text": "hello"}, typePolicy.NormalizeArgs)
 	if err != nil || same != base {
 		t.Fatal("ref whitespace changed fingerprint")
 	}
-	other, err := governance.Fingerprint(toolbrowser.TypeName, map[string]interface{}{"ref": "@e3", "text": "different"}, typePolicy.NormalizeArgs)
+	other, err := governance.Fingerprint(toolbrowser.ActName, map[string]interface{}{"action": "type", "ref": "@e3", "text": "different"}, typePolicy.NormalizeArgs)
 	if err != nil || other == base {
 		t.Fatal("different typed text shares fingerprint")
 	}

@@ -260,6 +260,7 @@ func registerBrowserTools(reg *registry.Registry, cfg *config.Config, cache *ima
 		SnapshotThreshold: cfg.BrowserSnapshotThreshold,
 		InactivityTimeout: cfg.BrowserInactivityTimeout,
 		RecordSessions:    cfg.BrowserRecordSessions,
+		Ephemeral:         !cfg.BrowserPersistProfile,
 		AllowPrivateURLs:  cfg.BrowserAllowPrivateURLs,
 		AllowInsecureURLs: cfg.BrowserAllowInsecureURLs,
 		RestrictEvaluate:  cfg.BrowserRestrictEvaluate,
@@ -267,16 +268,12 @@ func registerBrowserTools(reg *registry.Registry, cfg *config.Config, cache *ima
 	backend := providerbrowser.NewLocalBackend(opts, cfg.ProfileRoot)
 	handlers := toolbrowser.NewHandlers(toolbrowser.Deps{Backend: backend, Cache: cache, Vault: vault.NewStore(cfg.ProfileRoot), Log: log})
 	policies := map[string]governance.ToolPolicy{
-		toolbrowser.NavigateName:  toolPolicy(normalizeBrowserNavigateArgs),
-		toolbrowser.SnapshotName:  toolPolicy(normalizeBrowserSnapshotArgs),
-		toolbrowser.ClickName:     toolPolicy(normalizeBrowserRefArgs),
-		toolbrowser.TypeName:      toolPolicy(normalizeBrowserTypeArgs),
-		toolbrowser.ScrollName:    toolPolicy(normalizeBrowserScrollArgs),
-		toolbrowser.BackName:      toolPolicy(normalizeBrowserEmptyArgs),
-		toolbrowser.PressName:     toolPolicy(normalizeBrowserRefArgs),
-		toolbrowser.GetImagesName: toolPolicy(normalizeBrowserEmptyArgs),
-		toolbrowser.ConsoleName:   toolPolicy(normalizeBrowserConsoleArgs),
-		toolbrowser.DialogName:    toolPolicy(normalizeBrowserDialogArgs),
+		toolbrowser.NavigateName: toolPolicy(normalizeBrowserNavigateArgs),
+		toolbrowser.ActName:      toolPolicy(normalizeBrowserActArgs),
+		toolbrowser.SnapshotName: toolPolicy(normalizeBrowserSnapshotArgs),
+		toolbrowser.VisionName:   toolPolicy(normalizeBrowserVisionArgs),
+		toolbrowser.ConsoleName:  toolPolicy(normalizeBrowserConsoleArgs),
+		toolbrowser.SessionName:  toolPolicy(normalizeBrowserSessionArgs),
 		toolbrowser.VaultListName: {
 			NormalizeArgs: normalizeBrowserEmptyArgs,
 			History:       governance.HistoryPolicy{Mode: governance.HistoryFull, SearchResult: true},
@@ -299,10 +296,6 @@ func registerBrowserTools(reg *registry.Registry, cfg *config.Config, cache *ima
 		},
 		toolbrowser.VaultEnterCodeName: {
 			NormalizeArgs: normalizeVaultHandleArgs,
-			History:       governance.HistoryPolicy{Mode: governance.HistoryFull, SearchResult: true},
-		},
-		toolbrowser.VisionName: {
-			NormalizeArgs: normalizeBrowserVisionArgs,
 			History:       governance.HistoryPolicy{Mode: governance.HistoryFull, SearchResult: true},
 		},
 	}

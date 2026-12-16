@@ -142,6 +142,8 @@ func TestScanProtectedReadShell(t *testing.T) {
 		"cat config.yaml":                          "oswald config",
 		"cat " + filepath.Join(bob, "config.yaml"): "oswald config",
 		"cat /proc/self/environ":                   "protected",
+		"cat " + filepath.Join(alice, "browser", "user-data", "Default", "Cookies"): "protected",
+		"cat " + filepath.Join(bob, "browser", "user-data", "Default", "Cookies"):   "protected",
 	}
 	for cmd, want := range deny {
 		if reason, blocked := ScanProtectedRead(cmd, alice, alice, true); !blocked {
@@ -173,12 +175,14 @@ func TestScanProtectedReadCode(t *testing.T) {
 	_, alice, bob := profileTree(t)
 
 	deny := map[string]string{
-		"open('.env').read()":                                      "protected",
-		"open('config.yaml').read()":                               "oswald config",
-		"open('" + filepath.Join(bob, "config.yaml") + "').read()": "oswald config",
-		"open('" + filepath.Join(bob, "state.db") + "').read()":    "session_search",
-		"open('" + filepath.Join(alice, ".env") + "').read()":      "protected",
-		"open('credentials.json').read()":                          "protected",
+		"open('.env').read()":                                                                     "protected",
+		"open('config.yaml').read()":                                                              "oswald config",
+		"open('" + filepath.Join(bob, "config.yaml") + "').read()":                                "oswald config",
+		"open('" + filepath.Join(bob, "state.db") + "').read()":                                   "session_search",
+		"open('" + filepath.Join(alice, ".env") + "').read()":                                     "protected",
+		"open('credentials.json').read()":                                                         "protected",
+		"open('browser/user-data/Default/Cookies').read()":                                        "protected",
+		"open('" + filepath.Join(bob, "browser", "user-data", "Default", "Cookies") + "').read()": "protected",
 	}
 	for code, want := range deny {
 		if reason, blocked := ScanProtectedRead(code, alice, alice, false); !blocked {
@@ -194,6 +198,7 @@ func TestScanProtectedReadCode(t *testing.T) {
 		"open('/etc/passwd').read()",
 		"print('v1.2 done')",
 		"open('state.db').read()",
+		"open('cache/browser/scratch-abc.txt').read()",
 	}
 	for _, code := range allow {
 		if reason, blocked := ScanProtectedRead(code, alice, alice, false); blocked {
@@ -240,5 +245,28 @@ func TestTildeResolvesAgainstWorkspaceRoot(t *testing.T) {
 	}
 	if _, blocked := ScanProtectedRead("cat ~/../bob/state.db", alice, alice, true); !blocked {
 		t.Error("cross-profile state.db tilde read allowed")
+	}
+}
+
+func TestBrowserProfileStatePathsAreProtected(t *testing.T) {
+	root := t.TempDir()
+	alice := filepath.Join(root, "alice")
+	bob := filepath.Join(root, "profiles", "bob")
+	for _, path := range []string{
+		filepath.Join(alice, "browser"),
+		filepath.Join(alice, "browser", "user-data", "Default", "Cookies"),
+		filepath.Join(alice, "browser", "profile.lock"),
+		filepath.Join(alice, "browser", "previous-123"),
+		filepath.Join(bob, "browser", "user-data", "Default", "Cookies"),
+	} {
+		if got := Classify(path, alice); got != GroupProtected {
+			t.Errorf("Classify(%q) = %v, want protected", path, got)
+		}
+	}
+	if got := Classify(filepath.Join(alice, "cache", "browser", "scratch-abc.txt"), alice); got != GroupSystem {
+		t.Errorf("snapshot spill class = %v, want system", got)
+	}
+	if reason, blocked := ScanConfinedWrite("rm -rf browser", alice, alice, true); !blocked || !strings.Contains(reason, "protected") {
+		t.Errorf("rm -rf browser not blocked: %q %v", reason, blocked)
 	}
 }

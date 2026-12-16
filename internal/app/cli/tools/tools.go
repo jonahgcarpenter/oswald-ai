@@ -287,6 +287,7 @@ func setBrowser(t *target, flagArgs []string, stdout, stderr io.Writer) int {
 	snapshotThreshold := sub.String("snapshot-threshold", "", "snapshot rune threshold")
 	inactivityTimeout := sub.String("inactivity-timeout", "", "inactivity bound, e.g. 2m")
 	recordSessions := sub.String("record-sessions", "", "true|false")
+	persistProfile := sub.String("persist-profile", "", "true|false")
 	allowPrivate := sub.String("allow-private-urls", "", "true|false")
 	allowInsecure := sub.String("allow-insecure-urls", "", "true|false")
 	restrictEvaluate := sub.String("restrict-evaluate", "", "true|false")
@@ -302,7 +303,7 @@ func setBrowser(t *target, flagArgs []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, setBrowserUsage)
 		return exitUsage
 	}
-	for _, key := range []string{"record-sessions", "allow-private-urls", "allow-insecure-urls", "restrict-evaluate"} {
+	for _, key := range []string{"record-sessions", "persist-profile", "allow-private-urls", "allow-insecure-urls", "restrict-evaluate"} {
 		if set[key] {
 			if err := validateBoolFlag(sub, key); err != nil {
 				fmt.Fprintf(stderr, "oswald: %v\n", err)
@@ -314,14 +315,14 @@ func setBrowser(t *target, flagArgs []string, stdout, stderr io.Writer) int {
 	leaves := map[string]string{
 		"launch-command": *launchCommand, "endpoint-url": *endpointURL,
 		"command-timeout": *commandTimeout, "snapshot-threshold": *snapshotThreshold,
-		"inactivity-timeout": *inactivityTimeout, "record-sessions": *recordSessions,
+		"inactivity-timeout": *inactivityTimeout, "record-sessions": *recordSessions, "persist-profile": *persistProfile,
 		"allow-private-urls": *allowPrivate, "allow-insecure-urls": *allowInsecure,
 		"restrict-evaluate": *restrictEvaluate,
 	}
 	yamlKeys := map[string]string{
 		"launch-command": "launch_command", "endpoint-url": "endpoint_url",
 		"command-timeout": "command_timeout", "snapshot-threshold": "snapshot_threshold",
-		"inactivity-timeout": "inactivity_timeout", "record-sessions": "record_sessions",
+		"inactivity-timeout": "inactivity_timeout", "record-sessions": "record_sessions", "persist-profile": "persist_profile",
 		"allow-private-urls": "allow_private_urls", "allow-insecure-urls": "allow_insecure_urls",
 		"restrict-evaluate": "restrict_evaluate",
 	}

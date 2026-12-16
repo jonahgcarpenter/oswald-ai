@@ -13,6 +13,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
 	providerbrowser "github.com/jonahgcarpenter/oswald-ai/internal/providers/browser"
+	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/imagecache"
 	"github.com/jonahgcarpenter/oswald-ai/internal/vault"
 )
@@ -25,6 +26,7 @@ type fakeBackend struct {
 	images    providerbrowser.ImagesData
 	shot      providerbrowser.ScreenshotData
 	vaultEval func(expr string) (string, error)
+	session   providerbrowser.SessionData
 	err       error
 }
 
@@ -63,6 +65,16 @@ func (f *fakeBackend) Screenshot(_ context.Context, _ string, _ bool) (providerb
 }
 func (f *fakeBackend) RespondToDialog(_ context.Context, _, _, _, _ string) (providerbrowser.SnapshotData, error) {
 	return f.snapshot, f.err
+}
+func (f *fakeBackend) SessionStatus(_ string) providerbrowser.SessionData { return f.session }
+func (f *fakeBackend) ResetSession(_ context.Context, _ string) (providerbrowser.SessionData, error) {
+	if f.err != nil {
+		return providerbrowser.SessionData{}, f.err
+	}
+	out := f.session
+	out.Session = "persistent"
+	out.Replaced = true
+	return out, nil
 }
 func (f *fakeBackend) VaultEval(_ context.Context, _, expr string) (string, error) {
 	if f.err != nil {
@@ -123,14 +135,14 @@ func TestSnapshotClickScrollPressBackConsoleImages(t *testing.T) {
 	}{
 		{SnapshotName, map[string]interface{}{}},
 		{SnapshotName, map[string]interface{}{"full": true}},
-		{ClickName, map[string]interface{}{"ref": "@e1"}},
-		{TypeName, map[string]interface{}{"ref": "@e1", "text": "hello"}},
-		{ScrollName, map[string]interface{}{"direction": "down"}},
-		{BackName, map[string]interface{}{}},
-		{PressName, map[string]interface{}{"key": "Enter"}},
+		{SnapshotName, map[string]interface{}{"images": true, "include_console": true}},
+		{ActName, map[string]interface{}{"action": "click", "ref": "@e1"}},
+		{ActName, map[string]interface{}{"action": "type", "ref": "@e1", "text": "hello"}},
+		{ActName, map[string]interface{}{"action": "scroll", "direction": "down"}},
+		{ActName, map[string]interface{}{"action": "back"}},
+		{ActName, map[string]interface{}{"action": "press", "key": "Enter"}},
 		{ConsoleName, map[string]interface{}{}},
 		{ConsoleName, map[string]interface{}{"expression": "document.title"}},
-		{GetImagesName, map[string]interface{}{}},
 	}
 	for _, tc := range cases {
 		result, err := handlers[tc.tool](ctx, tc.args)
@@ -141,8 +153,14 @@ func TestSnapshotClickScrollPressBackConsoleImages(t *testing.T) {
 			t.Fatalf("%s content missing wrapper: %q", tc.tool, result.Content)
 		}
 	}
-	if _, err := handlers[ScrollName](ctx, map[string]interface{}{"direction": "sideways"}); err == nil {
+	if _, err := handlers[ActName](ctx, map[string]interface{}{"action": "scroll", "direction": "sideways"}); err == nil {
 		t.Fatal("bad direction succeeded")
+	}
+	if _, err := handlers[ActName](ctx, map[string]interface{}{"action": "click", "ref": "@e1", "text": "bad"}); err == nil {
+		t.Fatal("click with type-only field succeeded")
+	}
+	if _, err := handlers[ActName](ctx, map[string]interface{}{"action": "bogus"}); err == nil {
+		t.Fatal("bad action succeeded")
 	}
 	if _, err := handlers[ConsoleName](ctx, map[string]interface{}{"expression": ""}); err == nil {
 		t.Fatal("empty expression succeeded")
@@ -239,17 +257,17 @@ func TestDialogHandlerResolvesAndRefreshes(t *testing.T) {
 	snap := providerbrowser.SnapshotData{Snapshot: "[@e1] link", ElementCount: 1}
 	backend := &fakeBackend{snapshot: snap}
 	handlers := NewHandlers(testDeps(t, backend))
-	result, err := handlers[DialogName](testContext(), map[string]interface{}{"action": "accept"})
+	result, err := handlers[ActName](testContext(), map[string]interface{}{"action": "dialog", "dialog_action": "accept"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(result.Content, "<untrusted_tool_result") {
 		t.Fatalf("dialog content missing wrapper: %q", result.Content)
 	}
-	if _, err := handlers[DialogName](testContext(), map[string]interface{}{"action": "maybe"}); err == nil {
+	if _, err := handlers[ActName](testContext(), map[string]interface{}{"action": "dialog", "dialog_action": "maybe"}); err == nil {
 		t.Fatal("bad dialog action succeeded")
 	}
-	if _, err := handlers[DialogName](testContext(), map[string]interface{}{}); err == nil {
+	if _, err := handlers[ActName](testContext(), map[string]interface{}{"action": "dialog"}); err == nil {
 		t.Fatal("missing dialog action succeeded")
 	}
 	pending := &fakeBackend{snapshot: providerbrowser.SnapshotData{
@@ -257,7 +275,7 @@ func TestDialogHandlerResolvesAndRefreshes(t *testing.T) {
 		PendingDialogs: []providerbrowser.PendingDialog{{ID: "1", Type: "alert", Message: "Are you sure?"}},
 	}}
 	handlers = NewHandlers(testDeps(t, pending))
-	result, err = handlers[DialogName](testContext(), map[string]interface{}{"action": "dismiss"})
+	result, err = handlers[ActName](testContext(), map[string]interface{}{"action": "dialog", "dialog_action": "dismiss"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,5 +296,63 @@ func TestPartialNavigateMarksDegraded(t *testing.T) {
 	}
 	if !strings.Contains(result.Content, `"partial": true`) {
 		t.Fatalf("partial flag missing: %q", result.Content)
+	}
+}
+
+func TestSessionHandlerStatusAndNew(t *testing.T) {
+	backend := &fakeBackend{session: providerbrowser.SessionData{Session: "persistent", ProfilePresent: true, Running: true, SizeBytes: 42}}
+	handlers := NewHandlers(testDeps(t, backend))
+	result, err := handlers[SessionName](testContext(), map[string]interface{}{"action": "status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Content, `"browser_session": "persistent"`) || !strings.Contains(result.Content, `"size_bytes": 42`) || strings.Contains(result.Content, "/home/") {
+		t.Fatalf("status result = %q", result.Content)
+	}
+	result, err = handlers[SessionName](testContext(), map[string]interface{}{"action": "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result.Content, `"replaced_previous": true`) {
+		t.Fatalf("new result = %q", result.Content)
+	}
+	if _, err := handlers[SessionName](testContext(), map[string]interface{}{"action": "delete"}); err == nil {
+		t.Fatal("unsupported session action succeeded")
+	}
+}
+
+func TestNavigateChallengeIsUnproductiveAndExcerptPresent(t *testing.T) {
+	backend := &fakeBackend{navigate: providerbrowser.NavigateData{
+		URL: "https://example.com", Title: "Just a moment...", Snapshot: "Page: https://example.com\n(no interactive elements)\n",
+		ElementCount: 0, TextExcerpt: "Checking your browser", PageStatus: "bot_challenge", ChallengeReason: "cloudflare_interstitial", BotWarning: true,
+	}}
+	handlers := NewHandlers(testDeps(t, backend))
+	result, err := handlers[NavigateName](testContext(), map[string]interface{}{"url": "https://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != governance.OutcomeUnproductive || result.ReasonCode != "bot_challenge" {
+		t.Fatalf("result = %+v", result)
+	}
+	for _, want := range []string{`"page_status": "bot_challenge"`, `"challenge_reason": "cloudflare_interstitial"`, `"text_excerpt"`, `"bot_detection_warning"`} {
+		if !strings.Contains(result.Content, want) {
+			t.Fatalf("missing %s in %q", want, result.Content)
+		}
+	}
+}
+
+func TestNavigateLargeSnapshotStaysWithinEnvelope(t *testing.T) {
+	big := strings.Repeat("snapshot line@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n", 400)
+	backend := &fakeBackend{navigate: providerbrowser.NavigateData{
+		URL: "https://example.com", Title: "Large", Snapshot: big, ElementCount: 10,
+		TextExcerpt: strings.Repeat("excerpt ", 300),
+	}}
+	handlers := NewHandlers(testDeps(t, backend))
+	result, err := handlers[NavigateName](testContext(), map[string]interface{}{"url": "https://example.com"})
+	if err != nil {
+		t.Fatalf("large navigate failed: %v", err)
+	}
+	if len(result.Content) > 17_500 || !strings.Contains(result.Content, `"truncated": true`) {
+		t.Fatalf("envelope len=%d truncated=%v", len(result.Content), strings.Contains(result.Content, `"truncated": true`))
 	}
 }
