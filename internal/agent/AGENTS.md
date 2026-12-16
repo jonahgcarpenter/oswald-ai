@@ -79,6 +79,11 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
   follow-ups replay text only.
 - **Reasoning is never persisted** in conversation or tool history. Summaries and tool history are
   untrusted lower-authority reference — quoted context, never deployment instruction.
+- **Duplicate reply quotes need direct adjacency.** A bot-authored text reply quote is omitted
+  only when the selected context ends with the matching assistant message, so the bare follow-up
+  directly follows the answer it references. Never search earlier turns, reuse another user's
+  history, or strip when compaction removed the verbatim answer; a non-adjacent or enriched reply
+  keeps its full `[Replying to ...]` block.
 - **Steers never create dead calls.** Drained follow-ups append as `user` messages before the
   next model call, so every extra iteration carries new input; empty steers are ignored and
   unconsumed steers become the next turn instead of firing an unchanged-prompt call.

@@ -68,6 +68,23 @@ func stripReplyContext(prompt string) (string, bool) {
 	return strings.TrimSpace(parts[1]), true
 }
 
+// replyQuoteMatchesAssistant reports whether a direct follow-up quotes the
+// assistant message it immediately follows. Only outer whitespace and line
+// endings are normalized; content differences must keep the full reply block.
+func replyQuoteMatchesAssistant(quote, assistant string) bool {
+	quote = strings.TrimSpace(quote)
+	if quote == "" {
+		return false
+	}
+	return normalizeReplyText(quote) == normalizeReplyText(assistant)
+}
+
+func normalizeReplyText(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = strings.ReplaceAll(text, "\r", "\n")
+	return strings.TrimSpace(text)
+}
+
 func sessionMemoryUserContent(prompt string, images []requestctx.InputImage) string {
 	// Keep gateway reply enrichment with its owning user turn so later history
 	// retains what the user was answering, without replaying attachment bytes.

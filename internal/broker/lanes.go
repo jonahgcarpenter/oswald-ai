@@ -64,6 +64,9 @@ type Request struct {
 	IsDirect    bool
 	ChatLabel   string
 	Prompt      string
+	// ReplyQuote carries bot-authored quoted text eligible for omission when
+	// the follow-up directly follows that assistant message in context.
+	ReplyQuote string
 	// ForceQueue forces lane-queueing even when steering would otherwise
 	// attach to the running turn. Set by /queue; plain messages steer.
 	ForceQueue bool

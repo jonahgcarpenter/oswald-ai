@@ -418,7 +418,25 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	if a.summarizer != nil && !request.Stateless && sessionGeneration > 0 {
 		cachedMarkdown = a.summarizer.Get(senderID, sessionKey, sessionGeneration)
 	}
-	promptContext := AssemblePromptContext(dynamicSystemPrompt, contextBlock, modelUserPrompt, userImages, cachedMarkdown, minimumTail, recentTurns, initialCatalog.Tools, inputLimit)
+	assemblePromptContext := func(prompt string) PromptContext {
+		return AssemblePromptContext(dynamicSystemPrompt, contextBlock, prompt, userImages, cachedMarkdown, minimumTail, recentTurns, initialCatalog.Tools, inputLimit)
+	}
+	promptContext := assemblePromptContext(modelUserPrompt)
+	// A reply block adds no information when it only repeats the assistant
+	// message directly before this user turn. Require that message to survive
+	// verbatim in the selected context; otherwise keep the explicit quote.
+	if len(recentTurns) > 0 && replyQuoteMatchesAssistant(request.ReplyQuote, recentTurns[0].AssistantText) {
+		if stripped, ok := stripReplyContext(userPrompt); ok && strings.TrimSpace(stripped) != "" {
+			strippedModelPrompt := promptWithAttachedImages(stripped, contextImages[:len(userImages)])
+			strippedContext := assemblePromptContext(strippedModelPrompt)
+			if len(strippedContext.SelectedTurns) > 0 {
+				userPrompt = stripped
+				modelUserPrompt = strippedModelPrompt
+				userMemoryContent = sessionMemoryUserContent(stripped, contextImages[:len(userImages)])
+				promptContext = strippedContext
+			}
+		}
+	}
 	// Trim-then-compact for large->small swaps (issue #295): over budget (only
 	// possible after a window shrink) drop oldest turns beyond the keep tail
 	// unsummarized (still searchable) to the 70% line, then run the normal
