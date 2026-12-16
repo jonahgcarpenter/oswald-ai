@@ -104,8 +104,10 @@ oswald-ai/
 ```
 
 **User state:** `.oswald/` (default/global root: `config.yaml`, private `.env`, `SOUL.md`, `memories/`,
-`cache/`, `vault/`, `state.db`); named profiles at `.oswald/profiles/<name>/`. `oswald setup` seeds missing
-entries only and never overwrites; `oswald profile create/delete` provisions/removes one subtree.
+`cache/`, `vault/`, `browser/`, `state.db`); named profiles at `.oswald/profiles/<name>/`. The protected
+`browser/user-data/` slot is one persistent Chromium profile per profile (`persist_profile: true`
+by default); `oswald setup` seeds missing entries only and never overwrites; `oswald profile
+create/delete` provisions/removes one subtree.
 
 ### Responsibility-file layout
 
