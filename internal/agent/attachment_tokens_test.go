@@ -26,10 +26,17 @@ func TestStripAttachmentTokens(t *testing.T) {
 	}{
 		{"none", "Just a reply.", "Just a reply."},
 		{"inline", "Here you go ATTACHMENT:/cache/img_1.webp thanks", "Here you go thanks"},
+		{"space after colon", "Here you go ATTACHMENT: /cache/img_1.webp thanks", "Here you go thanks"},
+		{"multiple spaces after colon", "Here you go ATTACHMENT:   /cache/img_1.webp thanks", "Here you go thanks"},
+		{"plural spelling", "Here you go ATTACHMENTS:/cache/img_1.webp thanks", "Here you go thanks"},
+		{"plural with space", "Here you go ATTACHMENTS: /cache/img_1.webp thanks", "Here you go thanks"},
+		{"newline after colon", "Here you go ATTACHMENT:\n/cache/img_1.webp thanks", "Here you go thanks"},
 		{"trailing period kept as text", "See ATTACHMENT:/cache/img_1.webp.", "See"},
 		{"only token", "ATTACHMENT:/cache/img_1.webp", ""},
+		{"only token with space", "ATTACHMENT: /cache/img_1.webp", ""},
 		{"relative untouched", "Run ATTACHMENT:rebuild now", "Run ATTACHMENT:rebuild now"},
 		{"bare keyword untouched", "ATTACHMENT: sent", "ATTACHMENT: sent"},
+		{"plural bare keyword untouched", "ATTACHMENTS: sent", "ATTACHMENTS: sent"},
 		{"old media untouched", "Here you go MEDIA:/cache/img_1.webp thanks", "Here you go MEDIA:/cache/img_1.webp thanks"},
 		{"old file untouched", "Here you go FILE:/tmp/report.pdf thanks", "Here you go FILE:/tmp/report.pdf thanks"},
 	} {
@@ -461,6 +468,36 @@ func TestAttachmentTokenAttachesAnyMediaType(t *testing.T) {
 			}
 		} else if len(attached) != 0 {
 			t.Fatalf("%s: expected drop, got %d attachments", tc.name, len(attached))
+		}
+	}
+}
+
+// TestAttachmentTokenAcceptsWhitespaceAndPlural guards the tolerated token
+// spellings: models commonly emit "ATTACHMENT: /path" with a space after the
+// colon, and some emit the plural "ATTACHMENTS:". Both must resolve exactly
+// like the canonical ATTACHMENT:/path spelling.
+func TestAttachmentTokenAcceptsWhitespaceAndPlural(t *testing.T) {
+	chat := &fakeChatter{}
+	reg := registry.New(config.NewLogger(config.LevelError))
+	a, _ := newTestAgent(t, chat, nil, reg)
+	path, _ := attachmentTestImage(t, a, "user-1")
+
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"space after colon", "Here it is ATTACHMENT: " + path},
+		{"multiple spaces", "Here it is ATTACHMENT:   " + path},
+		{"plural", "Here they are ATTACHMENTS:" + path},
+		{"plural with space", "Here they are ATTACHMENTS: " + path},
+		{"newline after colon", "Here it is ATTACHMENT:\n" + path},
+	} {
+		stripped, attached := a.resolveResponseAttachments(context.Background(), config.NewLogger(config.LevelError), "discord", "user-1", tc.content, nil)
+		if len(attached) != 1 {
+			t.Fatalf("%s: expected 1 attachment, got %d (stripped=%q)", tc.name, len(attached), stripped)
+		}
+		if strings.Contains(stripped, "ATTACHMENT") {
+			t.Fatalf("%s: token leaked into stripped text: %q", tc.name, stripped)
 		}
 	}
 }
