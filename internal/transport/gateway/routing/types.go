@@ -65,4 +65,8 @@ type Decision struct {
 	Documents    []media.DocumentRef
 	ResponseText string
 	Reason       string
+	// ReplyQuote is bot-authored quoted text that can be omitted when the
+	// follow-up directly follows that same assistant message in context.
+	// Empty means the reply block must stay unchanged.
+	ReplyQuote string
 }

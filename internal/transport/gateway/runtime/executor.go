@@ -473,6 +473,7 @@ func Execute(req Request, deps Dependencies, responder Responder) (outcome Outco
 		ChatDisplayName:         req.ChatDisplayName,
 		TransportProfile:        req.TransportProfile,
 		Prompt:                  decision.Prompt,
+		ReplyQuote:              decision.ReplyQuote,
 		Stateless:               req.Stateless,
 		ClientHistory:           req.ClientHistory,
 		ClientTools:             req.ClientTools,

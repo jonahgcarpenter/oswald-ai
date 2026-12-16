@@ -205,6 +205,31 @@ func TestBuildPromptIncludesDocuments(t *testing.T) {
 	}
 }
 
+func TestDecideExposesOnlyDeduplicableBotQuotes(t *testing.T) {
+	tests := []struct {
+		name  string
+		reply *ReplyContext
+		want  string
+	}{
+		{name: "bot text", reply: &ReplyContext{SenderName: "Oswald", IsFromBot: true, Text: "  prior answer \n"}, want: "prior answer"},
+		{name: "human text", reply: &ReplyContext{SenderName: "Oswald", Text: "prior answer"}},
+		{name: "bot attachment", reply: &ReplyContext{SenderName: "Oswald", IsFromBot: true, Text: "prior answer", Documents: []media.DocumentRef{{Path: "/private/a.txt", Filename: "a.txt"}}}},
+		{name: "bot unavailable", reply: &ReplyContext{SenderName: "Oswald", IsFromBot: true, Text: "prior answer", IsUnavailable: true}},
+		{name: "bot attachment unavailable", reply: &ReplyContext{SenderName: "Oswald", IsFromBot: true, Text: "prior answer", AttachmentUnavailable: true}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			decision := Decide(Input{Text: "follow up", Reply: tc.reply, IsReplyToBot: true})
+			if decision.Action != ActionLLM || decision.ReplyQuote != tc.want {
+				t.Fatalf("decision=%+v want reply quote %q", decision, tc.want)
+			}
+			if !strings.Contains(decision.Prompt, "[Replying to ") {
+				t.Fatalf("prompt lost reply block: %q", decision.Prompt)
+			}
+		})
+	}
+}
+
 func TestDecideAcceptsDocumentOnlyPrompt(t *testing.T) {
 	docs := []media.DocumentRef{{Path: "/private/a.txt", Filename: "a.txt", MIMEType: "text/plain"}}
 	decision := Decide(Input{Text: " ", CurrentDocuments: docs})

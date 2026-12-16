@@ -97,6 +97,26 @@ func TestExecuteForwardsStatelessHistoryWithoutCompaction(t *testing.T) {
 	}
 }
 
+func TestExecuteForwardsReplyQuoteCandidate(t *testing.T) {
+	log := config.NewLogger(config.LevelError)
+	processor := &statelessRuntimeProcessor{requests: make(chan agent.Request, 1)}
+	b := broker.NewBroker(processor, 1, log)
+	b.Start()
+	defer b.Shutdown()
+	responder := &fakeResponder{}
+	outcome := Execute(Request{
+		Principal: testPrincipal("user"), SessionKey: "discord:dm:123", Text: "names dude",
+		Reply: &routing.ReplyContext{SenderName: "Oswald", IsFromBot: true, Text: "synthetic lineup answer"},
+	}, Dependencies{Broker: b, Log: log}, responder)
+	if outcome.Err != nil {
+		t.Fatalf("reply follow-up failed: %v", outcome.Err)
+	}
+	forwarded := <-processor.requests
+	if forwarded.ReplyQuote != "synthetic lineup answer" || !strings.Contains(forwarded.Prompt, "[Replying to Oswald: \"synthetic lineup answer\"]") {
+		t.Fatalf("runtime lost reply quote candidate: %+v", forwarded)
+	}
+}
+
 func TestExecuteOpenAIRejectsAgentAttachments(t *testing.T) {
 	log := config.NewLogger(config.LevelError)
 	b := broker.NewBroker(responseRuntimeProcessor{response: &agent.Response{Response: "answer", Attachments: []media.OutputAttachment{{Filename: "image.png", MIMEType: "image/png", Data: []byte("image")}}}}, 1, log)

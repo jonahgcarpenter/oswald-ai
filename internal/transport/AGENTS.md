@@ -51,7 +51,12 @@ proof. Failed
 thread lookups expose no fallback root context: chronological continuation, not exact UI-target
 proof. New stored turns keep `[Replying to ...]` enrichment and `[Image attached at: ...]`
 annotations alongside incoming text, so history retains what was answered; quoted text stays
-untrusted reference, never deployment instruction. Link-unfurl preview payloads are dropped from
+untrusted reference, never deployment instruction. The exception is a plain bot-authored text
+reply rendered without extra attachment or unavailable information: routing marks its quote as
+eligible, and the agent omits the entire reply block only when that exact assistant message is
+directly before the follow-up in the user's selected context. Stored history still shows the
+adjacent exchange; older, non-adjacent, summarized-away, or otherwise enriched replies keep the
+explicit quote. Link-unfurl preview payloads are dropped from
 both inbound and reply contexts (the URL text is kept) so the agent fetches link content itself
 instead of receiving unvalidated preview media.
 

@@ -93,6 +93,11 @@ type Request struct {
 	SessionKey string
 	IsDirect   bool
 	Prompt     string
+	// ReplyQuote carries bot-authored quoted text when the current prompt
+	// starts with a reply block containing no other information. The agent
+	// omits that block only when the selected context ends directly with the
+	// matching assistant message.
+	ReplyQuote string
 	// PlatformMessageID is the untrusted inbound transport message identifier,
 	// persisted on the user message row when present.
 	PlatformMessageID string

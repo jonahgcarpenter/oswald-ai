@@ -32,7 +32,7 @@ func Decide(input Input) Decision {
 		return Decision{Action: ActionGatewayFallback, ResponseText: "What do you want idiot.", Reason: "empty_prompt"}
 	}
 
-	return Decision{Action: ActionLLM, Prompt: prompt, Images: images, Documents: documents, Reason: "llm"}
+	return Decision{Action: ActionLLM, Prompt: prompt, Images: images, Documents: documents, Reason: "llm", ReplyQuote: deduplicableReplyQuote(reply)}
 }
 
 // Preflight cheaply identifies messages that should be ignored before gateways
@@ -193,6 +193,20 @@ func formatReplyContext(reply *ReplyContext) string {
 	default:
 		return "[Replying to a message: Message unavailable]"
 	}
+}
+
+// deduplicableReplyQuote returns the quoted text only when the reply block
+// carries no information beyond a bot-authored quote. Attachments and
+// unavailable markers stay in the prompt because they are not duplicated by
+// the preceding assistant message.
+func deduplicableReplyQuote(reply *ReplyContext) string {
+	if reply == nil || !reply.IsFromBot || reply.IsUnavailable || reply.AttachmentUnavailable {
+		return ""
+	}
+	if len(reply.Images) > 0 || len(reply.Documents) > 0 || len(compactLabels(reply.Unsupported)) > 0 {
+		return ""
+	}
+	return strings.TrimSpace(reply.Text)
 }
 
 func replyAttachmentSuffix(images []llm.InputImage, unsupported []string, docs []media.DocumentRef) string {
