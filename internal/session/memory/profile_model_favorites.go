@@ -14,21 +14,27 @@ import (
 const (
 	modelFavoritesKey        = "oswald:v1:model_favorites"
 	modelFavoritesValueLimit = 4096
-	modelFavoritesVersion    = 1
+	modelFavoritesVersion    = 2
 	maxModelFavorites        = 5
 )
 
 var errModelFavoritesValue = config.NewCodedError("session_model_favorites_value", "state_meta model favorites value is invalid")
 
-// ModelFavorite is one pinned provider/model pair.
+// ModelFavorite is one pinned provider/model pair. ID is a stable per-profile
+// identifier assigned once at creation; it never changes and is never reused,
+// so /model <number> keeps pointing at the same pair after adds/removes.
 type ModelFavorite struct {
+	ID       int    `json:"id"`
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 }
 
 // modelFavoritesDoc is the versioned state_meta document for profile favorites.
+// Version 1 documents are not read (no migration); they are replaced by a
+// fresh version 2 document on the next write.
 type modelFavoritesDoc struct {
 	Version   int             `json:"version"`
+	NextID    int             `json:"next_id"`
 	Favorites []ModelFavorite `json:"favorites"`
 }
 
@@ -39,6 +45,7 @@ func decodeModelFavorites(encoded string) (modelFavoritesDoc, error) {
 	}
 	var required struct {
 		Version   *int            `json:"version"`
+		NextID    *int            `json:"next_id"`
 		Favorites []ModelFavorite `json:"favorites"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(encoded))
@@ -58,23 +65,35 @@ func decodeModelFavorites(encoded string) (modelFavoritesDoc, error) {
 	if len(required.Favorites) > maxModelFavorites {
 		return doc, errModelFavoritesValue
 	}
+	if required.NextID == nil || *required.NextID < 1 {
+		return doc, errModelFavoritesValue
+	}
+	seenIDs := make(map[int]bool, len(required.Favorites))
 	seen := make(map[string]bool, len(required.Favorites))
 	for _, fav := range required.Favorites {
 		if !validSessionModelField(fav.Provider) || !validSessionModelField(fav.Model) {
 			return doc, errModelFavoritesValue
 		}
+		if fav.ID < 1 || fav.ID >= *required.NextID {
+			return doc, errModelFavoritesValue
+		}
+		if seenIDs[fav.ID] {
+			return doc, errModelFavoritesValue
+		}
+		seenIDs[fav.ID] = true
 		key := fav.Provider + "\x00" + fav.Model
 		if seen[key] {
 			return doc, errModelFavoritesValue
 		}
 		seen[key] = true
 	}
-	doc = modelFavoritesDoc{Version: *required.Version, Favorites: required.Favorites}
+	doc = modelFavoritesDoc{Version: *required.Version, NextID: *required.NextID, Favorites: required.Favorites}
 	return doc, nil
 }
 
-func encodeModelFavorites(favorites []ModelFavorite) (string, error) {
-	encoded, err := json.Marshal(modelFavoritesDoc{Version: modelFavoritesVersion, Favorites: favorites})
+func encodeModelFavorites(doc modelFavoritesDoc) (string, error) {
+	doc.Version = modelFavoritesVersion
+	encoded, err := json.Marshal(doc)
 	if err != nil {
 		return "", err
 	}
@@ -84,8 +103,52 @@ func encodeModelFavorites(favorites []ModelFavorite) (string, error) {
 	return string(encoded), nil
 }
 
+// saveFavoritesDoc persists the favorites document, stamping the version.
+func (s *ProfileStore) saveFavoritesDoc(ctx context.Context, doc modelFavoritesDoc) ([]ModelFavorite, error) {
+	encoded, err := encodeModelFavorites(doc)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.db.SQL().ExecContext(ctx, `INSERT INTO state_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, modelFavoritesKey, encoded); err != nil {
+		return nil, err
+	}
+	return doc.Favorites, nil
+}
+
+// loadFavoritesDoc reads the raw favorites document. A missing row reads as an
+// empty version 2 document with NextID 1. A legacy version 1 row reads the
+// same way so the next write replaces it with a fresh v2 document (no
+// migration — v1 entries are dropped). Any other invalid row fails closed.
+func (s *ProfileStore) loadFavoritesDoc(ctx context.Context, owner string) (modelFavoritesDoc, error) {
+	empty := modelFavoritesDoc{Version: modelFavoritesVersion, NextID: 1, Favorites: []ModelFavorite{}}
+	var encoded sql.NullString
+	err := s.db.SQL().QueryRowContext(ctx, `SELECT value FROM state_meta WHERE key=?`, modelFavoritesKey).Scan(&encoded)
+	if errors.Is(err, sql.ErrNoRows) {
+		return empty, nil
+	}
+	if err != nil {
+		return empty, err
+	}
+	if !encoded.Valid {
+		return empty, errModelFavoritesValue
+	}
+	doc, err := decodeModelFavorites(encoded.String)
+	if err == nil {
+		return doc, nil
+	}
+	// Only a legacy v1 document is safe to discard; corrupt rows fail closed.
+	var probe struct {
+		Version *int `json:"version"`
+	}
+	if jerr := json.Unmarshal([]byte(encoded.String), &probe); jerr == nil && probe.Version != nil && *probe.Version == 1 {
+		return empty, nil
+	}
+	return empty, err
+}
+
 // ModelFavorites returns the profile's favorite models in stored order.
-// Absent rows read as empty, never an error; corrupt rows fail closed.
+// Absent rows read as empty, never an error; corrupt or legacy (v1) rows fail
+// closed with errModelFavoritesValue.
 func (s *ProfileStore) ModelFavorites(ctx context.Context, owner string) ([]ModelFavorite, error) {
 	if owner != s.profile {
 		return nil, errUsageScope
@@ -108,8 +171,11 @@ func (s *ProfileStore) ModelFavorites(ctx context.Context, owner string) ([]Mode
 	return doc.Favorites, nil
 }
 
-// AddModelFavorite appends a favorite, deduping exact matches to the front.
+// AddModelFavorite saves a favorite with a fresh stable ID, deduping exact
+// matches (re-add keeps the existing ID, moves the entry to the front).
 // The list caps at maxModelFavorites; beyond that the add is rejected.
+// A legacy v1 row is replaced outright by a fresh v2 document — its prior
+// entries do not carry over and its list position offers no ID mapping.
 func (s *ProfileStore) AddModelFavorite(ctx context.Context, owner, provider, model string) ([]ModelFavorite, error) {
 	if owner != s.profile {
 		return nil, errUsageScope
@@ -122,46 +188,46 @@ func (s *ProfileStore) AddModelFavorite(ctx context.Context, owner, provider, mo
 	if !validSessionModelField(model) {
 		return nil, errModelName
 	}
-	favorites, err := s.ModelFavorites(ctx, owner)
+	doc, err := s.loadFavoritesDoc(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	kept := make([]ModelFavorite, 0, len(favorites)+1)
-	kept = append(kept, ModelFavorite{Provider: provider, Model: model})
-	for _, fav := range favorites {
+	var existingID int
+	kept := make([]ModelFavorite, 0, len(doc.Favorites)+1)
+	for _, fav := range doc.Favorites {
 		if fav.Provider == provider && fav.Model == model {
+			existingID = fav.ID
 			continue
 		}
 		kept = append(kept, fav)
 	}
-	if len(kept) > maxModelFavorites {
-		return nil, errModelPinLimit
+	if existingID == 0 {
+		if len(kept) >= maxModelFavorites {
+			return nil, errModelPinLimit
+		}
+		existingID = doc.NextID
+		doc.NextID++
 	}
-	encoded, err := encodeModelFavorites(kept)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.db.SQL().ExecContext(ctx, `INSERT INTO state_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, modelFavoritesKey, encoded); err != nil {
-		return nil, err
-	}
-	return kept, nil
+	kept = append([]ModelFavorite{{ID: existingID, Provider: provider, Model: model}}, kept...)
+	doc.Favorites = kept
+	return s.saveFavoritesDoc(ctx, doc)
 }
 
 // RemoveModelFavorite deletes one exact favorite pair. Removing a missing
-// pair is a no-op returning the unchanged list.
+// pair is a no-op returning the unchanged list. Removed IDs are never reused.
 func (s *ProfileStore) RemoveModelFavorite(ctx context.Context, owner, provider, model string) ([]ModelFavorite, error) {
 	if owner != s.profile {
 		return nil, errUsageScope
 	}
 	provider = strings.TrimPrefix(strings.TrimSpace(provider), "custom:")
 	model = strings.TrimSpace(model)
-	favorites, err := s.ModelFavorites(ctx, owner)
+	doc, err := s.loadFavoritesDoc(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	kept := make([]ModelFavorite, 0, len(favorites))
+	kept := make([]ModelFavorite, 0, len(doc.Favorites))
 	removed := false
-	for _, fav := range favorites {
+	for _, fav := range doc.Favorites {
 		if fav.Provider == provider && fav.Model == model {
 			removed = true
 			continue
@@ -171,12 +237,6 @@ func (s *ProfileStore) RemoveModelFavorite(ctx context.Context, owner, provider,
 	if !removed {
 		return kept, nil
 	}
-	encoded, err := encodeModelFavorites(kept)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := s.db.SQL().ExecContext(ctx, `INSERT INTO state_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, modelFavoritesKey, encoded); err != nil {
-		return nil, err
-	}
-	return kept, nil
+	doc.Favorites = kept
+	return s.saveFavoritesDoc(ctx, doc)
 }

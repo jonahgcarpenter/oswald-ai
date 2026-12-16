@@ -192,8 +192,8 @@ func (h *handler) show(ctx context.Context, req commands.Request) commands.Resul
 	if h.favs != nil {
 		if favorites, err := h.favs.ModelFavorites(ctx, owner); err == nil && len(favorites) > 0 {
 			text.WriteString("Favorites:\n")
-			for i, fav := range favorites {
-				fmt.Fprintf(&text, "  %d. %s (%s)\n", i+1, fav.Model, fav.Provider)
+			for _, fav := range favorites {
+				fmt.Fprintf(&text, "  %d. %s (%s)\n", fav.ID, fav.Model, fav.Provider)
 			}
 		}
 	}
@@ -242,7 +242,8 @@ func (h *handler) list(ctx context.Context, provider string) commands.Result {
 	return commands.Result{Text: modelListText(models), Outcome: commands.Outcome{Status: "ok", Operation: "model.list"}}
 }
 
-// setNumber pins the Nth favorite (1-based as shown by show/fav list).
+// setNumber pins the favorite with the given stable ID (as shown by show/fav
+// list). IDs never shift when favorites are added or removed.
 func (h *handler) setNumber(ctx context.Context, req commands.Request, n int) commands.Result {
 	favorites, err := h.favs.ModelFavorites(ctx, req.Principal.CanonicalUserID)
 	if err != nil {
@@ -251,11 +252,12 @@ func (h *handler) setNumber(ctx context.Context, req commands.Request, n int) co
 			Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.set"},
 		}
 	}
-	if n < 1 || n > len(favorites) {
-		return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+	for _, fav := range favorites {
+		if fav.ID == n {
+			return h.set(ctx, req, fav.Provider, fav.Model)
+		}
 	}
-	fav := favorites[n-1]
-	return h.set(ctx, req, fav.Provider, fav.Model)
+	return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
 }
 
 // fav dispatches /model fav <list|add|remove>.
@@ -300,8 +302,8 @@ func (h *handler) favList(ctx context.Context, req commands.Request) commands.Re
 	}
 	var text strings.Builder
 	text.WriteString("Favorites:\n")
-	for i, fav := range favorites {
-		fmt.Fprintf(&text, "  %d. %s (%s)\n", i+1, fav.Model, fav.Provider)
+	for _, fav := range favorites {
+		fmt.Fprintf(&text, "  %d. %s (%s)\n", fav.ID, fav.Model, fav.Provider)
 	}
 	return commands.Result{Text: strings.TrimRight(text.String(), "\n"), Outcome: commands.Outcome{Status: "ok", Operation: "model.fav_list"}}
 }
@@ -354,7 +356,7 @@ func (h *handler) favAdd(ctx context.Context, req commands.Request, selector str
 	}
 }
 
-// favRemove deletes one favorite by provider/model or by list number.
+// favRemove deletes one favorite by provider/model or by stable ID.
 func (h *handler) favRemove(ctx context.Context, req commands.Request, selector string) commands.Result {
 	selector = strings.TrimSpace(selector)
 	if n, err := strconv.Atoi(selector); err == nil {
@@ -365,11 +367,12 @@ func (h *handler) favRemove(ctx context.Context, req commands.Request, selector 
 				Outcome: commands.Outcome{Status: "error", ReasonCode: "operation_failed", Operation: "model.fav_remove"},
 			}
 		}
-		if n < 1 || n > len(favorites) {
-			return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
+		for _, fav := range favorites {
+			if fav.ID == n {
+				return h.removeFavorite(ctx, req, fav.Provider, fav.Model)
+			}
 		}
-		fav := favorites[n-1]
-		return h.removeFavorite(ctx, req, fav.Provider, fav.Model)
+		return commands.Result{Text: commands.UsageText(h.Definition()), Outcome: commands.Outcome{Status: "rejected", ReasonCode: "invalid_arguments"}}
 	}
 	provider, model, ok := cutProviderModel(selector)
 	if !ok {

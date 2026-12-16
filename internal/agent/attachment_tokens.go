@@ -23,9 +23,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// attachmentTokenPattern matches ATTACHMENT:/absolute/path tokens in final model text.
+// attachmentTokenPattern matches ATTACHMENT:/absolute/path tokens in final
+// model text. The plural spelling (ATTACHMENTS:) is accepted as the same
+// token, and whitespace between the colon and the path is tolerated because
+// models frequently emit "ATTACHMENT: /path" with a space.
 // Only absolute paths match; relative paths and bare words are left alone.
-var attachmentTokenPattern = regexp.MustCompile(`ATTACHMENT:(/\S+)`)
+var attachmentTokenPattern = regexp.MustCompile(`ATTACHMENTS?:\s*(/\S+)`)
+
+// hasAttachmentToken reports whether content contains at least one attachment
+// delivery token in any accepted spelling.
+func hasAttachmentToken(content string) bool {
+	return attachmentTokenPattern.MatchString(content)
+}
 
 // collapseStrippedWhitespace tidies text left behind by removed ATTACHMENT tokens
 // without reflowing the model's own paragraphs.

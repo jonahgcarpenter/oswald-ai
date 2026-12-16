@@ -28,15 +28,24 @@ func (f *fakeFavs) AddModelFavorite(_ context.Context, _, provider, model string
 	if f.addErr != nil {
 		return nil, f.addErr
 	}
-	for _, fav := range f.favorites {
+	for i, fav := range f.favorites {
 		if fav.Provider == provider && fav.Model == model {
+			// Re-add keeps the stable ID, moves the entry to the front.
+			kept := append([]memory.ModelFavorite{{ID: fav.ID, Provider: provider, Model: model}}, append(f.favorites[:i:i], f.favorites[i+1:]...)...)
+			f.favorites = kept
 			return append([]memory.ModelFavorite(nil), f.favorites...), nil
 		}
 	}
 	if len(f.favorites) >= 5 {
 		return nil, errors.New("full")
 	}
-	f.favorites = append([]memory.ModelFavorite{{Provider: provider, Model: model}}, f.favorites...)
+	next := 1
+	for _, fav := range f.favorites {
+		if fav.ID >= next {
+			next = fav.ID + 1
+		}
+	}
+	f.favorites = append([]memory.ModelFavorite{{ID: next, Provider: provider, Model: model}}, f.favorites...)
 	return append([]memory.ModelFavorite(nil), f.favorites...), nil
 }
 
@@ -65,15 +74,15 @@ func favRouter() *fakeRouter {
 
 func TestShowRendersFavoritesSection(t *testing.T) {
 	router := favRouter()
-	favs := &fakeFavs{favorites: []memory.ModelFavorite{{Provider: "anthropic", Model: "opus-4-5"}, {Provider: "example", Model: "model-a"}}}
+	favs := &fakeFavs{favorites: []memory.ModelFavorite{{ID: 3, Provider: "anthropic", Model: "opus-4-5"}, {ID: 7, Provider: "example", Model: "model-a"}}}
 	result, err := NewWithFavorites(router, &fakePins{}, &fakeDefaults{}, favs).Execute(context.Background(), testRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := "Current: example/model-a\n" +
 		"Favorites:\n" +
-		"  1. opus-4-5 (anthropic)\n" +
-		"  2. model-a (example)\n" +
+		"  3. opus-4-5 (anthropic)\n" +
+		"  7. model-a (example)\n" +
 		"Providers:\n" +
 		"  example — 2 models\n" +
 		"Use /model <number> or /model <provider>/<model> to set. Use /model fav add <provider>/<model> to save a favorite (max 5)."
@@ -99,8 +108,8 @@ func TestShowOmitsFavoritesWhenEmpty(t *testing.T) {
 func TestSetNumberPinsFavorite(t *testing.T) {
 	router := favRouter()
 	pins := &fakePins{}
-	favs := &fakeFavs{favorites: []memory.ModelFavorite{{Provider: "anthropic", Model: "opus-4-5"}}}
-	result, err := NewWithFavorites(router, pins, &fakeDefaults{}, favs).Execute(context.Background(), testRequest("1"))
+	favs := &fakeFavs{favorites: []memory.ModelFavorite{{ID: 2, Provider: "anthropic", Model: "opus-4-5"}}}
+	result, err := NewWithFavorites(router, pins, &fakeDefaults{}, favs).Execute(context.Background(), testRequest("2"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +124,7 @@ func TestSetNumberPinsFavorite(t *testing.T) {
 func TestSetNumberOutOfRange(t *testing.T) {
 	router := favRouter()
 	pins := &fakePins{}
-	favs := &fakeFavs{favorites: []memory.ModelFavorite{{Provider: "anthropic", Model: "opus-4-5"}}}
+	favs := &fakeFavs{favorites: []memory.ModelFavorite{{ID: 1, Provider: "anthropic", Model: "opus-4-5"}}}
 	for _, arg := range []string{"0", "2", "9"} {
 		result, err := NewWithFavorites(router, pins, &fakeDefaults{}, favs).Execute(context.Background(), testRequest(arg))
 		if err != nil {
@@ -150,7 +159,7 @@ func TestFavAddRemoveList(t *testing.T) {
 		t.Fatal(err)
 	}
 	if result.Text != "Removed favorite anthropic/opus-4-5." {
-		t.Fatalf("remove = %q", result.Text)
+		t.Fatalf("remove = %+v", result)
 	}
 	result, err = h.Execute(context.Background(), testRequest("fav", "list"))
 	if err != nil {
@@ -164,8 +173,8 @@ func TestFavAddRemoveList(t *testing.T) {
 func TestFavAddFullAndUnknown(t *testing.T) {
 	router := favRouter()
 	favs := &fakeFavs{favorites: []memory.ModelFavorite{
-		{Provider: "example", Model: "m1"}, {Provider: "example", Model: "m2"}, {Provider: "example", Model: "m3"},
-		{Provider: "example", Model: "m4"}, {Provider: "example", Model: "m5"},
+		{ID: 1, Provider: "example", Model: "m1"}, {ID: 2, Provider: "example", Model: "m2"}, {ID: 3, Provider: "example", Model: "m3"},
+		{ID: 4, Provider: "example", Model: "m4"}, {ID: 5, Provider: "example", Model: "m5"},
 	}}
 	h := NewWithFavorites(router, &fakePins{}, &fakeDefaults{}, favs)
 	result, err := h.Execute(context.Background(), testRequest("fav", "add", "example/m6"))
@@ -193,7 +202,7 @@ func TestFavAddFullAndUnknown(t *testing.T) {
 
 func TestFavRemoveByNumber(t *testing.T) {
 	router := favRouter()
-	favs := &fakeFavs{favorites: []memory.ModelFavorite{{Provider: "anthropic", Model: "opus-4-5"}}}
+	favs := &fakeFavs{favorites: []memory.ModelFavorite{{ID: 1, Provider: "anthropic", Model: "opus-4-5"}}}
 	h := NewWithFavorites(router, &fakePins{}, &fakeDefaults{}, favs)
 	result, err := h.Execute(context.Background(), testRequest("fav", "remove", "1"))
 	if err != nil {
