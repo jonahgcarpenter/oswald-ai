@@ -13,14 +13,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // LaunchedBrowser owns a Chromium child process and its DevTools endpoint.
 type LaunchedBrowser struct {
-	Cmd *exec.Cmd
-	Dir string
-	URL string
+	Cmd        *exec.Cmd
+	Dir        string
+	URL        string
+	Persistent bool
+	lockFile   *os.File
 }
 
 // sandboxBypassArgs are required when Chromium's own sandbox cannot work:
@@ -89,9 +92,128 @@ func LaunchChromium(ctx context.Context, binary string, extraArgs []string, prof
 	if err != nil {
 		return nil, err
 	}
-	port, err := freePort()
+	launched, err := launchAt(ctx, binary, extraArgs, dir, false)
 	if err != nil {
 		os.RemoveAll(dir)
+		return nil, err
+	}
+	return launched, nil
+}
+
+// PersistentProfileDir returns the single persistent Chromium profile slot
+// for one Oswald profile. The browser backend owns this directory; agent
+// file tools are denied access through workspace policy.
+func PersistentProfileDir(profileRoot string) string {
+	return filepath.Join(profileRoot, "browser", "user-data")
+}
+
+// LaunchPersistent starts Chromium against the profile's persistent slot
+// while holding an exclusive lock. Closing the process never deletes the
+// profile directory.
+func LaunchPersistent(ctx context.Context, binary string, extraArgs []string, profileRoot string) (*LaunchedBrowser, error) {
+	if strings.TrimSpace(profileRoot) == "" {
+		return nil, errNoProfileRoot
+	}
+	base := filepath.Join(profileRoot, "browser")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return nil, fmt.Errorf("create browser state: %w", err)
+	}
+	_ = os.Chmod(base, 0700)
+	lock, err := os.OpenFile(filepath.Join(base, "profile.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, fmt.Errorf("open browser profile lock: %w", err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("browser profile is already in use: %w", errLaunchLocked)
+	}
+	dir := PersistentProfileDir(profileRoot)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("create browser profile: %w", err)
+	}
+	_ = os.Chmod(dir, 0700)
+	launched, err := launchAt(ctx, binary, extraArgs, dir, true)
+	if err != nil {
+		lock.Close()
+		return nil, err
+	}
+	launched.lockFile = lock
+	return launched, nil
+}
+
+// ReleaseProcess stops the Chromium child and closes any profile lock.
+// Ephemeral profile directories are removed by the caller when removeDir is
+// true; persistent directories are always retained.
+func ReleaseProcess(launched *LaunchedBrowser, removeDir bool) {
+	if launched == nil {
+		return
+	}
+	if launched.Cmd != nil && launched.Cmd.Process != nil {
+		_ = launched.Cmd.Process.Kill()
+		_, _ = launched.Cmd.Process.Wait()
+	}
+	if launched.lockFile != nil {
+		_ = syscall.Flock(int(launched.lockFile.Fd()), syscall.LOCK_UN)
+		_ = launched.lockFile.Close()
+		launched.lockFile = nil
+	}
+	if removeDir && !launched.Persistent && launched.Dir != "" {
+		_ = os.RemoveAll(launched.Dir)
+	}
+}
+
+// PrepareReplacement stages a fresh persistent profile and swaps it into the
+// active slot. It returns the previous directory path so the caller can
+// restore it if Chromium fails to start. The caller must close any live
+// browser before calling this.
+func PrepareReplacement(profileRoot string) (previous string, err error) {
+	if strings.TrimSpace(profileRoot) == "" {
+		return "", errNoProfileRoot
+	}
+	base := filepath.Join(profileRoot, "browser")
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return "", fmt.Errorf("create browser state: %w", err)
+	}
+	dir, err := sessionDir(profileRoot)
+	if err != nil {
+		return "", err
+	}
+	staged := filepath.Join(base, "staging-"+filepath.Base(dir))
+	if err := os.Rename(dir, staged); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("stage browser profile: %w", err)
+	}
+	active := PersistentProfileDir(profileRoot)
+	if _, statErr := os.Stat(active); statErr == nil {
+		previous = filepath.Join(base, "previous-"+filepath.Base(dir))
+		if err := os.Rename(active, previous); err != nil {
+			_ = os.RemoveAll(staged)
+			return "", fmt.Errorf("backup browser profile: %w", err)
+		}
+	}
+	if err := os.Rename(staged, active); err != nil {
+		if previous != "" {
+			_ = os.Rename(previous, active)
+		}
+		_ = os.RemoveAll(staged)
+		return "", fmt.Errorf("activate browser profile: %w", err)
+	}
+	return previous, nil
+}
+
+// RestoreReplacement rolls back a failed profile replacement.
+func RestoreReplacement(profileRoot, previous string) {
+	active := PersistentProfileDir(profileRoot)
+	_ = os.RemoveAll(active)
+	if previous != "" {
+		_ = os.Rename(previous, active)
+	}
+}
+
+func launchAt(ctx context.Context, binary string, extraArgs []string, dir string, persistent bool) (*LaunchedBrowser, error) {
+	port, err := freePort()
+	if err != nil {
 		return nil, err
 	}
 	args := []string{
@@ -100,8 +222,9 @@ func LaunchChromium(ctx context.Context, binary string, extraArgs []string, prof
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-dev-shm-usage",
-		// Bound on-machine disk use: this browser is a stateless page
-		// renderer, not a daily driver; the profile dir is recycled.
+		"--window-size=1366,768",
+		// Bound on-machine disk use; the profile dir is still bounded by
+		// operator reset rather than by assuming a total quota.
 		"--disk-cache-size=67108864",
 		fmt.Sprintf("--remote-debugging-port=%d", port),
 		fmt.Sprintf("--user-data-dir=%s", dir),
@@ -113,17 +236,15 @@ func LaunchChromium(ctx context.Context, binary string, extraArgs []string, prof
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	if err := cmd.Start(); err != nil {
-		os.RemoveAll(dir)
 		return nil, fmt.Errorf("start browser: %w", err)
 	}
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
 	if err := waitForEndpoint(ctx, endpoint, cmd); err != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
-		os.RemoveAll(dir)
 		return nil, err
 	}
-	return &LaunchedBrowser{Cmd: cmd, Dir: dir, URL: endpoint}, nil
+	return &LaunchedBrowser{Cmd: cmd, Dir: dir, URL: endpoint, Persistent: persistent}, nil
 }
 
 func waitForEndpoint(ctx context.Context, endpoint string, cmd *exec.Cmd) error {

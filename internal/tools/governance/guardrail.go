@@ -28,6 +28,8 @@ const (
 	CycleMinPeriod       = 2
 	CycleMaxPeriod       = 4
 	CycleHistory         = 64
+	VisionWarnAfter      = 2
+	VisionBlockAfter     = 3
 	StubMinChars         = 512
 	StubArgsPreviewRunes = 120
 )
@@ -44,6 +46,10 @@ const (
 	ReasonIdenticalStreakHalt       = "identical_call_streak_halt"
 	ReasonIdenticalCycleHalt        = "identical_cycle_halt"
 	ReasonNoProgressWindowHalt      = "no_progress_window_halt"
+	ReasonVisionRepeatWarn          = "repeated_screenshot_warning"
+	ReasonVisionRepeatHalt          = "repeated_screenshot_halt"
+	ReasonChallengeWarn             = "bot_challenge_warning"
+	ReasonChallengeHalt             = "bot_challenge_halt"
 )
 
 // GuardrailAdvice carries warn/block/halt guidance for one completed call.
@@ -173,6 +179,19 @@ func (g *Governor) AfterCall(name string, args map[string]interface{}, fp string
 			return GuardrailAdvice{Action: "warn", Code: ReasonIdempotentNoProgressWarn, Count: entry.count, Tool: name, Message: noProgressWarnMessage(name, entry.count)}
 		}
 	}
+	if unproductive && result.ReasonCode == "bot_challenge" {
+		g.challengeCount++
+		if g.challengeCount >= 3 {
+			halt := Decision{ReasonCode: ReasonChallengeHalt}
+			g.setHaltDecision(&halt)
+			return GuardrailAdvice{Action: "halt", Code: ReasonChallengeHalt, Count: g.challengeCount, Tool: name, Message: "Stopped browser retries after 3 consecutive bot challenges. Change strategy or report the blocker instead of trying more mirrors or pages."}
+		}
+		if g.challengeCount >= 2 {
+			return GuardrailAdvice{Action: "warn", Code: ReasonChallengeWarn, Count: g.challengeCount, Tool: name, Message: "browser navigations landed on bot challenges 2 times in a row. Do not retry this host or mirrors; use an API, web search, or report the blocker."}
+		}
+	} else if !unproductive && name != "browser_vision" && name != "browser_console" {
+		g.challengeCount = 0
+	}
 	if unproductive {
 		if halt := g.checkNoProgressWindow(name); halt.Code != "" {
 			return halt
@@ -205,6 +224,32 @@ func (g *Governor) ObserveCall(name string, args map[string]interface{}, content
 	}
 	hash := resultHash(name, content)
 	repeatable := isRepeatablePoller(name)
+
+	if name == "browser_vision" {
+		if g.visionSig == fp {
+			g.visionCount++
+		} else {
+			g.visionSig = fp
+			g.visionCount = 1
+		}
+		if g.visionCount == VisionWarnAfter && !failed {
+			return ObserveResult{
+				Kind:   ReasonVisionRepeatWarn,
+				Notice: fmt.Sprintf("[agent note: this is the second consecutive identical browser_vision call with no browser action between them. The page has not changed; use the screenshot you already have, navigate, or interact with the page before taking another screenshot.]"),
+			}
+		}
+		if g.visionCount >= VisionBlockAfter && !failed {
+			halt := Decision{ReasonCode: ReasonVisionRepeatHalt}
+			g.setHaltDecision(&halt)
+			return ObserveResult{
+				Kind:   ReasonVisionRepeatHalt,
+				Notice: fmt.Sprintf("[Tool hard stop: %s; count=%d; repeated identical browser_vision captures without a page change. Use the earlier screenshot or act before capturing again.]", ReasonVisionRepeatHalt, g.visionCount),
+			}
+		}
+	} else {
+		g.visionSig = ""
+		g.visionCount = 0
+	}
 
 	if g.identicalCount > 0 && g.identicalSig == fp && g.identicalHash == hash {
 		g.identicalCount++

@@ -174,6 +174,9 @@ type Governor struct {
 	identicalHash    string
 	identicalCount   int
 	identicalFirstID string
+	visionSig        string
+	visionCount      int
+	challengeCount   int
 	history          []historyEntry
 	haltDecision     *Decision
 	// nonProductiveStreak counts consecutive completed calls that were

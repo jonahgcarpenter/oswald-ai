@@ -55,12 +55,16 @@ Large Turbo graph: pinned UNet, dual CLIP, VAE, shift 3, euler/sgm_uniform, 4 st
 seed per generation.
 
 `browser/` drives one on-machine headless Chromium per profile over CDP (`cdp.go` multiplexed
-websocket, `cdp_page.go` one page target, `launcher/` private user-data dir with scrubbed env,
-`safety/` URL/secret policy). Profiles are islands: sessions never cross profiles. `backend*.go`
-owns navigation with readiness wait plus partial-load degrade, ref-addressed interaction,
-console buffers, dialog tracking, screenshots with optional box annotation, and a trusted
-`VaultEval` lane that bypasses only the `restrict_evaluate` denylist. Spills hash-name into
-`cache/browser/scratch-<hash>.txt`; the hourly prune hook reaps idle sessions and day-old spills.
+websocket, `cdp_page.go` one page target, `launcher/` scrubbed env and either a protected
+single-slot persistent profile under `<profile>/browser/user-data` (default) or ephemeral
+`cache/browser/profile-*` dirs (`persist_profile:false`), `safety/` URL/secret policy). Profiles
+are islands: sessions never cross profiles. `backend*.go` owns navigation with commit/readiness
+waits, bounded settle, partial-load degrade, structured net-error reasons, challenge
+classification, bounded text excerpts, ref-addressed interaction, console buffers, dialog
+tracking, screenshots with optional box annotation, and a trusted `VaultEval` lane that bypasses
+only the `restrict_evaluate` denylist. Spills hash-name into `cache/browser/scratch-<hash>.txt`;
+the hourly prune hook reaps idle sessions and day-old spills and never deletes the persistent
+profile.
 
 ## Bounds that bite
 
@@ -77,7 +81,7 @@ acquisition, and upstream cancellation always interrupts provider work.
 
 Browser bounds: one command timeout (floor 5s, default 30s; 60s open, 120s first open),
 compact-snapshot threshold (floor 1,000 runes, default 15,000, full tree capped at 2M chars),
-session inactivity reap (floor 30s, default 120s). URLs are fail-closed: https only unless
+session inactivity reap (floor 30s, default 120s; persistent profile survives reap). URLs are fail-closed: https only unless
 `allow_insecure_urls`, loopback/private/link-local/CGNAT plus cloud-metadata hosts blocked
 unless `allow_private_urls`, secret-bearing query params refused, login-flow params
 (`token`/`auth`/`code`) allowed. Post-navigation landings revalidate with about:blank parking;

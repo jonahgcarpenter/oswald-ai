@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/browser/launcher"
 )
@@ -36,9 +39,13 @@ type cdpPage struct {
 	debug  string
 	closed bool
 
-	mu          sync.Mutex
-	pending     *PendingDialog
-	dialogCount int
+	mu              sync.Mutex
+	pending         *PendingDialog
+	dialogCount     int
+	navSeq          int
+	loaderCommitted map[string]bool
+	networkIdle     map[string]bool
+	lastNetError    string
 }
 
 // openPage dials endpointURL's first page target and enables console/exception
@@ -63,11 +70,12 @@ func openPage(ctx context.Context, endpointURL string, onLog func(string, string
 }
 
 func (p *cdpPage) enable(ctx context.Context) error {
-	for _, method := range []string{"Runtime.enable", "Page.enable", "Log.enable"} {
+	for _, method := range []string{"Runtime.enable", "Page.enable", "Log.enable", "Network.enable"} {
 		if _, err := p.conn.Call(ctx, method, map[string]interface{}{}); err != nil {
 			return err
 		}
 	}
+	_, _ = p.conn.Call(ctx, "Page.setLifecycleEventsEnabled", map[string]interface{}{"enabled": true})
 	return nil
 }
 
@@ -135,6 +143,63 @@ func (p *cdpPage) handleEvent(method string, params json.RawMessage) {
 			}
 		} else if p.onLog != nil {
 			p.onLog(evt.Entry.Level, evt.Entry.Text, source)
+		}
+	case "Page.frameNavigated":
+		var evt struct {
+			Frame struct {
+				ParentID string `json:"parentId"`
+				LoaderID string `json:"loaderId"`
+			} `json:"frame"`
+		}
+		if err := json.Unmarshal(params, &evt); err != nil || evt.Frame.ParentID != "" {
+			return
+		}
+		p.mu.Lock()
+		p.navSeq++
+		if evt.Frame.LoaderID != "" {
+			if p.loaderCommitted == nil {
+				p.loaderCommitted = map[string]bool{}
+			}
+			p.loaderCommitted[evt.Frame.LoaderID] = true
+		}
+		p.mu.Unlock()
+	case "Page.navigatedWithinDocument":
+		p.mu.Lock()
+		p.navSeq++
+		p.mu.Unlock()
+	case "Page.lifecycleEvent":
+		var evt struct {
+			Name     string `json:"name"`
+			LoaderID string `json:"loaderId"`
+		}
+		if err := json.Unmarshal(params, &evt); err != nil {
+			return
+		}
+		if evt.Name == "networkIdle" && evt.LoaderID != "" {
+			p.mu.Lock()
+			if p.networkIdle == nil {
+				p.networkIdle = map[string]bool{}
+			}
+			p.networkIdle[evt.LoaderID] = true
+			p.mu.Unlock()
+		}
+	case "Network.loadingFailed":
+		var evt struct {
+			Type          string `json:"type"`
+			ErrorText     string `json:"errorText"`
+			BlockedReason string `json:"blockedReason"`
+		}
+		if err := json.Unmarshal(params, &evt); err != nil || evt.Type != "Document" {
+			return
+		}
+		reason := safeNetReason(evt.ErrorText)
+		if reason == "" {
+			reason = safeNetReason(evt.BlockedReason)
+		}
+		if reason != "" {
+			p.mu.Lock()
+			p.lastNetError = reason
+			p.mu.Unlock()
 		}
 	case "Page.javascriptDialogOpening":
 		var evt struct {
@@ -263,30 +328,104 @@ const interactiveGrace = 15 * time.Second
 // captureTimeout bounds best-effort state capture after a readiness timeout.
 const captureTimeout = 10 * time.Second
 
-// Navigate opens url and waits for document readiness.
+// Navigate opens url, waits for the new document to commit, then waits for
+// readiness/settle before reading page state. Waiting only on readyState can
+// read the old document before navigation commits.
 func (p *cdpPage) Navigate(ctx context.Context, url string) (string, string, error) {
-	if _, err := p.conn.Call(ctx, "Page.navigate", map[string]interface{}{"url": url}); err != nil {
+	p.mu.Lock()
+	p.lastNetError = ""
+	p.loaderCommitted = map[string]bool{}
+	p.networkIdle = map[string]bool{}
+	p.mu.Unlock()
+	raw, err := p.conn.Call(ctx, "Page.navigate", map[string]interface{}{"url": url})
+	if err != nil {
 		return "", "", err
 	}
-	return p.finishNavigation(ctx)
+	var result struct {
+		LoaderID  string `json:"loaderId"`
+		ErrorText string `json:"errorText"`
+	}
+	_ = json.Unmarshal(raw, &result)
+	if reason := safeNetReason(result.ErrorText); reason != "" {
+		return "", "", fmt.Errorf("%s: %w", reason, errNavigationFailed)
+	}
+	if result.LoaderID != "" {
+		if err := p.waitCommit(ctx, result.LoaderID); err != nil {
+			return "", "", err
+		}
+	}
+	return p.finishNavigation(ctx, result.LoaderID)
 }
 
-// GoBack moves history back one entry.
+// GoBack moves history back one entry and waits for a navigation event
+// before reading the new document.
 func (p *cdpPage) GoBack(ctx context.Context) (string, string, error) {
+	p.mu.Lock()
+	before := p.navSeq
+	p.mu.Unlock()
 	if _, err := p.Evaluate(ctx, "history.back()"); err != nil {
 		return "", "", err
 	}
-	return p.finishNavigation(ctx)
+	if err := p.waitNavEvent(ctx, before); err != nil {
+		return "", "", err
+	}
+	return p.finishNavigation(ctx, "")
+}
+
+func (p *cdpPage) waitCommit(ctx context.Context, loaderID string) error {
+	for {
+		p.mu.Lock()
+		done := p.loaderCommitted[loaderID]
+		p.mu.Unlock()
+		if done {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("navigation did not commit: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("navigation did not commit: %w", ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+func (p *cdpPage) waitNavEvent(ctx context.Context, since int) error {
+	for {
+		p.mu.Lock()
+		done := p.navSeq > since
+		p.mu.Unlock()
+		if done {
+			return nil
+		}
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("browser back did not commit: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("browser back did not commit: %w", ctx.Err())
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
 }
 
 // finishNavigation waits for readiness, then degrades to a partial result
 // carrying current page state instead of failing when the timeout expires.
 // User cancellation still returns an error with no capture.
-func (p *cdpPage) finishNavigation(ctx context.Context) (string, string, error) {
+func (p *cdpPage) finishNavigation(ctx context.Context, loaderID string) (string, string, error) {
 	if err := p.waitReady(ctx); err == nil {
+		p.waitSettle(ctx, loaderID)
 		finalURL, _ := p.Evaluate(ctx, "location.href")
 		title, _ := p.Evaluate(ctx, "document.title")
-		return trimQuotes(finalURL), trimQuotes(title), nil
+		finalURL, title = trimQuotes(finalURL), trimQuotes(title)
+		p.mu.Lock()
+		netErr := p.lastNetError
+		p.mu.Unlock()
+		if netErr != "" && (strings.HasPrefix(finalURL, "chrome-error://") || strings.HasPrefix(finalURL, "about:blank")) {
+			return finalURL, title, fmt.Errorf("%s: %w", netErr, errNavigationFailed)
+		}
+		return finalURL, title, nil
 	} else if !errors.Is(err, errPageNotReady) {
 		return "", "", err
 	}
@@ -336,6 +475,51 @@ func (p *cdpPage) Close() error {
 		return nil
 	}
 	return p.conn.Close()
+}
+
+// waitSettle gives client-side rendering and challenge interstitials a
+// bounded chance to finish. It returns early on CDP networkIdle and otherwise
+// waits at most 500ms.
+func (p *cdpPage) waitSettle(ctx context.Context, loaderID string) {
+	deadline := time.NewTimer(500 * time.Millisecond)
+	defer deadline.Stop()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if loaderID == "" {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+				return
+			}
+		}
+		p.mu.Lock()
+		settled := p.networkIdle[loaderID]
+		p.mu.Unlock()
+		if settled {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+var netReasonRE = regexp.MustCompile(`ERR_[A-Z0-9_]+`)
+
+// safeNetReason extracts only a bounded Chromium network error token. Raw
+// CDP strings can carry page data, so unrecognized text is discarded.
+func safeNetReason(raw string) string {
+	match := netReasonRE.FindString(raw)
+	if match == "" || !utf8.ValidString(match) {
+		return ""
+	}
+	return "net::" + match
 }
 
 // waitReady polls document.readyState until the caller's context expires, so
@@ -422,3 +606,50 @@ func containsFold(haystack, needle string) bool {
 
 var _ = os.Getenv
 var _ = exec.Command
+
+// PressKey dispatches a real CDP keyboard event pair. It is used for keys
+// that depend on browser default actions (form submit, focus traversal).
+func (p *cdpPage) PressKey(ctx context.Context, key string) error {
+	codes := map[string]struct {
+		key  string
+		code string
+		vk   int
+		text string
+	}{
+		"Enter": {"Enter", "Enter", 13, "\r"}, "Tab": {"Tab", "Tab", 9, ""},
+		"Escape": {"Escape", "Escape", 27, ""}, "Backspace": {"Backspace", "Backspace", 8, ""},
+		"Delete": {"Delete", "Delete", 46, ""}, "Home": {"Home", "Home", 36, ""},
+		"End": {"End", "End", 35, ""}, "PageUp": {"PageUp", "PageUp", 33, ""},
+		"PageDown": {"PageDown", "PageDown", 34, ""},
+		"ArrowUp":  {"ArrowUp", "ArrowUp", 38, ""}, "ArrowDown": {"ArrowDown", "ArrowDown", 40, ""},
+		"ArrowLeft": {"ArrowLeft", "ArrowLeft", 37, ""}, "ArrowRight": {"ArrowRight", "ArrowRight", 39, ""},
+		" ": {" ", "Space", 32, " "}, "Space": {" ", "Space", 32, " "},
+	}
+	spec, ok := codes[key]
+	if !ok {
+		if len([]rune(key)) != 1 {
+			return errBadKey
+		}
+		r := []rune(key)[0]
+		spec = struct {
+			key  string
+			code string
+			vk   int
+			text string
+		}{string(r), "", int(r), string(r)}
+	}
+	down := map[string]interface{}{"type": "rawKeyDown", "key": spec.key, "windowsVirtualKeyCode": spec.vk}
+	if spec.code != "" {
+		down["code"] = spec.code
+	}
+	if _, err := p.conn.Call(ctx, "Input.dispatchKeyEvent", down); err != nil {
+		return err
+	}
+	if spec.text != "" {
+		if _, err := p.conn.Call(ctx, "Input.dispatchKeyEvent", map[string]interface{}{"type": "char", "key": spec.key, "text": spec.text}); err != nil {
+			return err
+		}
+	}
+	_, err := p.conn.Call(ctx, "Input.dispatchKeyEvent", map[string]interface{}{"type": "keyUp", "key": spec.key, "windowsVirtualKeyCode": spec.vk})
+	return err
+}

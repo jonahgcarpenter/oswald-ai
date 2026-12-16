@@ -81,3 +81,58 @@ func TestSweepStaleProfiles(t *testing.T) {
 		t.Fatalf("empty root sweep reaped %d", got)
 	}
 }
+
+func TestPersistentProfilePathsAndReleaseKeepDirectory(t *testing.T) {
+	root := t.TempDir()
+	dir := PersistentProfileDir(root)
+	if want := filepath.Join(root, "browser", "user-data"); dir != want {
+		t.Fatalf("persistent dir = %q, want %q", dir, want)
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "Cookies")
+	if err := os.WriteFile(marker, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ReleaseProcess(&LaunchedBrowser{Dir: dir, Persistent: true}, true)
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("persistent directory removed by ReleaseProcess")
+	}
+	ephemeral := filepath.Join(root, "cache", "browser", "profile-test")
+	if err := os.MkdirAll(ephemeral, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ReleaseProcess(&LaunchedBrowser{Dir: ephemeral}, true)
+	if _, err := os.Stat(ephemeral); !os.IsNotExist(err) {
+		t.Fatal("ephemeral directory survived ReleaseProcess")
+	}
+}
+
+func TestPrepareReplacementAndRestore(t *testing.T) {
+	root := t.TempDir()
+	active := PersistentProfileDir(root)
+	if err := os.MkdirAll(active, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(active, "old"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prev, err := PrepareReplacement(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prev == "" {
+		t.Fatal("expected previous profile path")
+	}
+	if _, err := os.Stat(filepath.Join(active, "old")); !os.IsNotExist(err) {
+		t.Fatal("old profile content survived swap")
+	}
+	if info, err := os.Stat(active); err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		t.Fatalf("fresh profile = %+v %v", info, err)
+	}
+	RestoreReplacement(root, prev)
+	if data, err := os.ReadFile(filepath.Join(active, "old")); err != nil || string(data) != "old" {
+		t.Fatalf("restored profile = %q %v", data, err)
+	}
+}

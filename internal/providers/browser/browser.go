@@ -28,6 +28,10 @@ type Options struct {
 	// RecordSessions is accepted for config compatibility; session recording
 	// has no model-visible control in v1 and is a no-op.
 	RecordSessions bool
+	// Ephemeral forces throwaway browser profiles under cache/browser.
+	// Zero value keeps the single persistent profile slot, matching the
+	// config default.
+	Ephemeral bool
 	// AllowPrivateURLs permits loopback/private/link-local destinations.
 	// Default false (fail closed).
 	AllowPrivateURLs bool

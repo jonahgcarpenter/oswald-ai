@@ -35,6 +35,8 @@ var (
 	errAuthRequired     = config.NewCodedError("tool_browser_auth", "browser tools require an authenticated request")
 	errMustBeBool       = config.NewCodedError("tool_browser_bool", "value must be a boolean")
 	errUnknownArg       = config.NewCodedError("tool_browser_argument", "unsupported browser argument")
+	errUnknownAction    = config.NewCodedError("tool_browser_action", "unsupported browser action")
+	errActionShape      = config.NewCodedError("tool_browser_action_shape", "action must be click, type, press, scroll, back, or dialog")
 	errNoTotpKey        = config.NewCodedError("tool_browser_totp", "no authenticator key saved for this login")
 	errOriginMoved      = config.NewCodedError("tool_browser_origin_moved", "page navigated away from the bound origin")
 	errAddressField     = config.NewCodedError("tool_browser_address_field", "address field is required")

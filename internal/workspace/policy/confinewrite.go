@@ -48,6 +48,17 @@ var devNullAliases = map[string]bool{
 // agent-owned scope, with the file-group denial as reason. shell selects
 // prose-blanked shell scanning (cd-aware) versus raw Python scanning with
 // write-call detection. Reads are never denied here.
+func resolveWriteSink(shape, base, home string) string {
+	if resolved := resolveWriteTarget(shape, base, home); resolved != "" {
+		return resolved
+	}
+	trimmed := strings.Trim(shape, "\"'();,")
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") || strings.ContainsAny(trimmed, "*?[]") {
+		return ""
+	}
+	return filepath.Join(base, trimmed)
+}
+
 func ScanConfinedWrite(command, workdir, root string, shell bool) (string, bool) {
 	text := command
 	if shell {
@@ -70,7 +81,7 @@ func ScanConfinedWrite(command, workdir, root string, shell bool) (string, bool)
 		}
 	}
 	check := func(shape, base string) (string, bool) {
-		resolved := resolveWriteTarget(shape, base, root)
+		resolved := resolveWriteSink(shape, base, root)
 		if resolved == "" {
 			return "", false
 		}
@@ -136,7 +147,8 @@ func ScanConfinedWrite(command, workdir, root string, shell bool) (string, bool)
 					continue
 				}
 				for _, base := range bases {
-					if resolved := resolveWriteTarget(operand, base, root); resolved != "" {
+					resolved := resolveWriteSink(operand, base, root)
+					if resolved != "" {
 						if reason, blocked := checkToken(resolved, root); blocked {
 							return reason, true
 						}

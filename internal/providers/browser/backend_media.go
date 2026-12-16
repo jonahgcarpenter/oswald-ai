@@ -212,6 +212,77 @@ func (b *LocalBackend) snapshotLocked(ctx context.Context, sess *browserSession,
 	return elements, rendered
 }
 
+// pageExcerpt returns a bounded, redacted visible-text excerpt for normal
+// navigation and compact snapshots. Full snapshots already carry the complete
+// page text.
+func (b *LocalBackend) pageExcerpt(ctx context.Context, pt pageTransport) string {
+	timeoutCtx, cancel := context.WithTimeout(ctx, b.opts.CommandTimeout)
+	defer cancel()
+	raw, err := pt.Evaluate(timeoutCtx, pageTextJS)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return ""
+	}
+	if unquoted, uerr := unquoteJSString(raw); uerr == nil {
+		raw = unquoted
+	}
+	text := strings.TrimSpace(safety.RedactSecrets(raw))
+	if text == "" {
+		return ""
+	}
+	lines := strings.Split(text, "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	text = strings.Join(kept, "\n")
+	const excerptCap = 1500
+	runes := []rune(text)
+	if len(runes) > excerptCap {
+		text = string(runes[:excerptCap]) + "…"
+	}
+	return text
+}
+
+// classifyChallenge reports a conservative bot-challenge classification from
+// title, visible text, and explicit challenge DOM markers. It returns empty
+// strings for ordinary pages.
+func (b *LocalBackend) classifyChallenge(ctx context.Context, pt pageTransport, title, text string) (status, reason string) {
+	if challengeReason := challengeMatch(title, text); challengeReason != "" {
+		return "bot_challenge", challengeReason
+	}
+	if pt == nil {
+		return "", ""
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	raw, err := pt.Evaluate(probeCtx, challengeMarkersJS)
+	if err != nil || strings.TrimSpace(raw) == "" {
+		return "", ""
+	}
+	if unquoted, uerr := unquoteJSString(raw); uerr == nil {
+		raw = unquoted
+	}
+	var markers []string
+	if json.Unmarshal([]byte(raw), &markers) != nil || len(markers) == 0 {
+		return "", ""
+	}
+	for _, m := range markers {
+		switch m {
+		case "turnstile":
+			return "bot_challenge", "turnstile"
+		case "anubis":
+			return "bot_challenge", "anubis"
+		default:
+			return "bot_challenge", "challenge_dom"
+		}
+	}
+	return "", ""
+}
+
 func sessURL(sess *browserSession) string {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()

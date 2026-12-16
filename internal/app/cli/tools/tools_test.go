@@ -93,6 +93,12 @@ func TestSetBrowserBoolValidation(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("bool set rejected: %s", stderr)
 	}
+	if code, _, _ := run(t, root, "set", "browser", "--persist-profile", "false"); code != 0 {
+		t.Fatal("persist-profile false rejected")
+	}
+	if code, _, _ := run(t, root, "set", "browser", "--persist-profile", "maybe"); code != exitUsage {
+		t.Fatalf("bad persist-profile bool = %d, want usage", code)
+	}
 }
 
 func TestUnsetRoundTrip(t *testing.T) {

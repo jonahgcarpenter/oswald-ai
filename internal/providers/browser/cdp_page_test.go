@@ -43,3 +43,22 @@ func TestDialogEventTracking(t *testing.T) {
 		t.Fatal("respond without open dialog succeeded")
 	}
 }
+
+func TestNavigationEventsRecordCommitAndNetworkIdle(t *testing.T) {
+	p := &cdpPage{}
+	p.loaderCommitted = map[string]bool{}
+	p.networkIdle = map[string]bool{}
+	p.handleEvent("Page.frameNavigated", json.RawMessage(`{"frame":{"loaderId":"L1","url":"https://example.com"}}`))
+	if !p.loaderCommitted["L1"] {
+		t.Fatal("main-frame navigation did not record loader commit")
+	}
+	p.handleEvent("Page.lifecycleEvent", json.RawMessage(`{"name":"networkIdle","loaderId":"L1"}`))
+	if !p.networkIdle["L1"] {
+		t.Fatal("networkIdle lifecycle not recorded")
+	}
+	// Child frame events must not mark the main document committed.
+	p.handleEvent("Page.frameNavigated", json.RawMessage(`{"frame":{"parentId":"main","loaderId":"L2"}}`))
+	if p.loaderCommitted["L2"] {
+		t.Fatal("child frame recorded as main navigation")
+	}
+}

@@ -14,7 +14,27 @@ func normalizeBrowserNavigateArgs(args map[string]interface{}) interface{} {
 }
 
 func normalizeBrowserSnapshotArgs(args map[string]interface{}) interface{} {
-	return map[string]interface{}{"full": args["full"]}
+	return map[string]interface{}{"full": args["full"], "images": args["images"], "include_console": args["include_console"]}
+}
+
+func normalizeBrowserActArgs(args map[string]interface{}) interface{} {
+	normalized := map[string]interface{}{"action": normalizedString(args, "action", true)}
+	for _, key := range []string{"ref", "key", "direction", "dialog_action", "dialog_id"} {
+		if value, ok := args[key].(string); ok {
+			normalized[key] = strings.Join(strings.Fields(value), " ")
+		}
+	}
+	for _, key := range []string{"text", "prompt_text"} {
+		if value, ok := args[key].(string); ok {
+			sum := sha256.Sum256([]byte(value))
+			normalized[key+"_hash"] = hex.EncodeToString(sum[:])
+		}
+	}
+	return normalized
+}
+
+func normalizeBrowserSessionArgs(args map[string]interface{}) interface{} {
+	return map[string]interface{}{"action": normalizedString(args, "action", true)}
 }
 
 func normalizeBrowserRefArgs(args map[string]interface{}) interface{} {

@@ -46,6 +46,10 @@ func wrapEnvelope(source string, data map[string]interface{}) (string, error) {
 // envelope, preserving navigation and marking truncation. Pending dialogs
 // ride along as a structured field so the model can answer them.
 func boundSnapshot(source string, snapshot string, elementCount int, path string, dialogs []providerbrowser.PendingDialog) (string, error) {
+	return boundSnapshotExtra(source, snapshot, elementCount, path, dialogs, nil)
+}
+
+func boundSnapshotExtra(source string, snapshot string, elementCount int, path string, dialogs []providerbrowser.PendingDialog, extra map[string]interface{}) (string, error) {
 	data := func(snap string, truncated bool) map[string]interface{} {
 		d := map[string]interface{}{"snapshot": snap, "element_count": elementCount}
 		if truncated {
@@ -56,6 +60,9 @@ func boundSnapshot(source string, snapshot string, elementCount int, path string
 		}
 		if len(dialogs) > 0 {
 			d["pending_dialogs"] = dialogs
+		}
+		for k, v := range extra {
+			d[k] = v
 		}
 		return d
 	}

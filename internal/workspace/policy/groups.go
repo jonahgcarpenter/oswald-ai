@@ -94,7 +94,7 @@ func DenyMessage(rel string, group Group, write bool) string {
 func Classify(abs, root string) Group {
 	abs = filepath.Clean(abs)
 	root = filepath.Clean(root)
-	if isProtectedName(abs) || isOperatorConfig(abs, root) {
+	if isProtectedName(abs) || isOperatorConfig(abs, root) || isBrowserStatePath(abs, root) {
 		return GroupProtected
 	}
 	cross := !underPath(abs, root)
@@ -160,6 +160,38 @@ func Classify(abs, root string) Group {
 
 func underPath(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+// isBrowserStatePath seals Oswald-owned browser profile slots at any
+// profile depth. Cookie/session/login state is credential-equivalent and the
+// browser backend is its only reader; ordinary file/shell tools never touch
+// it, including across profiles. Snapshot spills under cache/browser remain
+// system-managed because their next component is scratch-* rather than the
+// protected profile slot names.
+func isBrowserStatePath(abs, root string) bool {
+	abs = filepath.Clean(abs)
+	root = filepath.Clean(root)
+	if underPath(abs, filepath.Join(root, "browser")) {
+		return true
+	}
+	parts := strings.Split(filepath.ToSlash(abs), "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] == "profiles" && parts[i+2] == "browser" {
+			return true
+		}
+	}
+	// Also match the nested slot names for callers that classify a path to
+	// another profile root outside the current workspace's parent layout.
+	for i := 0; i+1 < len(parts); i++ {
+		if parts[i] != "browser" {
+			continue
+		}
+		next := parts[i+1]
+		if next == "user-data" || next == "profile.lock" || strings.HasPrefix(next, "staging-") || strings.HasPrefix(next, "previous-") {
+			return true
+		}
+	}
+	return false
 }
 
 func isStateDBBase(base string) bool {

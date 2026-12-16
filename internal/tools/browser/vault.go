@@ -48,7 +48,7 @@ func VaultDefinitions() []llm.ToolDefinition {
 func VaultListDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        VaultListName,
-		Description: "ALWAYS call this first when a page asks for a password. Lists saved logins as handles with the identifiers you type yourself via browser_type. Passwords are never returned. A login fills only on the exact origin it was saved for.",
+		Description: "ALWAYS call this first when a page asks for a password. Lists saved logins as handles with the identifiers you type yourself via browser_act. Passwords are never returned. A login fills only on the exact origin it was saved for.",
 		Parameters: llm.ToolParameters{
 			Type:                 "object",
 			Properties:           map[string]llm.ToolParameterProperty{},
@@ -62,7 +62,7 @@ func VaultListDefinition() llm.ToolDefinition {
 func VaultFillDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        VaultFillName,
-		Description: "Fill the CURRENT browser page from a vault handle (see browser_vault_list): the password for a login, or address fields for an address item. Card items are never filled. Secrets are resolved locally and injected into the page; they never enter the conversation. Refused unless the page origin exactly matches the item's bound origin. For logins, type the identifier yourself with browser_type first, then submit. Requires browser_navigate first.",
+		Description: "Fill the CURRENT browser page from a vault handle (see browser_vault_list): the password for a login, or address fields for an address item. Card items are never filled. Secrets are resolved locally and injected into the page; they never enter the conversation. Refused unless the page origin exactly matches the item's bound origin. For logins, type the identifier yourself with browser_act action=type first, then submit. Requires browser_navigate first.",
 		Parameters: llm.ToolParameters{
 			Type: "object",
 			Properties: map[string]llm.ToolParameterProperty{
@@ -333,7 +333,7 @@ func vaultFillLogin(deps Deps, ctx context.Context, profile, pageOrigin string, 
 	}
 	content, err := wrapEnvelope(VaultFillName, map[string]interface{}{
 		"filled_fields": 1, "kind": meta.Kind, "origin": pageOrigin,
-		"next": "Type the identifier into the username field with browser_type if the form has one, then submit. If the site then asks for a verification code, call browser_vault_enter_code with this handle.",
+		"next": "Type the identifier into the username field with browser_act action=type if the form has one, then submit. If the site then asks for a verification code, call browser_vault_enter_code with this handle.",
 	})
 	if err != nil {
 		return fail(err)
