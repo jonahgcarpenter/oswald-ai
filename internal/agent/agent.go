@@ -1707,7 +1707,7 @@ finalize:
 	// caches and workspace files, attach what resolves,
 	// and persist the stripped text so tokens never re-fire. Generated images
 	// have no automatic delivery; they attach only through ATTACHMENT tokens.
-	if strings.Contains(finalContent, "ATTACHMENT:") {
+	if hasAttachmentToken(finalContent) {
 		stripped, newAttachments := a.resolveResponseAttachments(ctx, reqLog, gateway, senderID, finalContent, outputAttachments)
 		finalContent = stripped
 		outputAttachments = append(outputAttachments, newAttachments...)
