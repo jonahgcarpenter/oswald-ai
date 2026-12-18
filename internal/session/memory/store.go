@@ -16,11 +16,45 @@ import (
 // ProfileStore owns one manually provisioned profile's approved state.db. It
 // never resolves accounts or creates profiles, and cannot serve another owner.
 type ProfileStore struct {
-	db      *database.DB
-	profile string
-	log     *config.Logger
-	now     func() time.Time
-	cache   *imagecache.Cache
+	db                *database.DB
+	profile           string
+	log               *config.Logger
+	now               func() time.Time
+	cache             *imagecache.Cache
+	sessionInactivity time.Duration
+	sessionPruneAfter time.Duration
+}
+
+// SetSessionRetention configures the effective session inactivity window and
+// ended-session prune age. Non-positive values keep the existing fallback
+// behavior (origin_json TTL for inactivity, configured default for prune).
+func (s *ProfileStore) SetSessionRetention(inactivity, pruneAfter time.Duration) {
+	if s == nil {
+		return
+	}
+	if inactivity > 0 {
+		s.sessionInactivity = inactivity
+	}
+	if pruneAfter > 0 {
+		s.sessionPruneAfter = pruneAfter
+	}
+}
+
+func (s *ProfileStore) effectiveSessionInactivity(passed time.Duration) time.Duration {
+	if s != nil && s.sessionInactivity > 0 {
+		return s.sessionInactivity
+	}
+	if passed > 0 {
+		return passed
+	}
+	return config.DefaultSessionInactivity
+}
+
+func (s *ProfileStore) effectiveSessionPruneAfter() time.Duration {
+	if s != nil && s.sessionPruneAfter > 0 {
+		return s.sessionPruneAfter
+	}
+	return config.DefaultSessionPruneAfter
 }
 
 type profileSessionOrigin struct {

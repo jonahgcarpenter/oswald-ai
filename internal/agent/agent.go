@@ -31,7 +31,7 @@ import (
 
 const (
 	sessionHistoryCandidateLimit  = 1000
-	sessionTurnTTL                = 24 * time.Hour
+	sessionTurnTTL                = config.DefaultSessionInactivity
 	emptyResponseRetryPrompt      = "Your previous completion contained no visible response. Review the question and continue where you left off."
 	emptyResponseFallback         = "I blanked on the actual answer. Try again and I'll take another shot."
 	commentaryResponseRetryPrompt = "Your previous message was only a commentary update without a final answer or tool call. Continue now: call the needed tool, or give the complete final answer to the user."

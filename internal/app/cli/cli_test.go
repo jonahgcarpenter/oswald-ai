@@ -28,6 +28,7 @@ func TestRunUsageAndDispatch(t *testing.T) {
 		{"platforms without subcommand", []string{"platforms"}, exitUsage},
 		{"retired gateway spelling", []string{"gateway", "discord", "enable"}, exitUsage},
 		{"runtime without subcommand", []string{"runtime"}, exitUsage},
+		{"retention without subcommand", []string{"retention"}, exitUsage},
 		{"tools without subcommand", []string{"tools"}, exitUsage},
 		{"skills without subcommand", []string{"skills"}, exitUsage},
 		{"unknown skills command", []string{"skills", "frobnicate"}, exitUsage},

@@ -22,8 +22,14 @@ keeps finding them.
 
 `/new` is bookkeeping, not deletion: it ends the open session and bumps the generation high-water
 mark in `conversation_generations`. Transcripts, summaries, locks, and receipts stay stored and
-searchable until TTL expiry sweeps them (24h inactivity, ≤100 sessions and ≤100 timed-out
-exchanges per maintenance pass, 15-minute pending timeout, passive WAL checkpoint).
+searchable until the session is pruned. Maintenance has two bounded phases per pass (≤100 sessions
+each plus ≤100 timed-out exchanges, 15-minute pending timeout, passive WAL checkpoint):
+`session_retention.inactivity` (default 12h, sliding activity window) marks an open session ended
+without deleting its transcript; then any ended session (`expired` or `/new`) older than
+`session_retention.prune` (default 14d) measured from `ended_at` is deleted together with all of its
+messages, per-session `state_meta`, and compression locks. Child sessions are reparented to the
+deleted session's parent before deletion; `session_model_usage` cascades and conversation-keyed
+model pins remain. Active sessions are never pruned.
 
 ## Persisted shapes
 
@@ -37,7 +43,9 @@ exchanges per maintenance pass, 15-minute pending timeout, passive WAL checkpoin
 - `oswald:v1:session_model:<source>:<session_key>` (≤1 KiB): version-1 JSON `{provider, model}`.
   Conversation-keyed so it survives `/new`; runtime-owned, never swept (deliberately absent from
   the `SweepProfile` prefix list), and changed only by setting another model.
-- `sessions.origin_json` (≤8 KiB): `{version:1, generation, ttl, platform/chat/user/profile}`.
+- `sessions.origin_json` (≤8 KiB): `{version:1, generation, ttl_seconds, platform/chat/user/profile}`;
+  `ttl_seconds` records the session inactivity window at creation, while configured
+  `session_retention.inactivity` is authoritative for open sessions at sweep/resolve time.
 - Usage: `session_model_usage` is the per-session/per-model/provider/task ledger with canonical
   non-overlapping cost buckets (`input_tokens` uncached, `output_tokens`, `cache_read_tokens`,
   `cache_write_tokens`, informational `reasoning_tokens`) plus `usage_reported_calls` /

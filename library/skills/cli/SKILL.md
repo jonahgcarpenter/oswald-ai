@@ -50,6 +50,7 @@ are denied — report that instead of retrying.
 | `plugins` | per-profile plugin installs | `references/plugins.md` |
 | `skills` | per-profile skill installs | `references/skills.md` |
 | `runtime` | log level and runtime config | `references/runtime.md` |
+| `retention` | session inactivity and prune retention | `references/retention.md` |
 | `config` | read-only inspection | `references/config.md` |
 | `env` | private profile environment | `references/env.md` |
 
@@ -67,10 +68,10 @@ without touching scope.
   values.
 - **Live vs restart.** Hot classes apply live with no restart: `runtime` log
   level, gateway admission policy, `model` defaults, `providers` transports,
-  and `channel_overrides`. Everything else — context windows, profile
-  additions/removals, listeners, MCP sessions, plugins, tool backends, and
-  the remaining sections — prints `restart required - run 'oswald restart'
-  to apply` and takes effect after the reboot.
+  and `channel_overrides`. Everything else — context windows, session
+  retention, profile additions/removals, listeners, MCP sessions, plugins,
+  tool backends, and the remaining sections — prints `restart required - run
+  'oswald restart' to apply` and takes effect after the reboot.
 - **Exit codes.** `0` ok, `1` config/runtime error, `2` usage. Usage errors
   print the leaf usage to stderr.
 - **Set/unset discipline.** `set`/`edit` take exactly one field per

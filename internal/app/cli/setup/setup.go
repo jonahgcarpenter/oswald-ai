@@ -221,6 +221,11 @@ api:
   key: ${OPENAI_API_KEY:-}
 runtime:
   log_level: info
+session_retention:
+  # Sliding inactivity window before a session ends; 12h default.
+  inactivity: 12h
+  # Ended sessions and their messages are deleted after this period; 14d default.
+  prune: 14d
 gateway:
   multiplex_profiles: true
   profile_routes: []

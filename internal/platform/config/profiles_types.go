@@ -146,6 +146,11 @@ type apiYAML struct {
 	Key *string `yaml:"key"`
 }
 
+type sessionRetentionYAML struct {
+	Inactivity *string `yaml:"inactivity"`
+	Prune      *string `yaml:"prune"`
+}
+
 type documentYAML struct {
 	Providers map[string]providerYAML `yaml:"providers"`
 	Model     modelYAML               `yaml:"model"`
@@ -159,9 +164,10 @@ type documentYAML struct {
 	Runtime   *struct {
 		LogLevel string `yaml:"log_level"`
 	} `yaml:"runtime"`
-	MCPServers map[string]mcpServerYAML `yaml:"mcp_servers"`
-	Plugins    *pluginsYAML             `yaml:"plugins"`
-	Delegation *delegationYAML          `yaml:"delegation"`
+	SessionRetention sessionRetentionYAML     `yaml:"session_retention"`
+	MCPServers       map[string]mcpServerYAML `yaml:"mcp_servers"`
+	Plugins          *pluginsYAML             `yaml:"plugins"`
+	Delegation       *delegationYAML          `yaml:"delegation"`
 }
 
 type mcpToolsYAML struct {

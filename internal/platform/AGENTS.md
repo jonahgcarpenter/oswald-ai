@@ -55,8 +55,10 @@ databases with an older stored version run the ordered embedded SQL migration ch
 and re-verify the resulting schema; newer, drifted, or foreign-key-violating databases fail closed
 with the original database left unchanged. DSN pins foreign keys, secure delete, WAL with synchronous
 NORMAL, a 5s busy timeout, immediate transactions, and a 1,000-page checkpoint; one connection max.
-Maintenance runs immediately then hourly: at most 100 expired sessions and 100 timed-out pending
-exchanges per transaction, 24h inactivity, 15-minute pending timeout, passive WAL checkpoint.
+Maintenance runs immediately then hourly: at most 100 expired sessions, 100 ended sessions pruned
+with all messages/metadata, and 100 timed-out pending exchanges per transaction; configurable
+`session_retention.inactivity` (12h default sliding window) and `session_retention.prune` (14d
+default from `ended_at`), 15-minute pending timeout, passive WAL checkpoint.
 
 ## Routing and identity (`profiles/`, `identity/`, `approvals/`)
 

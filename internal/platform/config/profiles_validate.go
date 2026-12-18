@@ -561,6 +561,9 @@ func applyDocument(cfg *Config, doc documentYAML, providers map[string]providerY
 		}
 		cfg.OpenAIAPIKey = key
 	}
+	if err := applySessionRetention(cfg, doc.SessionRetention); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -615,7 +618,7 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &Config{ProfileRoot: root, ProfileName: "default", Profiles: map[string]*Config{}, LogLevel: LevelInfo, ComfyUIGenerationTimeout: 2 * time.Minute, BrowserCommandTimeout: 30 * time.Second, BrowserPersistProfile: true, BrowserSnapshotThreshold: 15000, BrowserInactivityTimeout: 2 * time.Minute, DiscordGroupRequireMention: true, BlueBubblesGroupRequireMention: true}
+	cfg := &Config{ProfileRoot: root, ProfileName: "default", Profiles: map[string]*Config{}, LogLevel: LevelInfo, ComfyUIGenerationTimeout: 2 * time.Minute, BrowserCommandTimeout: 30 * time.Second, BrowserPersistProfile: true, BrowserSnapshotThreshold: 15000, BrowserInactivityTimeout: 2 * time.Minute, DiscordGroupRequireMention: true, BlueBubblesGroupRequireMention: true, SessionInactivity: DefaultSessionInactivity, SessionPruneAfter: DefaultSessionPruneAfter}
 	providers := map[string]providerYAML{}
 	selected := ""
 	if err := applyDocument(cfg, doc, providers, &selected); err != nil {
