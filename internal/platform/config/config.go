@@ -29,14 +29,20 @@ type Config struct {
 	OpenAIListenPort               string
 	// OpenAIAPIKey is the per-profile bearer credential for the OpenAI gateway.
 	// Empty means the profile has no API access. It must never be logged.
-	OpenAIAPIKey             string
-	LLMGatewayURL            string
-	LLMGatewayModel          string
-	LLMGatewayProvider       string
-	LLMGatewayAPIKey         string
-	LLMGatewayAuthKind       string
-	LLMGatewayVirtualKey     string
-	ModelContextWindow       int
+	OpenAIAPIKey         string
+	LLMGatewayURL        string
+	LLMGatewayModel      string
+	LLMGatewayProvider   string
+	LLMGatewayAPIKey     string
+	LLMGatewayAuthKind   string
+	LLMGatewayVirtualKey string
+	ModelContextWindow   int
+	// SessionInactivity is the sliding inactivity window after which an open
+	// session ends without deleting its transcript.
+	SessionInactivity time.Duration
+	// SessionPruneAfter is the age measured from sessions.ended_at at which
+	// the session and all of its messages are deleted.
+	SessionPruneAfter        time.Duration
 	BraveAPIKey              string
 	SearxngURL               string
 	ComfyUIURL               string
@@ -106,9 +112,16 @@ type RetentionPolicy struct {
 	BatchSize              int
 }
 
-// DefaultRetentionPolicy returns fixed retention and maintenance bounds.
+// Session retention defaults. Inactivity is a sliding window; prune is measured
+// from a session's ended_at and deletes the session with all of its messages.
+const (
+	DefaultSessionInactivity = 12 * time.Hour
+	DefaultSessionPruneAfter = 14 * 24 * time.Hour
+)
+
+// DefaultRetentionPolicy returns default retention and fixed maintenance bounds.
 func DefaultRetentionPolicy() RetentionPolicy {
-	return RetentionPolicy{SessionInactivity: 24 * time.Hour, PendingDeliveryTimeout: 15 * time.Minute, MaintenanceInterval: time.Hour, BatchSize: 100}
+	return RetentionPolicy{SessionInactivity: DefaultSessionInactivity, PendingDeliveryTimeout: 15 * time.Minute, MaintenanceInterval: time.Hour, BatchSize: 100}
 }
 
 // OswaldHomeDir is the home directory holding global configuration and the

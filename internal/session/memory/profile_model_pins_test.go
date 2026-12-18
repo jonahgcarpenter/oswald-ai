@@ -213,6 +213,17 @@ func TestSessionModelPinSurvivesNewSessionAndSweep(t *testing.T) {
 	if provider, model, found, err := s.SessionModel(ctx, "alice", key); err != nil || !found || provider != "openrouter" || model != "example/model-v1" {
 		t.Fatalf("pin lost after sweep: %q %q found=%v err=%v", provider, model, found, err)
 	}
+	// Session retention eventually deletes every ended session row, never the pin.
+	now = now.Add(15 * 24 * time.Hour)
+	if err := s.SweepProfile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("sessions not pruned: count=%d err=%v", sessions, err)
+	}
+	if provider, model, found, err := s.SessionModel(ctx, "alice", key); err != nil || !found || provider != "openrouter" || model != "example/model-v1" {
+		t.Fatalf("pin lost after prune: %q %q found=%v err=%v", provider, model, found, err)
+	}
 	// The pin is state_meta, so it also survives a store restart.
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

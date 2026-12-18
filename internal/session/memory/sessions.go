@@ -18,14 +18,19 @@ func (s *ProfileStore) activeSession(ctx context.Context, tx *sql.Tx, owner, key
 	if err != nil || generation <= 0 {
 		return "", errSessionScope
 	}
+	now := float64(s.now().UnixNano()) / 1e9
+	configured := 0.0
+	if s.sessionInactivity > 0 {
+		configured = s.sessionInactivity.Seconds()
+	}
 	var id string
 	err = tx.QueryRowContext(ctx, `SELECT s.id FROM sessions s JOIN conversation_generations g
  ON g.source=s.source AND g.session_key=s.session_key
  WHERE s.profile_name=? AND s.source=? AND s.session_key=? AND s.ended_at IS NULL
  AND g.generation=? AND json_extract(s.origin_json,'$.version')=1
  AND json_extract(s.origin_json,'$.generation')=g.generation
- AND s.last_activity_at+json_extract(s.origin_json,'$.ttl_seconds')>?
- ORDER BY s.started_at DESC LIMIT 1`, owner, source, key, generation, float64(s.now().UnixNano())/1e9).Scan(&id)
+ AND s.last_activity_at+CASE WHEN ?>0 THEN ? ELSE json_extract(s.origin_json,'$.ttl_seconds') END>?
+ ORDER BY s.started_at DESC LIMIT 1`, owner, source, key, generation, configured, configured, now).Scan(&id)
 	return id, err
 }
 
@@ -37,9 +42,7 @@ func (s *ProfileStore) ResolveSessionContext(ctx context.Context, owner, key str
 	if err != nil {
 		return result, err
 	}
-	if ttl <= 0 {
-		ttl = 24 * time.Hour
-	}
+	ttl = s.effectiveSessionInactivity(ttl)
 	now := float64(s.now().UnixNano()) / 1e9
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {

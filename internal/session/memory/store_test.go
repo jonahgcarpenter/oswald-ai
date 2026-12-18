@@ -577,7 +577,7 @@ func TestProfileStoreOperationsEmitSafeDebugMeasurements(t *testing.T) {
 	}
 }
 
-func TestNewSessionEndedConversationSurvivesSweepUntilTTL(t *testing.T) {
+func TestNewSessionEndedConversationSurvivesSweepUntilPrune(t *testing.T) {
 	s, _ := newProfileStateFixture(t)
 	ctx := context.Background()
 	key := "discord:dm:123"
@@ -590,21 +590,32 @@ func TestNewSessionEndedConversationSurvivesSweepUntilTTL(t *testing.T) {
 	if err := s.NewSessionContext(ctx, "alice", key); err != nil {
 		t.Fatal(err)
 	}
-	// A sweep before the TTL lapses must not delete the ended session.
+	// A sweep before session retention lapses must not delete the ended session.
 	if err := s.SweepProfile(ctx); err != nil {
 		t.Fatal(err)
 	}
 	var count int
 	if err := s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages`).Scan(&count); err != nil || count != 2 {
-		t.Fatalf("new-session transcript swept before TTL: count=%d err=%v", count, err)
+		t.Fatalf("new-session transcript swept before prune: count=%d err=%v", count, err)
 	}
-	// After the TTL lapses, ordinary expiry removes it.
+	// Session inactivity still uses its own window; /new ended the session now,
+	// so its transcript stays until the default 14-day prune window lapses.
 	now = now.Add(2 * time.Hour)
 	if err := s.SweepProfile(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("new-session transcript swept before session retention: count=%d err=%v", count, err)
+	}
+	now = now.Add(14 * 24 * time.Hour)
+	if err := s.SweepProfile(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM messages`).Scan(&count); err != nil || count != 0 {
-		t.Fatalf("expired transcript not swept: count=%d err=%v", count, err)
+		t.Fatalf("pruned session messages remain: count=%d err=%v", count, err)
+	}
+	if err := s.db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("pruned session row remains: count=%d err=%v", count, err)
 	}
 }
 

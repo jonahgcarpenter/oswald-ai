@@ -7,6 +7,7 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	"github.com/jonahgcarpenter/oswald-ai/internal/session/compaction"
 	tokenbudget "github.com/jonahgcarpenter/oswald-ai/internal/session/compaction/budget"
@@ -65,7 +66,7 @@ func (h *handler) Execute(ctx context.Context, req commands.Request) (commands.R
 	if h.store == nil || h.summarizer == nil {
 		return commands.Result{}, errNotConfigured
 	}
-	session, err := h.store.ResolveSessionContext(ctx, req.Principal.CanonicalUserID, req.SessionKey, 24*time.Hour)
+	session, err := h.store.ResolveSessionContext(ctx, req.Principal.CanonicalUserID, req.SessionKey, config.DefaultSessionInactivity)
 	if err != nil {
 		return commands.Result{}, err
 	}

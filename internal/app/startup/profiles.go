@@ -329,6 +329,7 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 			return &Error{Event: "app.profile_storage.init_failed", Message: "failed to open profile state", Cause: err}
 		}
 		stores[name] = store
+		store.SetSessionRetention(profile.SessionInactivity, profile.SessionPruneAfter)
 		maintenanceStops = append(maintenanceStops, store.StartMaintenance())
 		fileStore := files.NewProfileStore(profile.ProfileRoot, name)
 		cache := imagecache.NewProfileCache(profile.ProfileRoot, name)

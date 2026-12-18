@@ -9,9 +9,10 @@ import "reflect"
 // selected transport), model (the default model plus named-profile routing
 // overrides: model, provider, URL, or key), and channel_overrides (the global
 // platform channel routing map plus per-profile overlays). Every other class
-// forces a restart: model_window (context windows), profiles (any other
-// named-profile change, including profiles added to or removed from the map),
-// and api, gateway, platforms, tools, mcp_servers, plugins, and delegation.
+// forces a restart: model_window (context windows), session_retention (session
+// inactivity and prune windows), profiles (any other named-profile change,
+// including profiles added to or removed from the map), and api, gateway,
+// platforms, tools, mcp_servers, plugins, and delegation.
 func ClassifyReload(old, next *Config) (bool, []string) {
 	if old == nil || next == nil {
 		return false, []string{"unavailable"}
@@ -31,9 +32,10 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 		reflect.DeepEqual(old.LLMGatewayAPIKey, next.LLMGatewayAPIKey) &&
 		old.LLMGatewayProvider == next.LLMGatewayProvider &&
 		reflect.DeepEqual(old.ProviderEndpoints, next.ProviderEndpoints))
-	routingChanged, windowChanged, overridesChanged, otherChanged := profileRoutingDiff(old.Profiles, next.Profiles)
+	routingChanged, windowChanged, retentionChanged, overridesChanged, otherChanged := profileRoutingDiff(old.Profiles, next.Profiles)
 	add("model", old.LLMGatewayModel == next.LLMGatewayModel && !routingChanged)
 	add("model_window", old.ModelContextWindow == next.ModelContextWindow && !windowChanged)
+	add("session_retention", old.SessionInactivity == next.SessionInactivity && old.SessionPruneAfter == next.SessionPruneAfter && !retentionChanged)
 	add("api", old.OpenAIAPIKey == next.OpenAIAPIKey && old.OpenAIListenHost == next.OpenAIListenHost && old.OpenAIListenPort == next.OpenAIListenPort)
 	add("gateway", reflect.DeepEqual(old.ProfileRoutes, next.ProfileRoutes))
 	add("platforms", old.DiscordToken == next.DiscordToken &&
@@ -75,10 +77,10 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 // profileRoutingDiff reports how named-profile configs differ. A profile
 // absent from either map counts as an other change: a new profile has no
 // running router to hot-apply to, so additions and removals never classify
-// hot. Routing fields bill to model, context windows to model_window,
-// per-profile channel overrides to channel_overrides, and any remaining field
-// to profiles.
-func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowChanged, overridesChanged, otherChanged bool) {
+// hot. Routing fields bill to model, context windows to model_window, session
+// retention to session_retention, per-profile channel overrides to
+// channel_overrides, and any remaining field to profiles.
+func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowChanged, retentionChanged, overridesChanged, otherChanged bool) {
 	for name, oldProfile := range old {
 		nextProfile, ok := next[name]
 		if !ok || oldProfile == nil || nextProfile == nil {
@@ -97,6 +99,9 @@ func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowCha
 		if oldProfile.ModelContextWindow != nextProfile.ModelContextWindow {
 			windowChanged = true
 		}
+		if oldProfile.SessionInactivity != nextProfile.SessionInactivity || oldProfile.SessionPruneAfter != nextProfile.SessionPruneAfter {
+			retentionChanged = true
+		}
 		if !reflect.DeepEqual(oldProfile.ChannelOverrides, nextProfile.ChannelOverrides) {
 			overridesChanged = true
 		}
@@ -109,7 +114,7 @@ func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowCha
 			otherChanged = true
 		}
 	}
-	return routingChanged, windowChanged, overridesChanged, otherChanged
+	return routingChanged, windowChanged, retentionChanged, overridesChanged, otherChanged
 }
 
 // withoutModelRouting copies cfg with the hot-applied routing and window
@@ -127,6 +132,8 @@ func withoutModelRouting(cfg *Config) *Config {
 	snapshot.LLMGatewayVirtualKey = ""
 	snapshot.ProviderEndpoints = nil
 	snapshot.ModelContextWindow = 0
+	snapshot.SessionInactivity = 0
+	snapshot.SessionPruneAfter = 0
 	snapshot.ChannelOverrides = nil
 	return &snapshot
 }
