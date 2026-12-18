@@ -606,10 +606,10 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 		Stream: true,
 	}
 
-	// Track accumulated thinking and content across all iterations.
-	// The model may emit thinking tokens in any iteration; content tokens only
-	// appear in the final response turn (when no tool calls are made).
-	var accumulatedThinking strings.Builder
+	// Track content for the response and thinking for the current iteration.
+	// Each iteration's reasoning belongs to its own tool-call batch; only the
+	// final iteration's reasoning is stored on the final assistant row.
+	var iterationThinking strings.Builder
 	var accumulatedContent strings.Builder
 
 	// toolAnnotations collects brief notes about tools used this request.
@@ -635,7 +635,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	if streamCallback != nil {
 		chatCallback = func(chunk llm.ChatMessage) {
 			if chunk.Thinking != "" {
-				accumulatedThinking.WriteString(chunk.Thinking)
+				iterationThinking.WriteString(chunk.Thinking)
 				streamCallback(StreamChunk{Type: ChunkThinking, Text: chunk.Thinking})
 			}
 			if chunk.Content != "" {
@@ -645,6 +645,19 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				streamCallback(StreamChunk{Type: ChunkContent, Text: chunk.Content})
 			}
 		}
+	}
+
+	captureIterationThinking := func(resp *llm.ChatResponse) string {
+		reasoning := ""
+		if resp != nil {
+			reasoning = resp.Message.Thinking
+		}
+		if strings.TrimSpace(reasoning) == "" {
+			reasoning = iterationThinking.String()
+		}
+		iterationThinking.Reset()
+		iterationThinking.WriteString(reasoning)
+		return reasoning
 	}
 
 	// refreshPrompt re-reads operator-managed prompt sources before every
@@ -753,7 +766,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 		}
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
 		defer cancel()
-		finalThinking := accumulatedThinking.String()
+		finalThinking := iterationThinking.String()
 		storedReplay := memory.SessionTurn{UserText: userMemoryContent, AssistantText: interruptedByUserFallback, ToolNames: uniqueToolNames(toolAnnotations), ToolHistory: toolHistory}
 		completedPressure := tokenbudget.EstimateCompletedRequest(promptContext.EstimatedBefore, storedReplay.UserText, memory.SessionTurnMessages(storedReplay))
 		for i := range generatedImages {
@@ -806,9 +819,10 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	// The loop exits when the model stops issuing tool calls, the request context
 	// expires, or request-local tool governance exhausts a safety budget.
 	for iteration := 1; ; iteration++ {
-		// Reset the content accumulator each iteration — we only keep the final
-		// response turn's content. Thinking is accumulated across all iterations.
+		// Reset per-iteration accumulators: content is retained only from the
+		// final response turn, and reasoning belongs to the current iteration.
 		accumulatedContent.Reset()
+		iterationThinking.Reset()
 		// Synthetic fallback responses are built locally, never submitted to a
 		// provider, and must not count as model calls in the usage ledger.
 		respSynthetic := false
@@ -1041,6 +1055,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 
 		normalizeToolCallIDs(&resp.Message, iteration)
 		lastResp = resp
+		iterationReasoning := captureIterationThinking(resp)
 		if !respSynthetic {
 			a.recordChatUsage(ctx, reqLog, senderID, sessionKey, sessionGeneration, resp, target.Model, target.Provider, target.BillingBaseURL)
 		}
@@ -1095,8 +1110,8 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			if strings.TrimSpace(partialContent) != "" {
 				lengthPrefix.WriteString(partialContent)
 			}
-			if strings.TrimSpace(resp.Message.Thinking) != "" {
-				lengthPrefixThinking.WriteString(resp.Message.Thinking)
+			if strings.TrimSpace(iterationReasoning) != "" {
+				lengthPrefixThinking.WriteString(iterationReasoning)
 			}
 			// Preserve the partial for model context: the continuation
 			// resumes where the truncation cut off.
@@ -1229,10 +1244,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				}
 			}
 			if len(clientCalls) > 0 {
-				finalThinking := accumulatedThinking.String()
-				if finalThinking == "" {
-					finalThinking = resp.Message.Thinking
-				}
+				finalThinking := iterationReasoning
 				finalContent := accumulatedContent.String()
 				if finalContent == "" {
 					finalContent = resp.Message.Content
@@ -1254,7 +1266,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 		// Execute each tool call and inject the results as tool response messages.
 		// NOTE: Most models only emit one tool call at a time, but we handle
 		// multiple to be safe.
-		historyBatch := memory.ToolHistoryBatch{AssistantContent: resp.Message.Content}
+		historyBatch := memory.ToolHistoryBatch{AssistantContent: resp.Message.Content, AssistantReasoning: iterationReasoning}
 		for _, tc := range resp.Message.ToolCalls {
 			toolName := tc.Function.Name
 			toolCallID := tc.ID
@@ -1569,6 +1581,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 
 	if toolGovernanceStopReason != "" {
 		accumulatedContent.Reset()
+		iterationThinking.Reset()
 		// The model cannot see the removed tool catalog, so say plainly
 		// why no further calls are available and a final answer is due:
 		// the safety valve for count exhaustion, the stuck notice for
@@ -1603,6 +1616,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				messages = append(messages, llm.ChatMessage{Role: "user", Content: emptyResponseRetryPrompt})
 				finalReq.Messages = messages
 				accumulatedContent.Reset()
+				iterationThinking.Reset()
 				reqLog.Warn("agent.response.empty_retry", "tools-disabled completion was empty; retrying",
 					config.F("thinking_chars", len(resp.Message.Thinking)),
 					config.F("retry_attempt", emptyTotal),
@@ -1645,6 +1659,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 		}
 
 		lastResp = resp
+		captureIterationThinking(resp)
 		reqLog.Debug("agent.loop.complete", "completed agent loop after disabling tools",
 			config.F("iteration_count", modelIterations),
 			config.F("reason_code", toolGovernanceStopReason),
@@ -1674,10 +1689,7 @@ finalize:
 		}
 	}
 
-	finalThinking := accumulatedThinking.String()
-	if finalThinking == "" && lastResp != nil {
-		finalThinking = lastResp.Message.Thinking
-	}
+	finalThinking := iterationThinking.String()
 	if lengthPrefixThinking.Len() > 0 && !strings.Contains(finalThinking, lengthPrefixThinking.String()) {
 		finalThinking = lengthPrefixThinking.String() + finalThinking
 	}

@@ -438,6 +438,86 @@ func TestAppendPersistsToolTranscriptRows(t *testing.T) {
 	}
 }
 
+func TestAppendPersistsPerIterationToolReasoning(t *testing.T) {
+	s, _ := newProfileStateFixture(t)
+	ctx := context.Background()
+	key := "discord:dm:123"
+	if _, err := s.ResolveSessionContext(ctx, "alice", key, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	history := ToolHistory{Version: ToolHistoryVersion, Batches: []ToolHistoryBatch{
+		{
+			AssistantContent:   "first step",
+			AssistantReasoning: "first iteration reasoning",
+			Calls: []ToolHistoryCall{
+				{Name: "web_search", ProviderCallID: "call_1", Arguments: map[string]interface{}{"query": "one"}, Result: "result one", Status: "succeeded", ExecutedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+				{Name: "memory", ProviderCallID: "call_2", Arguments: map[string]interface{}{"op": "two"}, Result: "result two", Status: "succeeded", ExecutedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			},
+		},
+		{
+			AssistantReasoning: "second iteration reasoning",
+			Calls: []ToolHistoryCall{
+				{Name: "web_search", ProviderCallID: "call_3", Arguments: map[string]interface{}{"query": "three"}, Result: "result three", Status: "succeeded", ExecutedAt: time.Now().UTC().Format(time.RFC3339Nano)},
+			},
+		},
+	}}
+	if _, err := s.AppendPendingSessionTurn(ctx, SessionTurnWrite{UserID: "alice", SessionID: key, Generation: 1, UserText: "hello", AssistantText: "done", History: history, AssistantFinishReason: "stop", AssistantReasoning: "final reasoning", Pressure: SessionPromptPressure{Tokens: 1, Limit: 100, Version: "v1"}}); err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		role, finish, reasoning, calls sql.NullString
+	}
+	rows, err := s.db.SQL().QueryContext(ctx, `SELECT role,finish_reason,reasoning,tool_calls FROM messages ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var got []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.role, &r.finish, &r.reasoning, &r.calls); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 7 {
+		t.Fatalf("stored rows=%d, want 7: %+v", len(got), got)
+	}
+	if got[1].finish.String != "tool_calls" || got[1].reasoning.String != "first iteration reasoning" || !got[1].calls.Valid || !strings.Contains(got[1].calls.String, "call_1") || !strings.Contains(got[1].calls.String, "call_2") {
+		t.Fatalf("first iteration assistant row malformed: %+v", got[1])
+	}
+	if got[2].role.String != "tool" || got[3].role.String != "tool" || got[2].reasoning.Valid || got[3].reasoning.Valid {
+		t.Fatalf("first iteration tool rows malformed: %+v %+v", got[2], got[3])
+	}
+	if got[4].finish.String != "tool_calls" || got[4].reasoning.String != "second iteration reasoning" || !got[4].calls.Valid || !strings.Contains(got[4].calls.String, "call_3") {
+		t.Fatalf("second iteration assistant row malformed: %+v", got[4])
+	}
+	if got[5].role.String != "tool" || got[5].reasoning.Valid {
+		t.Fatalf("second iteration tool row malformed: %+v", got[5])
+	}
+	if got[6].role.String != "assistant" || got[6].finish.String != "stop" || got[6].reasoning.String != "final reasoning" {
+		t.Fatalf("final assistant row malformed: %+v", got[6])
+	}
+	var encoded string
+	if err := s.db.SQL().QueryRowContext(ctx, `SELECT value FROM state_meta WHERE key LIKE 'oswald:v1:turn:%'`).Scan(&encoded); err != nil {
+		t.Fatal(err)
+	}
+	state, err := decodeProfileExchange(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeToolHistory(state.History)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Batches) != 2 || decoded.Batches[0].AssistantReasoning != "first iteration reasoning" || decoded.Batches[1].AssistantReasoning != "second iteration reasoning" {
+		t.Fatalf("persisted tool history reasoning=%+v", decoded.Batches)
+	}
+}
+
 func TestAppendBridgeResultStoresRemoteName(t *testing.T) {
 	s, _ := newProfileStateFixture(t)
 	ctx := context.Background()

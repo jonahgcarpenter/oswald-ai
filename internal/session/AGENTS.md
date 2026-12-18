@@ -43,8 +43,12 @@ exchanges per maintenance pass, 15-minute pending timeout, passive WAL checkpoin
   `cache_write_tokens`, informational `reasoning_tokens`) plus `usage_reported_calls` /
   `usage_complete_calls`; `sessions` mirrors the main `task=''` counters and carries the
   `source`/`chat_type`/`chat_id` keys used for derived per-chat rollups. Assistant rows keep
-  `reasoning` (canonical trace), `finish_reason` (provider reason), and `agent_stop_reason`
-  (governance/iteration override); the four legacy reasoning columns were dropped in schema v2.
+  `reasoning` (canonical per-iteration trace: tool-call rows hold their own iteration's reasoning,
+  shared by simultaneous calls in that row, and the final row holds only the final iteration's
+  reasoning), `finish_reason` (provider reason), and `agent_stop_reason` (governance/iteration
+  override); the four legacy reasoning columns were dropped in schema v2. Tool-call reasoning is
+  persisted in the tool-history batch (`assistant_reasoning`) and never replayed into model-visible
+  history.
 
 Search is a disposable in-memory FTS5 projection over eligible rows — no new persisted index. The
 live session and its forks are excluded from discovery and browse; older lineage generations stay

@@ -77,7 +77,10 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
   groups with media-first validation and generic file fallback); at most 4 logical images per request. The outbound attachment cap is 25 MiB per file,
   80 MiB aggregate. Previews ride tool results;
   follow-ups replay text only.
-- **Reasoning is never persisted** in conversation or tool history. Summaries and tool history are
+- **Reasoning is persisted on assistant rows but never replayed** in model-visible conversation or
+  tool history. Each model iteration owns its reasoning: `tool_calls` rows store that iteration's
+  reasoning, simultaneous calls in one iteration share its batch row's reasoning, and the final
+  assistant row stores only the final iteration's reasoning. Summaries and tool history are
   untrusted lower-authority reference — quoted context, never deployment instruction.
 - **Duplicate reply quotes need direct adjacency.** A bot-authored text reply quote is omitted
   only when the selected context ends with the matching assistant message, so the bare follow-up

@@ -7,7 +7,8 @@ import (
 
 func TestToolHistoryRoundTripAndSearchProjection(t *testing.T) {
 	history := ToolHistory{Version: ToolHistoryVersion, Batches: []ToolHistoryBatch{{
-		AssistantContent: "Checking now.",
+		AssistantContent:   "Checking now.",
+		AssistantReasoning: "I should check the weather before answering.",
 		Calls: []ToolHistoryCall{{
 			Name: "weather.current", Arguments: map[string]interface{}{"city": "Louisville", "private_argument": "do-not-index"},
 			Status: "succeeded", Outcome: "productive", Result: "Forecast marker zephyr", ExecutedAt: "2026-08-28T12:00:00Z", SearchResult: true,
@@ -20,12 +21,25 @@ func TestToolHistoryRoundTripAndSearchProjection(t *testing.T) {
 	if !strings.Contains(searchText, "weather.current") || !strings.Contains(searchText, "zephyr") || strings.Contains(searchText, "do-not-index") {
 		t.Fatalf("search projection = %q", searchText)
 	}
+	if !strings.Contains(encoded, "assistant_reasoning") || strings.Contains(searchText, "check the weather") {
+		t.Fatalf("reasoning persistence/search projection unexpected: encoded=%s search=%q", encoded, searchText)
+	}
 	decoded, err := DecodeToolHistory(encoded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(decoded.Batches) != 1 || decoded.Batches[0].Calls[0].Arguments["city"] != "Louisville" {
+	if len(decoded.Batches) != 1 || decoded.Batches[0].Calls[0].Arguments["city"] != "Louisville" || decoded.Batches[0].AssistantReasoning != "I should check the weather before answering." {
 		t.Fatalf("decoded history = %+v", decoded)
+	}
+	messages := SessionTurnMessages(SessionTurn{ID: 3, ToolHistory: decoded})
+	for _, message := range messages {
+		if message.Thinking != "" || strings.Contains(message.Content, "check the weather") {
+			t.Fatalf("reasoning leaked into model-visible history: %+v", messages)
+		}
+	}
+	old, err := DecodeToolHistory(`{"version":1,"batches":[{"calls":[{"name":"web_search","status":"succeeded","result":"old"}]}]}`)
+	if err != nil || len(old.Batches) != 1 || old.Batches[0].AssistantReasoning != "" {
+		t.Fatalf("legacy tool history without reasoning failed to decode: %+v err=%v", old, err)
 	}
 }
 
@@ -62,6 +76,16 @@ func TestToolHistoryRejectsIncompleteCalls(t *testing.T) {
 	_, _, err := EncodeToolHistory(ToolHistory{Version: ToolHistoryVersion, Batches: []ToolHistoryBatch{{Calls: []ToolHistoryCall{{Status: "succeeded"}}}}})
 	if err == nil {
 		t.Fatal("incomplete tool call was accepted")
+	}
+}
+
+func TestToolHistoryRejectsInvalidReasoningEncoding(t *testing.T) {
+	_, _, err := EncodeToolHistory(ToolHistory{Version: ToolHistoryVersion, Batches: []ToolHistoryBatch{{
+		AssistantReasoning: "\xff",
+		Calls:              []ToolHistoryCall{{Name: "web_search", Status: "succeeded"}},
+	}}})
+	if err == nil {
+		t.Fatal("invalid reasoning encoding was accepted")
 	}
 }
 
