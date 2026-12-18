@@ -10,6 +10,12 @@ import (
 
 var errRetentionDuration = errors.New("invalid retention duration")
 
+// ParseRetentionDuration parses one positive session retention duration,
+// accepting Go durations plus day (d) and week (w) suffixes.
+func ParseRetentionDuration(raw string) (time.Duration, error) {
+	return parseRetentionDuration(raw)
+}
+
 // parseRetentionDuration accepts Go durations plus whole/float day (d) and
 // week (w) suffixes so operator configs can say 14d or 2w.
 func parseRetentionDuration(raw string) (time.Duration, error) {

@@ -22,6 +22,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/profiles"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/providers"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/restart"
+	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/retention"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/runtime"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/setup"
 	cliskills "github.com/jonahgcarpenter/oswald-ai/internal/app/cli/skills"
@@ -88,6 +89,8 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return cliskills.Run(ctx, root, rest[1:], stdout, stderr)
 	case "runtime":
 		return runtime.Run(ctx, root, rest[1:], stdout, stderr)
+	case "retention":
+		return retention.Run(ctx, root, rest[1:], stdout, stderr)
 	case "config":
 		return cliconfig.Run(ctx, root, rest[1:], stdout, stderr)
 	case "env":
@@ -118,6 +121,7 @@ commands:
   platforms show|enable|disable|set
                          manage gateway platforms
   runtime show|set         read and safely modify runtime configuration
+  retention show|set|unset manage session inactivity and prune retention
   providers list|show|add|edit|unset|remove
                          manage LLM providers
   model show|list|set|edit|unset

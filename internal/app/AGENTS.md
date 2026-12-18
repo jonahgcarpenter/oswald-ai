@@ -19,7 +19,7 @@ with workers joined before stores close, and errors returned only after cleanup.
 logs, and listeners can outlive `Run` until process exit.
 
 `cli/cli.go` dispatches `setup | restart | profile | mcp | gateway | platforms |
-providers | model | delegation | api | tools | plugins | skills | runtime | config | env | help` with exit codes 0/1/2 and injectable
+providers | model | delegation | api | tools | plugins | skills | runtime | retention | config | env | help` with exit codes 0/1/2 and injectable
 stdio. Every group answers `help|-h|--help` on stdout (exit 0), and every leaf
 command answers `<command> --help` the same way via the shared
 `cli/help.WantsHelp` check placed before any scope resolution or parsing. `setup` seeds missing entries only and rolls back partial state; `profile create` scaffolds
@@ -31,10 +31,11 @@ mediated write path (staged validation, last-known-good, atomic replace); `gatew
 `gateway.multiplex_profiles + profile_routes`. `config` is read-only (`show|get|validate`).
 Scoped groups mirror the top-level `config.yaml` keys one-to-one: `providers` → `providers.*`,
 `model` → `model.*`, `api` → `api.key`, `gateway` → `gateway.*`, `platforms` → `platforms.*`,
-`tools` → `tools.*`, `runtime` → `runtime.*`, `mcp` → `mcp_servers.*`, `plugins` →
-`plugins.entries.*` (per-profile installs, presence means enabled). `--profile` is accepted
+`tools` → `tools.*`, `runtime` → `runtime.*`, `retention` → `session_retention.*`,
+`mcp` → `mcp_servers.*`, `plugins` → `plugins.entries.*` (per-profile installs, presence
+means enabled). `--profile` is accepted
 (in any position) only where profiles may override (`providers`, `model`, `api`, `tools`, `mcp`, `plugins`,
-`delegation`);
+`delegation`, `retention`);
 `gateway`, `platforms`, and `runtime` are global-only. Scoping is fenced to the
 calling scope (`OSWALD_HOME` profile): reads (`show`, `get`, `list`,
 `validate`, `test`) and mutations both fail closed on
@@ -72,7 +73,7 @@ never count toward cron `failure_streak`), in-flight turns run to the `restartDr
 grace, and then Discord final delivery drains (broker idle precedes the last edit, so the
 outbound worker is joined before `StopOutbound` cancels anything) before the supervisor
 restarts the service in place; SIGINT, a second signal, or
-`oswald restart --force` (SIGKILL) skips the drain. Non-hot changes (context windows, profile additions/removals, listeners, MCP sessions,
+`oswald restart --force` (SIGKILL) skips the drain. Non-hot changes (context windows, session retention, profile additions/removals, listeners, MCP sessions,
 plugins, and the remaining sections) are reloaded on entry after that restart; hot changes apply
 live with no restart. The watcher never rewrites operator files, and a stable fingerprint never
 fires twice, so rapid successive writes coalesce.
