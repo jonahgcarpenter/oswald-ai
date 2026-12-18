@@ -68,6 +68,9 @@ func TestAppendPendingSessionTurnValidationCodes(t *testing.T) {
 		{"tool result", func(w *SessionTurnWrite) {
 			w.History = ToolHistory{Batches: []ToolHistoryBatch{{Calls: []ToolHistoryCall{{Result: "\xff"}}}}}
 		}, "session_turn_tool_result"},
+		{"tool reasoning", func(w *SessionTurnWrite) {
+			w.History = ToolHistory{Batches: []ToolHistoryBatch{{AssistantReasoning: "\xff", Calls: []ToolHistoryCall{{Name: "tool", Status: "succeeded"}}}}}
+		}, "session_turn_reasoning"},
 		{"tools", func(w *SessionTurnWrite) { w.ToolNames = manyNames }, "session_turn_tools"},
 		{"tool name", func(w *SessionTurnWrite) { w.ToolNames = []string{strings.Repeat("n", 129)} }, "session_turn_tool_name"},
 		{"image", func(w *SessionTurnWrite) {

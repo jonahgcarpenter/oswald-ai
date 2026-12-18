@@ -139,10 +139,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if !utf8.ValidString(input.AssistantReasoning) {
 		return result, errTurnReasoning
 	}
-	reasoning := input.AssistantReasoning
-	if runeCount := utf8.RuneCountInString(reasoning); runeCount > 32768 {
-		reasoning = string([]rune(reasoning)[:32768])
-	}
+	reasoning := truncateRunes(input.AssistantReasoning, maxReasoningRunes)
 	if input.AssistantTokenCount < 0 {
 		return result, errTurnTokenCount
 	}
@@ -206,10 +203,18 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if !utf8.ValidString(input.ActivityDescription) || utf8.RuneCountInString(input.ActivityDescription) > 256 {
 		return result, errTurnActivity
 	}
-	for _, batch := range input.History.Batches {
+	if len(input.History.Batches) > 0 {
+		input.History.Batches = append([]ToolHistoryBatch(nil), input.History.Batches...)
+	}
+	for batchIndex := range input.History.Batches {
+		batch := &input.History.Batches[batchIndex]
 		if !utf8.ValidString(batch.AssistantContent) || len(batch.AssistantContent) > 128*1024 {
 			return result, errTurnToolContent
 		}
+		if !utf8.ValidString(batch.AssistantReasoning) {
+			return result, errTurnReasoning
+		}
+		batch.AssistantReasoning = truncateRunes(batch.AssistantReasoning, maxReasoningRunes)
 		for _, call := range batch.Calls {
 			if !utf8.ValidString(call.Result) {
 				return result, errTurnToolResult
@@ -261,7 +266,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 		if err != nil {
 			return result, err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO messages(session_id,role,content,tool_calls,finish_reason,display_identity,timestamp,active) VALUES(?,'assistant',?,?,'tool_calls',?,?,0)`, id, batch.AssistantContent, encodedCalls, displayIdentity("assistant", &batch.AssistantContent, seconds, nil, &encodedCalls, nil), seconds); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO messages(session_id,role,content,tool_calls,finish_reason,reasoning,display_identity,timestamp,active) VALUES(?,'assistant',?,?,'tool_calls',?,?,?,0)`, id, batch.AssistantContent, encodedCalls, nullString(batch.AssistantReasoning), displayIdentity("assistant", &batch.AssistantContent, seconds, nil, &encodedCalls, nil), seconds); err != nil {
 			return result, err
 		}
 		for callIndex, call := range batch.Calls {

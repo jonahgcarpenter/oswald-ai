@@ -414,7 +414,7 @@ func TestProcessExecutesToolThenFinalAnswerAndStreamsEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("process: %v", err)
 	}
-	if resp.Response != "tool-backed answer" || resp.Thinking != "thinking" {
+	if resp.Response != "tool-backed answer" || resp.Thinking != "" {
 		t.Fatalf("unexpected response: %+v", resp)
 	}
 	primary := primaryRequests(chat.requests)
@@ -784,6 +784,117 @@ func TestNormalizeToolCallIDsAvoidsProvidedAndDuplicateCollisions(t *testing.T) 
 	}
 	if message.ToolCalls[0].ID != "call_1_2" {
 		t.Fatalf("first provider ID was not preserved: %+v", message.ToolCalls)
+	}
+}
+
+func TestProcessPersistsPerIterationReasoningOnToolCallRows(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		name := "non-streaming"
+		if streaming {
+			name = "streaming"
+		}
+		t.Run(name, func(t *testing.T) {
+			chat := &fakeChatter{responses: []*llm.ChatResponse{
+				{Model: "test-model", Message: llm.ChatMessage{
+					Role:     "assistant",
+					Thinking: "iteration one reasoning",
+					ToolCalls: []llm.ToolCall{
+						{ID: "call-1", Function: llm.ToolFunction{Name: "test.lookup", Arguments: map[string]interface{}{"q": "one"}}},
+						{ID: "call-2", Function: llm.ToolFunction{Name: "test.lookup", Arguments: map[string]interface{}{"q": "two"}}},
+					},
+				}},
+				{Model: "test-model", Message: llm.ChatMessage{
+					Role:     "assistant",
+					Thinking: "iteration two reasoning",
+					ToolCalls: []llm.ToolCall{
+						{ID: "call-3", Function: llm.ToolFunction{Name: "test.lookup", Arguments: map[string]interface{}{"q": "three"}}},
+					},
+				}},
+				{Model: "test-model", Message: llm.ChatMessage{
+					Role:     "assistant",
+					Thinking: "final iteration reasoning",
+					Content:  "all done",
+				}},
+			}}
+			reg := registry.New(config.NewLogger(config.LevelError))
+			if err := registerTestTool(t, reg, testToolSpec{Name: "test.lookup", Description: "Lookup"}, testToolPolicy(), func(_ context.Context, args map[string]interface{}) (governance.Result, error) {
+				return productiveResult("lookup " + args["q"].(string)), nil
+			}); err != nil {
+				t.Fatalf("register tool: %v", err)
+			}
+			agent, fixture := newTestAgent(t, chat, nil, reg)
+			var streamFunc func(StreamChunk)
+			if streaming {
+				var chunks []StreamChunk
+				streamFunc = func(chunk StreamChunk) { chunks = append(chunks, chunk) }
+				t.Cleanup(func() {
+					thinking := 0
+					for _, chunk := range chunks {
+						if chunk.Type == ChunkThinking {
+							thinking++
+						}
+					}
+					if thinking < 3 {
+						t.Fatalf("expected streamed thinking chunks for every iteration, got %d", thinking)
+					}
+				})
+			}
+			resp, err := processAgent(agent, "req-1", "imessage", "session-1", "user-1", "Display", "question", nil, streamFunc)
+			if err != nil {
+				t.Fatalf("process: %v", err)
+			}
+			if resp.Response != "all done" || resp.Thinking != "final iteration reasoning" {
+				t.Fatalf("unexpected response: %+v", resp)
+			}
+			type storedRow struct {
+				role, finish, reasoning, calls string
+			}
+			rows, err := fixture.sql.Query(`SELECT role, COALESCE(finish_reason,''), COALESCE(reasoning,''), COALESCE(tool_calls,'') FROM messages ORDER BY id`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var got []storedRow
+			for rows.Next() {
+				var row storedRow
+				if err := rows.Scan(&row.role, &row.finish, &row.reasoning, &row.calls); err != nil {
+					t.Fatal(err)
+				}
+				got = append(got, row)
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 7 {
+				t.Fatalf("stored rows=%d, want 7: %+v", len(got), got)
+			}
+			if got[0].role != "user" || got[1].role != "assistant" || got[1].finish != "tool_calls" || got[1].reasoning != "iteration one reasoning" || got[4].role != "assistant" || got[4].finish != "tool_calls" || got[4].reasoning != "iteration two reasoning" || got[6].role != "assistant" || got[6].finish != "stop" || got[6].reasoning != "final iteration reasoning" {
+				t.Fatalf("unexpected stored assistant reasoning rows: %+v", got)
+			}
+			if got[2].role != "tool" || got[3].role != "tool" || got[5].role != "tool" {
+				t.Fatalf("unexpected tool rows: %+v", got)
+			}
+			for _, index := range []int{2, 3, 5} {
+				if got[index].reasoning != "" {
+					t.Fatalf("tool result row %d carried reasoning: %q", index, got[index].reasoning)
+				}
+			}
+			var firstCalls []map[string]interface{}
+			if err := json.Unmarshal([]byte(got[1].calls), &firstCalls); err != nil {
+				t.Fatalf("decode first tool calls: %v (%q)", err, got[1].calls)
+			}
+			if len(firstCalls) != 2 || !strings.Contains(got[1].calls, "call-1") || !strings.Contains(got[1].calls, "call-2") {
+				t.Fatalf("simultaneous calls not stored together with shared reasoning: %q", got[1].calls)
+			}
+			turns, err := fixture.RecentSessionTurns("user-1", "session-1", 1, 1)
+			if err != nil || len(turns) != 1 {
+				t.Fatalf("turns=%+v err=%v", turns, err)
+			}
+			batches := turns[0].ToolHistory.Batches
+			if len(batches) != 2 || batches[0].AssistantReasoning != "iteration one reasoning" || batches[1].AssistantReasoning != "iteration two reasoning" {
+				t.Fatalf("persisted tool-history reasoning=%+v", batches)
+			}
+		})
 	}
 }
 

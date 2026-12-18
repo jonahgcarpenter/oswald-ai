@@ -13,6 +13,7 @@ const (
 	ToolHistoryVersion       = 1
 	MaxToolHistoryBytes      = 256 * 1024
 	MaxToolSearchTextRunes   = 12_000
+	maxReasoningRunes        = 32768
 	toolHistoryOmittedResult = "Historical tool result omitted because the durable history limit was reached."
 )
 
@@ -50,8 +51,9 @@ type ToolHistory struct {
 
 // ToolHistoryBatch preserves one assistant tool-call iteration and its call order.
 type ToolHistoryBatch struct {
-	AssistantContent string            `json:"assistant_content,omitempty"`
-	Calls            []ToolHistoryCall `json:"calls"`
+	AssistantContent   string            `json:"assistant_content,omitempty"`
+	AssistantReasoning string            `json:"assistant_reasoning,omitempty"`
+	Calls              []ToolHistoryCall `json:"calls"`
 }
 
 // ToolHistoryCall preserves one call and its exactly correlated result.
@@ -124,6 +126,9 @@ func EncodeToolHistory(history ToolHistory) (string, string, error) {
 	}
 	for batchIndex := range history.Batches {
 		batch := &history.Batches[batchIndex]
+		if !utf8.ValidString(batch.AssistantReasoning) {
+			return "", "", fmt.Errorf("tool history batch %d reasoning is invalid: %w", batchIndex, errToolHistoryInvalid)
+		}
 		if len(batch.Calls) == 0 {
 			return "", "", fmt.Errorf("tool history batch %d has no calls: %w", batchIndex, errToolHistoryBatch)
 		}
@@ -209,6 +214,10 @@ func boundToolHistory(history *ToolHistory) {
 		content := []rune(history.Batches[batchIndex].AssistantContent)
 		if len(content) > 2000 {
 			history.Batches[batchIndex].AssistantContent = string(content[:2000])
+		}
+		reasoning := []rune(history.Batches[batchIndex].AssistantReasoning)
+		if len(reasoning) > 2000 {
+			history.Batches[batchIndex].AssistantReasoning = string(reasoning[:2000])
 		}
 	}
 	for batchIndex := 0; batchIndex < len(history.Batches); batchIndex++ {
