@@ -84,9 +84,8 @@ WHERE s.profile_name=? AND s.source IN ('discord','imessage')
 AND EXISTS(SELECT 1 FROM messages m WHERE m.session_id=s.id)`
 	args := []any{owner}
 	if groupSource != "" && groupID != "" {
-		// Group turn: the owner's DMs plus the live group. Peer DMs and
-		// other groups never surface here; peers are fanned out separately.
-		query += ` AND (s.session_key LIKE '%:dm:%' ESCAPE '\' OR s.session_key LIKE ? ESCAPE '\')`
+		// Peer browse is constrained to the live group's slices only.
+		query += ` AND s.session_key LIKE ? ESCAPE '\'`
 		args = append(args, escapeLikePrefix(groupSource)+":"+escapeLikePrefix(groupID)+":%")
 	}
 	query += `
@@ -107,6 +106,7 @@ ORDER BY COALESCE(s.last_activity_at, s.started_at) DESC,s.id`
 		}
 		record.StartedAt = secondsToTime(started)
 		record.LastActive = secondsToTime(last)
+		record.Profile = s.profile
 		record.Sender, record.Scope = senderScope(displayName, sessionKey)
 		record.ChatName = chatName
 		root := roots[record.SessionID]

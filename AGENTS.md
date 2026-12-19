@@ -31,6 +31,11 @@ Two invariants shape almost every design decision and are the lens for reviewing
   refactored casually. Internal Go package paths may move; wire formats, DDL, and user-facing names
   may not. Database changes require explicit operator approval, and approval never authorizes
   deleting an operator database.
+- **Profile state is isolated.** Every profile reads and writes only its own `state.db`; sessions,
+  messages, history, images, and metadata are never copied, merged, or written into another
+  profile's database. Cross-profile group recall is a read-only, live-group-scoped in-memory union
+  assembled from peer stores for that exact Discord channel or iMessage group. DMs never cross
+  profiles, and a profile's own state remains searchable across all of its sessions.
 
 ## Contribution rubric
 

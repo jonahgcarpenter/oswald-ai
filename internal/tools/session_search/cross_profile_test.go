@@ -98,13 +98,12 @@ func TestCrossProfileDiscoverySharesGroupOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	results := decodeResults(t, result.Content)
-	if len(results) != 2 {
-		t.Fatalf("expected own dm + peer group hits, got %d: %s", len(results), result.Content)
+	if len(results) != 3 {
+		t.Fatalf("expected owner dm + owner other group + live peer group hits, got %d: %s", len(results), result.Content)
 	}
-	profiles := map[string]bool{}
+	seenScopes := map[string]bool{}
 	for _, item := range results {
 		profile, _ := item["profile"].(string)
-		profiles[profile] = true
 		link, _ := item["link"].(string)
 		if !strings.HasPrefix(link, "@session:"+profile+"/") {
 			t.Fatalf("link %q does not match profile %q", link, profile)
@@ -112,17 +111,19 @@ func TestCrossProfileDiscoverySharesGroupOnly(t *testing.T) {
 		if sender, _ := item["sender"].(string); strings.TrimSpace(sender) == "" {
 			t.Fatalf("discovery hit missing sender attribution: %+v", item)
 		}
-		if scope, _ := item["scope"].(string); scope != "dm" && !strings.HasPrefix(scope, "group:") {
+		scope, _ := item["scope"].(string)
+		if scope != "dm" && !strings.HasPrefix(scope, "group:") {
 			t.Fatalf("discovery hit missing scope attribution: %+v", item)
 		}
+		seenScopes[profile+"/"+scope] = true
 	}
-	if !profiles["alice"] || !profiles["bob"] {
-		t.Fatalf("missing profile in results: %v", profiles)
+	if !seenScopes["alice/dm"] || !seenScopes["alice/group:imessage:chat999"] || !seenScopes["bob/group:imessage:chat123"] {
+		t.Fatalf("missing expected owner/peer scopes: %v", seenScopes)
 	}
 	for _, item := range results {
 		snippet, _ := item["snippet"].(string)
-		if strings.Contains(snippet, "secret dm") || strings.Contains(snippet, "other group") {
-			t.Fatalf("out-of-scope message leaked: %+v", item)
+		if strings.Contains(snippet, "secret dm") || strings.Contains(snippet, "bob otherchat") {
+			t.Fatalf("out-of-scope peer message leaked: %+v", item)
 		}
 		messages, _ := item["messages"].([]interface{})
 		for _, raw := range messages {
@@ -275,6 +276,8 @@ func TestBrowseGroupScopeShowsDMsPlusLiveGroup(t *testing.T) {
 	deliverAs(t, alice, "alice", "imessage:dm:userA", "dm note", "noted")
 	deliverAs(t, alice, "alice", "imessage:chat999:userA", "other group note", "noted")
 	deliverAs(t, bob, "bob", "imessage:chat123:userB", "peer note", "acked")
+	deliverAs(t, bob, "bob", "imessage:dm:userB", "peer secret dm", "acked")
+	deliverAs(t, bob, "bob", "imessage:chat777:userB", "peer other group", "acked")
 
 	principal := identity.Principal{CanonicalUserID: "alice", Gateway: "imessage", ExternalID: "userA", Assurance: identity.AssuranceBlueBubblesWebhook}
 	ctx := requestctx.WithPrincipal(context.Background(), principal)
@@ -289,11 +292,13 @@ func TestBrowseGroupScopeShowsDMsPlusLiveGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := result.Content
-	if !strings.Contains(content, "dm note") {
-		t.Fatalf("browse omits owner dm: %s", content)
+	for _, want := range []string{"dm note", "other group note", "peer note"} {
+		if !strings.Contains(content, want) {
+			t.Fatalf("browse omits %q: %s", want, content)
+		}
 	}
-	if strings.Contains(content, "other group note") || strings.Contains(content, "peer note") {
-		t.Fatalf("browse leaks out-of-scope sessions: %s", content)
+	if strings.Contains(content, "peer secret dm") || strings.Contains(content, "peer other group") {
+		t.Fatalf("browse leaks peer-only sessions: %s", content)
 	}
 }
 
@@ -336,4 +341,284 @@ func mustGeneration(t *testing.T, store *memory.ProfileStore, key string) int {
 		t.Fatal(err)
 	}
 	return session.Generation
+}
+
+func groupScopeSet(t *testing.T, content string) map[string]bool {
+	t.Helper()
+	out := map[string]bool{}
+	for _, item := range decodeResults(t, content) {
+		profile, _ := item["profile"].(string)
+		scope, _ := item["scope"].(string)
+		out[profile+"/"+scope] = true
+	}
+	return out
+}
+
+func TestCrossProfileScopesRespectLiveGroupAndOwnerState(t *testing.T) {
+	alice := newPeerFixture(t, "alice")
+	bob := newPeerFixture(t, "bob")
+	peers := map[string]*memory.ProfileStore{"alice": alice, "bob": bob}
+
+	const discordGeneralA = "discord:general:userA"
+	const discordGeneralB = "discord:general:userB"
+	const discordOtherA = "discord:other:userA"
+	const discordOtherB = "discord:other:userB"
+	const imessageGroupA = "imessage:chat123:userA"
+	const imessageGroupB = "imessage:chat123:userB"
+	const imessageOtherA = "imessage:chat999:userA"
+
+	deliverAs(t, alice, "alice", discordGeneralA, "sharedneedle alice general", "noted")
+	deliverAs(t, alice, "alice", discordOtherA, "sharedneedle alice other discord", "noted")
+	deliverAs(t, alice, "alice", imessageGroupA, "sharedneedle alice imessage group", "noted")
+	deliverAs(t, alice, "alice", imessageOtherA, "sharedneedle alice other imessage", "noted")
+	deliverAs(t, alice, "alice", "discord:dm:userA", "sharedneedle alice dm", "noted")
+	deliverAs(t, bob, "bob", discordGeneralB, "sharedneedle bob general", "acked")
+	deliverAs(t, bob, "bob", discordOtherB, "sharedneedle bob other discord", "acked")
+	deliverAs(t, bob, "bob", imessageGroupB, "sharedneedle bob imessage group", "acked")
+	deliverAs(t, bob, "bob", "discord:dm:userB", "sharedneedle bob dm secret", "acked")
+
+	principal := identity.Principal{CanonicalUserID: "alice", Gateway: "discord", ExternalID: "userA", Assurance: identity.AssuranceDiscordGateway}
+	baseCtx := requestctx.WithPrincipal(context.Background(), principal)
+	handler := NewHandler(alice, peers)
+
+	discordSession, err := alice.ResolveSessionContext(context.Background(), "alice", discordGeneralA, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	discordCtx := groupContext(baseCtx, discordGeneralA, discordSession.Generation, "discord", "general")
+	result, err := handler(discordCtx, map[string]interface{}{"query": "sharedneedle", "limit": float64(10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := groupScopeSet(t, result.Content)
+	for _, want := range []string{
+		"alice/group:discord:other",
+		"alice/group:imessage:chat123",
+		"alice/group:imessage:chat999",
+		"alice/dm",
+		"bob/group:discord:general",
+	} {
+		if !scopes[want] {
+			t.Fatalf("Discord general discovery missing %s: %v\n%s", want, scopes, result.Content)
+		}
+	}
+	for _, leaked := range []string{
+		"bob/group:discord:other",
+		"bob/group:imessage:chat123",
+		"bob/dm",
+	} {
+		if scopes[leaked] {
+			t.Fatalf("Discord general discovery leaked peer scope %s: %v", leaked, scopes)
+		}
+	}
+
+	// Sender/profile attribution and punctuation are searchable without FTS errors.
+	senderResult, err := handler(discordCtx, map[string]interface{}{"query": "bob", "limit": float64(10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	senderScopes := groupScopeSet(t, senderResult.Content)
+	if len(senderScopes) != 1 || !senderScopes["bob/group:discord:general"] {
+		t.Fatalf("sender/profile search results=%v content=%s", senderScopes, senderResult.Content)
+	}
+	punctuationResult, err := handler(discordCtx, map[string]interface{}{"query": "bob's message?", "limit": float64(10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scopes := groupScopeSet(t, punctuationResult.Content); !scopes["bob/group:discord:general"] {
+		t.Fatalf("punctuation query missed peer message: %v content=%s", scopes, punctuationResult.Content)
+	}
+
+	imessageSession, err := alice.ResolveSessionContext(context.Background(), "alice", imessageGroupA, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imessageCtx := groupContext(baseCtx, imessageGroupA, imessageSession.Generation, "imessage", "chat123")
+	result, err = handler(imessageCtx, map[string]interface{}{"query": "sharedneedle", "limit": float64(10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes = groupScopeSet(t, result.Content)
+	for _, want := range []string{
+		"alice/group:discord:general",
+		"alice/group:discord:other",
+		"alice/group:imessage:chat999",
+		"alice/dm",
+		"bob/group:imessage:chat123",
+	} {
+		if !scopes[want] {
+			t.Fatalf("iMessage group discovery missing %s: %v\n%s", want, scopes, result.Content)
+		}
+	}
+	for _, leaked := range []string{
+		"bob/group:discord:general",
+		"bob/group:discord:other",
+		"bob/dm",
+	} {
+		if scopes[leaked] {
+			t.Fatalf("iMessage group discovery leaked peer scope %s: %v", leaked, scopes)
+		}
+	}
+}
+
+func TestOwnerNonLiveGroupReadIsOwnerOnlyAndPeerDenied(t *testing.T) {
+	alice := newPeerFixture(t, "alice")
+	bob := newPeerFixture(t, "bob")
+	peers := map[string]*memory.ProfileStore{"alice": alice, "bob": bob}
+
+	const liveKey = "discord:general:userA"
+	const livePeerKey = "discord:general:userB"
+	const otherOwnerKey = "discord:other:userA"
+	const otherPeerKey = "discord:other:userB"
+	deliverAs(t, alice, "alice", liveKey, "live alice message", "noted")
+	deliverAs(t, bob, "bob", livePeerKey, "live bob peer message", "acked")
+	deliverAs(t, alice, "alice", otherOwnerKey, "other alice own message", "noted")
+	deliverAs(t, bob, "bob", otherPeerKey, "other bob peer secret", "acked")
+
+	ownerOtherID := mustActiveID(t, alice, "alice", otherOwnerKey)
+	peerOtherID := mustActiveID(t, bob, "bob", otherPeerKey)
+	aliceLiveID := mustActiveID(t, alice, "alice", liveKey)
+	principal := identity.Principal{CanonicalUserID: "alice", Gateway: "discord", ExternalID: "userA", Assurance: identity.AssuranceDiscordGateway}
+	baseCtx := requestctx.WithPrincipal(context.Background(), principal)
+	live, err := alice.ResolveSessionContext(context.Background(), "alice", liveKey, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveCtx := groupContext(baseCtx, liveKey, live.Generation, "discord", "general")
+	handler := NewHandler(alice, peers)
+
+	ownRead, err := handler(liveCtx, map[string]interface{}{"session_id": ownerOtherID})
+	if err != nil {
+		t.Fatalf("owner non-live group read rejected: %v", err)
+	}
+	if !strings.Contains(ownRead.Content, "other alice own message") || strings.Contains(ownRead.Content, "other bob peer secret") {
+		t.Fatalf("owner-only read merged peer data or lost own data: %s", ownRead.Content)
+	}
+	if _, err := handler(liveCtx, map[string]interface{}{"session_id": peerOtherID}); err == nil {
+		t.Fatal("peer non-live group read accepted from live group context")
+	}
+	// Live group read still merges owner + peer slices.
+	liveRead, err := handler(liveCtx, map[string]interface{}{"session_id": aliceLiveID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(liveRead.Content, "live bob peer message") {
+		t.Fatalf("live group read omitted peer slice: %s", liveRead.Content)
+	}
+	// In a DM context the owner can still read their own group history, but no
+	// peer group session becomes visible.
+	dmRead, err := handler(baseCtx, map[string]interface{}{"session_id": ownerOtherID})
+	if err != nil {
+		t.Fatalf("owner DM-context read of own group history rejected: %v", err)
+	}
+	if !strings.Contains(dmRead.Content, "other alice own message") || strings.Contains(dmRead.Content, "other bob peer secret") {
+		t.Fatalf("owner DM-context group read wrong: %s", dmRead.Content)
+	}
+	if _, err := handler(baseCtx, map[string]interface{}{"session_id": peerOtherID}); err == nil {
+		t.Fatal("peer group read accepted from DM context")
+	}
+}
+
+func TestDiscoveryGlobalLimitDoesNotStarveRelevantPeer(t *testing.T) {
+	alice := newPeerFixture(t, "alice")
+	bob := newPeerFixture(t, "bob")
+	peers := map[string]*memory.ProfileStore{"alice": alice, "bob": bob}
+	const groupKey = "discord:general:userA"
+	const peerKey = "discord:general:userB"
+	// Owner has many weak single-term matches; peer has one short strong match.
+	for index := 0; index < 5; index++ {
+		deliverAs(t, alice, "alice", "discord:dm:userA", "rankneedle "+strings.Repeat("owner filler ", 40), "answer")
+	}
+	deliverAs(t, bob, "bob", peerKey, "rankneedle rankneedle rankneedle rankneedle rankneedle", "ack")
+	deliverAs(t, alice, "alice", groupKey, "live opener", "ok")
+
+	principal := identity.Principal{CanonicalUserID: "alice", Gateway: "discord", ExternalID: "userA", Assurance: identity.AssuranceDiscordGateway}
+	ctx := requestctx.WithPrincipal(context.Background(), principal)
+	live, err := alice.ResolveSessionContext(context.Background(), "alice", groupKey, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = groupContext(ctx, groupKey, live.Generation, "discord", "general")
+	result, err := NewHandler(alice, peers)(ctx, map[string]interface{}{"query": "rankneedle", "limit": float64(1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := decodeResults(t, result.Content)
+	if len(results) != 1 || results[0]["profile"] != "bob" || results[0]["scope"] != "group:discord:general" {
+		t.Fatalf("global limit starved the stronger peer result: %s", result.Content)
+	}
+}
+
+func TestNewHandlerResolvesPeerMapAtRequestTime(t *testing.T) {
+	alice := newPeerFixture(t, "alice")
+	bob := newPeerFixture(t, "bob")
+	peers := map[string]*memory.ProfileStore{}
+	const groupKey = "discord:general:userA"
+	const peerKey = "discord:general:userB"
+	deliverAs(t, bob, "bob", peerKey, "latepeer needle", "ack")
+	handler := NewHandler(alice, peers)
+	// Simulate startup completing the shared store map after handler creation.
+	peers["alice"] = alice
+	peers["bob"] = bob
+	principal := identity.Principal{CanonicalUserID: "alice", Gateway: "discord", ExternalID: "userA", Assurance: identity.AssuranceDiscordGateway}
+	ctx := requestctx.WithPrincipal(context.Background(), principal)
+	live, err := alice.ResolveSessionContext(context.Background(), "alice", groupKey, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = groupContext(ctx, groupKey, live.Generation, "discord", "general")
+	result, err := handler(ctx, map[string]interface{}{"query": "latepeer", "limit": float64(10)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := groupScopeSet(t, result.Content)
+	if !scopes["bob/group:discord:general"] {
+		t.Fatalf("late-bound peer map was not resolved at request time: %v", scopes)
+	}
+}
+
+func TestCrossProfileReadDoesNotMutateEitherProfileState(t *testing.T) {
+	alice := newPeerFixture(t, "alice")
+	bob := newPeerFixture(t, "bob")
+	peers := map[string]*memory.ProfileStore{"alice": alice, "bob": bob}
+	const groupKey = "discord:general:userA"
+	const peerKey = "discord:general:userB"
+	deliverAs(t, alice, "alice", groupKey, "isolation owner message", "noted")
+	deliverAs(t, bob, "bob", peerKey, "isolation peer message", "acked")
+	aliceID := mustActiveID(t, alice, "alice", groupKey)
+	bobID := mustActiveID(t, bob, "bob", peerKey)
+	countMessages := func(store *memory.ProfileStore, owner, sessionID string) int {
+		first, last, count, err := store.SessionTranscript(context.Background(), owner, sessionID, 100, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(first)+len(last) != count {
+			t.Fatalf("transcript count mismatch: %d != %d", len(first)+len(last), count)
+		}
+		return count
+	}
+	beforeAlice := countMessages(alice, "alice", aliceID)
+	beforeBob := countMessages(bob, "bob", bobID)
+	principal := identity.Principal{CanonicalUserID: "alice", Gateway: "discord", ExternalID: "userA", Assurance: identity.AssuranceDiscordGateway}
+	ctx := requestctx.WithPrincipal(context.Background(), principal)
+	live, err := alice.ResolveSessionContext(context.Background(), "alice", groupKey, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = groupContext(ctx, groupKey, live.Generation, "discord", "general")
+	handler := NewHandler(alice, peers)
+	if _, err := handler(ctx, map[string]interface{}{"query": "isolation"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler(ctx, map[string]interface{}{"session_id": bobID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handler(ctx, map[string]interface{}{}); err != nil {
+		t.Fatal(err)
+	}
+	afterAlice := countMessages(alice, "alice", aliceID)
+	afterBob := countMessages(bob, "bob", bobID)
+	if beforeAlice != afterAlice || beforeBob != afterBob {
+		t.Fatalf("cross-profile read mutated state: alice %d->%d bob %d->%d", beforeAlice, afterAlice, beforeBob, afterBob)
+	}
 }

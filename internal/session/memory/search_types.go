@@ -26,6 +26,7 @@ type SearchSession struct {
 	Sender         string
 	Scope          string
 	ChatName       string
+	MatchScore     float64
 }
 
 // SearchMessage is one stored message rendered in a window or transcript.
@@ -48,6 +49,7 @@ type SearchMessage struct {
 
 type SessionSummaryRecord struct {
 	SessionID    string
+	Profile      string
 	Source       string
 	Model        string
 	Title        string
@@ -85,15 +87,11 @@ type SearchFilter struct {
 	// the live conversation and remain recallable, deduped to one entry per
 	// lineage root.
 	LiveSessionID string
-	// GroupSource and GroupID constrain discovery to one group conversation
-	// (for example one Discord channel or iMessage chat). Both must be set
-	// together; when empty, no group constraint applies.
+	// GroupSource and GroupID are the peer-store live-group constraint (for
+	// example one Discord channel or iMessage chat). Both must be set together;
+	// owner queries leave them empty and see every owner session.
 	GroupSource string
 	GroupID     string
-	// AllowDMs widens a group constraint to also match direct conversations.
-	// The owner in a group turn sees their own DMs plus the live group;
-	// peer stores always use the group-only form.
-	AllowDMs bool
 }
 
 // ParseGroupSessionKey splits a group conversation session key of the form
