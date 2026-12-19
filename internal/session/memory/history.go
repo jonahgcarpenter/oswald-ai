@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -128,9 +127,6 @@ func encodeMessageToolCalls(batch ToolHistoryBatch, batchIndex int) (string, []s
 // references.
 func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input SessionTurnWrite) (result StoredSessionTurn, resultErr error) {
 	defer s.measure("memory.profile.turn.complete", time.Now(), &resultErr)
-	if len(input.Images) > 4 {
-		return result, errTurnArtifacts
-	}
 	if !utf8.ValidString(input.UserText) || !utf8.ValidString(input.AssistantText) || len(input.UserText) > maxSessionMessageBytes || len(input.AssistantText) > maxSessionMessageBytes || strings.TrimSpace(input.AssistantText) == "" {
 		return result, errTurnText
 	}
@@ -244,6 +240,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 			return result, errTurnToolName
 		}
 	}
+	preparedImages, skippedImages := s.prepareProfileImages(ctx, input.Images)
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
@@ -303,31 +300,12 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if err != nil {
 		return result, err
 	}
-	state := profileExchangeState{Version: 1, UserMessageID: userMessageID, ToolNames: uniqueStrings(toolNames), Pressure: input.Pressure, Delivery: "pending"}
-	for _, image := range input.Images {
-		data, err := base64.StdEncoding.DecodeString(image.Data)
-		if err != nil || len(data) > 280*1024 || image.ImageID == "" || len(image.ImageID) > 64 || image.Version <= 0 {
-			return result, errTurnImage
-		}
-		// Preserve the model-visible selector so a later explicit edit of the
-		// delivered path retains logical identity and its version high-water.
-		path := image.Path
-		if path != "" {
-			if _, _, err := s.cache.Resolve(ctx, s.profile, path); err != nil {
-				return result, err
-			}
-		} else {
-			path, err = s.cache.Save(ctx, s.profile, data, image.MIMEType)
-			if err != nil {
-				return result, err
-			}
-		}
-		state.Images = append(state.Images, profileImage{ID: image.ID, ImageID: image.ImageID, Version: image.Version, Highwater: image.VersionHighwater, Parent: image.ParentSourceImageID, Path: path, MIMEType: image.MIMEType})
-	}
-	encoded, err := fitProfileExchangeStateMetadata(state, storageHistory)
+	state := profileExchangeState{Version: 1, UserMessageID: userMessageID, ToolNames: uniqueStrings(toolNames), Pressure: input.Pressure, Delivery: "pending", Images: preparedImages}
+	encoded, droppedImages, err := fitProfileExchangeStateMetadata(state, storageHistory)
 	if err != nil {
 		return result, err
 	}
+	skippedImages += droppedImages
 	if _, err := tx.ExecContext(ctx, `INSERT INTO state_meta(key,value) VALUES(?,?)`, exchangeKey(id, turnID), encoded); err != nil {
 		return result, err
 	}
@@ -360,7 +338,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if err := tx.Commit(); err != nil {
 		return result, err
 	}
-	return StoredSessionTurn{ID: turnID, UserID: input.UserID, SessionID: input.SessionID, Generation: input.Generation, UserText: input.UserText, AssistantResponse: input.AssistantText, CreatedAt: now}, nil
+	return StoredSessionTurn{ID: turnID, UserID: input.UserID, SessionID: input.SessionID, Generation: input.Generation, UserText: input.UserText, AssistantResponse: input.AssistantText, CreatedAt: now, SkippedImages: skippedImages}, nil
 }
 
 func decodeProfileExchange(encoded string) (profileExchangeState, error) {

@@ -808,6 +808,9 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 		if turn.ID == 0 {
 			return
 		}
+		if turn.SkippedImages > 0 {
+			reqLog.Warn("agent.images.persist_skipped", "skipped image references during turn persistence", config.F("skipped_image_count", turn.SkippedImages), config.F("status", "degraded"))
+		}
 		storedTurn = turn
 		persistenceStatus = "pending"
 		if err := a.userMemory.MarkSessionTurnDelivered(persistCtx, senderID, turn.ID); err != nil {
@@ -1828,13 +1831,17 @@ finalize:
 				return nil, fmt.Errorf("persist generated images: %w", err)
 			}
 		}
+		if storedTurn.SkippedImages > 0 {
+			reqLog.Warn("agent.images.persist_skipped", "skipped image references during turn persistence", config.F("skipped_image_count", storedTurn.SkippedImages), config.F("status", "degraded"))
+		}
 		if len(generatedImages) > 0 && storedTurn.ID == 0 {
 			return nil, errPersistStored
 		}
 		if storedTurn.ID > 0 {
 			persistenceStatus = "pending"
-			if len(generatedImages) > 0 {
-				reqLog.Debug("agent.images.stored", "stored pending session images", config.F("image_count", len(generatedImages)))
+			if len(generatedImages) > 0 && storedTurn.SkippedImages < len(imagesForStorage) {
+				storedImageCount := len(imagesForStorage) - storedTurn.SkippedImages
+				reqLog.Debug("agent.images.stored", "stored pending session images", config.F("image_count", storedImageCount))
 			}
 		}
 	}

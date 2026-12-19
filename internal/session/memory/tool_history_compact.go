@@ -147,8 +147,9 @@ func clearCompactCall(call *compactToolHistoryCall) bool {
 // progressively clears optional per-call metadata from oldest calls and finally
 // falls back to an empty compact batch list, which readers reconstruct from
 // the message rows. It never fails while structural rows remain available.
-func fitProfileExchangeStateMetadata(state profileExchangeState, history ToolHistory) (string, error) {
+func fitProfileExchangeStateMetadata(state profileExchangeState, history ToolHistory) (string, int, error) {
 	compact := compactToolHistoryFrom(history)
+	droppedImages := 0
 	try := func(candidate compactToolHistory) (string, bool, error) {
 		trace, err := json.Marshal(candidate)
 		if err != nil {
@@ -165,9 +166,9 @@ func fitProfileExchangeStateMetadata(state profileExchangeState, history ToolHis
 		return string(encoded), true, nil
 	}
 	if encoded, fits, err := try(compact); err != nil {
-		return "", err
+		return "", droppedImages, err
 	} else if fits {
-		return encoded, nil
+		return encoded, droppedImages, nil
 	}
 	compact.Trimmed = true
 	for batchIndex := range compact.Batches {
@@ -176,17 +177,26 @@ func fitProfileExchangeStateMetadata(state profileExchangeState, history ToolHis
 				continue
 			}
 			if encoded, fits, err := try(compact); err != nil {
-				return "", err
+				return "", droppedImages, err
 			} else if fits {
-				return encoded, nil
+				return encoded, droppedImages, nil
 			}
 		}
 	}
 	compact.Batches = []compactToolHistoryBatch{}
 	if encoded, fits, err := try(compact); err != nil {
-		return "", err
+		return "", droppedImages, err
 	} else if fits {
-		return encoded, nil
+		return encoded, droppedImages, nil
 	}
-	return "", errTurnMetadataSize
+	for len(state.Images) > 0 {
+		state.Images = state.Images[1:]
+		droppedImages++
+		if encoded, fits, err := try(compact); err != nil {
+			return "", droppedImages, err
+		} else if fits {
+			return encoded, droppedImages, nil
+		}
+	}
+	return "", droppedImages, errTurnMetadataSize
 }

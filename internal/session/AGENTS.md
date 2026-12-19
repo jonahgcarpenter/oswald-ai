@@ -87,7 +87,11 @@ cross-file/SQLite/delivery transaction exists — that absence is deliberate, an
 must follow the locks.
 
 Images: at most 4 refs per exchange, 8 per session, and only delivered active-generation refs
-load. Cache files expire after 24h and are never reconstructed from SQLite.
+load. Turn image preparation/validation/cache I/O runs before the SQLite transaction; invalid,
+missing, cache-failed, or excess refs are skipped individually (newest valid refs win the four-ref
+budget) with a skipped count rather than rolling back the transcript. Metadata fallback may drop
+image refs only after compact-history trimming. Cache files expire after 24h and are never
+reconstructed from SQLite.
 
 ## Compaction (`compaction/summarizer.go`, `budget/`)
 
