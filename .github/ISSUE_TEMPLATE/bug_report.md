@@ -4,8 +4,8 @@ about: Something broken in Oswald AI
 labels: bug
 ---
 
-<!-- Fill each section. An issue without Evidence (repro + exact line) will
-     go back for questions before any fix is attempted.
+<!-- Fill each section. An issue missing a required section or an exact
+     file:line in Evidence will be labeled needs-more-info until updated.
      File with: gh issue create --template bug_report.md --label bug --body-file <file> --title "..." -->
 
 ## Claim
@@ -22,15 +22,16 @@ labels: bug
 - Repro:
 - Exact line:
 
+## Scope
+
+<!-- Answer each (schema/external-name changes need explicit approval):
+     - Database/schema impact: yes / no
+     - External names affected (tools, commands, routes, log events): yes / no -->
+
 ## Area
 
-<!-- One of: app, agent, broker, session, tools, workspace, transport,
-     providers, mcp, platform. Delete the rest. -->
-
-## Verification
-
-<!-- Tagged commands run, e.g. go test -tags sqlite_fts5 ./internal/agent/.
-     State what passed and what failed. -->
+<!-- One of: app, agent, broker, delegate, session, skills, tools, vault,
+     workspace, transport, providers, mcp, platform, plugins. Delete the rest. -->
 
 ## Secrets check
 

@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Contributing guide
+    url: https://github.com/jonahgcarpenter/oswald-ai/blob/master/CONTRIBUTING.md
+    about: Development setup, validation commands, PR and merge rules
+  - name: Development guide (AGENTS.md)
     url: https://github.com/jonahgcarpenter/oswald-ai/blob/master/AGENTS.md
-    about: Read the hub plus the area guide before proposing changes
+    about: Architecture, invariants, and area guides before proposing changes
