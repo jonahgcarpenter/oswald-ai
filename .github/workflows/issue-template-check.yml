@@ -18,57 +18,87 @@ jobs:
           script: |
             const body = context.payload.issue.body || '';
             const labels = (context.payload.issue.labels || []).map(l => l.name);
-            // Infer the type from the body shape so labels land correctly no
-            // matter how the issue was filed (web UI applies template
-            // frontmatter; gh CLI needs --label passed explicitly).
-            const hasBugShape = body.includes('## Claim') && body.includes('## Evidence');
-            const hasFeatureShape = body.includes('## Problem') && body.includes('## Proposed shape');
-            const hasModificationShape = body.includes('## Current behavior') && body.includes('## Proposed change');
-            if (!labels.includes('bug') && !labels.includes('feature') && !labels.includes('modification')) {
-              const inferred = hasBugShape ? 'bug' : (hasModificationShape ? 'modification' : (hasFeatureShape ? 'feature' : null));
-              if (inferred) {
-                await github.rest.issues.addLabels({
-                  ...context.repo,
-                  issue_number: context.payload.issue.number,
-                  labels: [inferred],
-                });
-                labels.push(inferred);
-              }
-            }
-            const isBug = labels.includes('bug');
-            const isModification = labels.includes('modification');
-            const required = isBug
-              ? ['## Claim', '## Evidence', '## Area', '## Verification', '## Secrets check']
-              : (isModification
-                ? ['## Current behavior', '## Proposed change', '## Motivation', '## Scope', '## Area', '## Secrets check']
-                : ['## Problem', '## Proposed shape', '## Scope']);
+            const TYPES = ['bug', 'feature', 'modification'];
+            const MARKER = '<!-- issue-template-check -->';
+            const specs = {
+              bug: {
+                shape: ['Claim', 'Evidence'],
+                required: ['Claim', 'Evidence', 'Scope', 'Area', 'Secrets check'],
+                lineSection: 'Evidence',
+                lineLabel: 'exact file:line in Evidence',
+                hint: 'an issue without Evidence (repro + exact line) goes back for questions before any fix',
+              },
+              modification: {
+                shape: ['Current behavior', 'Proposed change'],
+                required: ['Current behavior', 'Proposed change', 'Motivation', 'Scope', 'Area', 'Secrets check'],
+                lineSection: 'Current behavior',
+                lineLabel: 'exact file:line in Current behavior',
+                hint: 'a request without Current behavior (exact line) and Proposed change goes back for questions first',
+              },
+              feature: {
+                shape: ['Problem', 'Proposed shape'],
+                required: ['Problem', 'Proposed shape', 'Alternatives considered', 'Scope', 'Area', 'Secrets check'],
+                lineSection: null,
+                lineLabel: null,
+                hint: 'a request without Problem, Proposed shape, Alternatives considered, Scope, Area, and Secrets check goes back for questions first',
+              },
+            };
+
+            const escapeRegex = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const headingRe = name => new RegExp(`^##\\s+${escapeRegex(name)}\\s*$`);
+            const lines = body.split(/\r?\n/);
+            const hasHeading = name => lines.some(line => headingRe(name).test(line));
+            const extractSection = name => {
+              const start = lines.findIndex(line => headingRe(name).test(line));
+              if (start === -1) return '';
+              const rest = lines.slice(start + 1);
+              const end = rest.findIndex(line => /^##\s+/.test(line));
+              return (end === -1 ? rest : rest.slice(0, end)).join('\n');
+            };
             const stripComments = s => s.replace(/<!--[\s\S]*?-->/g, '').trim();
-            const missing = [];
-            for (const h of required) {
-              const section = (body.split(h)[1] || '').split(/^## /m)[0] || '';
-              if (stripComments(section) === '') missing.push(h);
-            }
-            const needsLine = isBug || isModification;
-            if (needsLine && !/[a-z_]+\/[a-z_0-9]+\.go:\d+/i.test(stripComments(body))) {
-              missing.push(isBug ? 'exact file:line in Evidence' : 'exact file:line in Current behavior');
-            }
-            if (missing.length > 0) {
-              const hint = isBug
-                ? 'an issue without Evidence (repro + exact line) goes back for questions before any fix'
-                : (isModification
-                  ? 'a request without Current behavior (exact line) and Proposed change goes back for questions first'
-                  : 'a request without Problem, Proposed shape, and Scope goes back for questions first');
+            const hasShape = type => specs[type].shape.every(hasHeading);
+            const lineRefRe = /(?:^|[\s(\x60\[<])(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.[A-Za-z][A-Za-z0-9]*:\d+/m;
+
+            // Only act on issues that carry exactly one type label or match
+            // exactly one template shape. Everything else is left untouched.
+            const typeLabels = labels.filter(l => TYPES.includes(l));
+            if (typeLabels.length > 1) return;
+            let type = typeLabels[0];
+            if (!type) {
+              const matches = TYPES.filter(hasShape);
+              if (matches.length !== 1) return;
+              type = matches[0];
+              // gh CLI filings do not get template frontmatter labels; infer
+              // the label from the body shape in that case only.
               await github.rest.issues.addLabels({
                 ...context.repo,
                 issue_number: context.payload.issue.number,
-                labels: ['needs-more-info'],
+                labels: [type],
               });
-              await github.rest.issues.createComment({
-                ...context.repo,
-                issue_number: context.payload.issue.number,
-                body: `Thanks for filing. This looks incomplete — missing or empty: ${missing.map(m => `\`${m}\``).join(', ')}.\n\nPlease update the body using the template at \`.github/ISSUE_TEMPLATE/\`; ${hint}.`,
-              });
-            } else {
+              labels.push(type);
+            }
+            const spec = specs[type];
+
+            const missing = [];
+            for (const name of spec.required) {
+              if (stripComments(extractSection(name)) === '') missing.push(`## ${name}`);
+            }
+            if (spec.lineSection) {
+              const section = stripComments(extractSection(spec.lineSection));
+              if (!lineRefRe.test(section)) missing.push(spec.lineLabel);
+            }
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...context.repo,
+              issue_number: context.payload.issue.number,
+              per_page: 100,
+            });
+            const sticky = comments.find(c => {
+              if (!c.body || !c.body.includes(MARKER)) return false;
+              return c.user && (c.user.type === 'Bot' || c.user.login === 'github-actions[bot]');
+            });
+
+            if (missing.length === 0) {
               try {
                 await github.rest.issues.removeLabel({
                   ...context.repo,
@@ -78,4 +108,36 @@ jobs:
               } catch (e) {
                 if (e.status !== 404) throw e;
               }
+              if (sticky) {
+                await github.rest.issues.deleteComment({
+                  ...context.repo,
+                  comment_id: sticky.id,
+                });
+              }
+              return;
+            }
+
+            if (!labels.includes('needs-more-info')) {
+              await github.rest.issues.addLabels({
+                ...context.repo,
+                issue_number: context.payload.issue.number,
+                labels: ['needs-more-info'],
+              });
+            }
+            const commentBody = `${MARKER}
+            Thanks for filing. This looks incomplete — missing or empty: ${missing.map(m => `\`${m}\``).join(', ')}.
+
+            Please update the body using the template at \`.github/ISSUE_TEMPLATE/\`; ${spec.hint}. I will update this comment automatically when the body changes.`.replace(/^[ \t]+/gm, '');
+            if (!sticky) {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: context.payload.issue.number,
+                body: commentBody,
+              });
+            } else if (sticky.body !== commentBody) {
+              await github.rest.issues.updateComment({
+                ...context.repo,
+                comment_id: sticky.id,
+                body: commentBody,
+              });
             }

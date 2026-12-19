@@ -4,8 +4,8 @@ about: Change existing functionality in Oswald AI
 labels: modification
 ---
 
-<!-- Fill each section. A request that does not identify the current behavior
-     (exact line) and the proposed change goes back for questions first.
+<!-- Fill each section. An issue missing a required section or an exact
+     file:line in Current behavior will be labeled needs-more-info until updated.
      File with: gh issue create --template modification.md --label modification --body-file <file> --title "..." -->
 
 ## Current behavior
@@ -15,9 +15,7 @@ labels: modification
 
 ## Proposed change
 
-<!-- What should change, and which area owns it?
-     (app, agent, broker, session, tools, workspace, transport,
-      providers, mcp, platform) -->
+<!-- What should change? -->
 
 ## Motivation
 
@@ -33,8 +31,8 @@ labels: modification
 
 ## Area
 
-<!-- One of: app, agent, broker, session, tools, workspace, transport,
-     providers, mcp, platform. Delete the rest. -->
+<!-- One of: app, agent, broker, delegate, session, skills, tools, vault,
+     workspace, transport, providers, mcp, platform, plugins. Delete the rest. -->
 
 ## Secrets check
 

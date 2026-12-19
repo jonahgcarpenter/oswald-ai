@@ -46,7 +46,8 @@ fixing it; change-detector or source-reading tests.
 where the behavior manifests has an unverified premise.
 
 **Filing issues:** use `.github/ISSUE_TEMPLATE/bug_report.md`, `feature_request.md`,
-or `modification.md` as the body shape. No Evidence section (repro + exact line), no fix — the issue goes
+or `modification.md` as the body shape. Workflow, validation, PR, and merge rules live in
+`CONTRIBUTING.md`. No Evidence section (repro + exact line), no fix — the issue goes
 back for questions first.
 
 **Security:** endpoints, catalogs, commands, and credentials are trusted operator configuration, not
@@ -127,7 +128,8 @@ Moving a symbol means fixing its docs in the same change.
   and generation fences.
 - **Never rename the outside world.** Preserve external tool names, JSON fields, commands, routes,
   environment references, log keys, and persisted formats during internal refactors.
-- **Do not edit `README.md`** unless the user explicitly requests it. Update contributor docs here.
+- **Do not edit `README.md`** unless the user explicitly requests it. Update contributor docs
+  (`AGENTS.md`, area guides, or `CONTRIBUTING.md`).
 - **Branches:** short kebab-case summary only (e.g. `imessage-stop-typing`).
 - **Commits:** `<type>: <change>` subject (e.g. `fix: stop typing indicator after each send`); one to
   two line body naming the area plus what changed.
@@ -151,4 +153,5 @@ Moving a symbol means fixing its docs in the same change.
 | `internal/transport/` | `internal/transport/AGENTS.md` | admission, mentions, replies, streaming, outbound, media normalization |
 | `internal/providers/` | `internal/providers/AGENTS.md` | LLM contract, web backends, image generation graphs |
 | `internal/mcp/` | `internal/mcp/AGENTS.md` | bridge protocol, projection, OAuth, trusted-operator boundary |
+| `internal/plugins/` | `internal/plugins/AGENTS.md` | frozen manifest, per-profile installs, node sidecar, hooks, shims |
 | `internal/platform/` | `internal/platform/AGENTS.md` | config, state handles, routing/identity, cron, shared contracts, logging |
