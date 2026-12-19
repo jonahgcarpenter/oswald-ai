@@ -102,7 +102,7 @@ func (s *ProfileStore) populateRecall(ctx context.Context, index *sql.DB, owner 
 	if roles == nil {
 		roles = map[string]bool{"user": true, "assistant": true}
 	}
-	query := `SELECT m.session_id,m.id,m.role,COALESCE(m.content,''),COALESCE(m.tool_name,''),COALESCE(m.tool_calls,''),s.started_at,COALESCE(s.title,''),COALESCE(v.value,'')
+	query := `SELECT m.session_id,m.id,m.role,COALESCE(m.content,''),COALESCE(m.tool_name,''),COALESCE(m.tool_calls,''),COALESCE(m.tool_call_id,''),COALESCE(m.reasoning,''),COALESCE(m.finish_reason,''),m.timestamp,s.started_at,COALESCE(s.title,''),COALESCE(v.value,'')
 FROM messages m JOIN sessions s ON s.id=m.session_id
 LEFT JOIN state_meta v ON m.role='assistant' AND v.key=('oswald:v1:turn:'||m.session_id||':'||m.id)
 WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
@@ -143,13 +143,26 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 	}
 	defer insert.Close()
 	previous, skip := "", false
+	bufferSession := ""
+	var turnRows []historyRow
 	for rows.Next() {
-		var id, role, content, tool, calls, title, encoded string
+		var id, role, content, tool, calls, toolCallID, reasoning, finishReason, title, encoded string
 		var messageID int64
-		var started float64
-		if err := rows.Scan(&id, &messageID, &role, &content, &tool, &calls, &started, &title, &encoded); err != nil {
+		var started, timestamp float64
+		if err := rows.Scan(&id, &messageID, &role, &content, &tool, &calls, &toolCallID, &reasoning, &finishReason, &timestamp, &started, &title, &encoded); err != nil {
 			return err
 		}
+		if id != bufferSession {
+			turnRows = nil
+			bufferSession = id
+		}
+		if role == "user" {
+			turnRows = nil
+		}
+		turnRows = append(turnRows, historyRow{
+			ID: messageID, Role: role, Content: content, ToolCalls: calls, ToolName: tool,
+			ToolCallID: toolCallID, Reasoning: reasoning, FinishReason: finishReason, Timestamp: timestamp,
+		})
 		if id != previous {
 			root := roots[id]
 			previous, skip = id, root == "" || excluded[root] || subtree[id]
@@ -159,10 +172,7 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 				}
 			}
 		}
-		if skip {
-			continue
-		}
-		if roles[role] {
+		if !skip && roles[role] {
 			if role == "tool" {
 				// Tool result text stays policy-gated: searchable tool
 				// matches come from the owning exchange's history
@@ -174,8 +184,8 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 				return err
 			}
 		}
-		if roles["tool"] && encoded != "" {
-			history, err := searchExchangeHistory(encoded)
+		if !skip && roles["tool"] && encoded != "" {
+			history, err := decodeProfileExchangeHistoryWithRows(encoded, turnRows, messageID)
 			if err != nil {
 				return err
 			}
@@ -191,6 +201,9 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 					return err
 				}
 			}
+		}
+		if encoded != "" {
+			turnRows = nil
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -242,12 +255,4 @@ func (s *ProfileStore) searchLineageRoots(ctx context.Context, owner string) (ma
 func escapeLikePrefix(value string) string {
 	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return replacer.Replace(value)
-}
-
-func searchExchangeHistory(encoded string) (ToolHistory, error) {
-	state, err := decodeProfileExchange(encoded)
-	if err != nil {
-		return ToolHistory{}, err
-	}
-	return DecodeToolHistory(state.History)
 }

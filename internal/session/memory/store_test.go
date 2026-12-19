@@ -461,7 +461,8 @@ func TestAppendPersistsPerIterationToolReasoning(t *testing.T) {
 			},
 		},
 	}}
-	if _, err := s.AppendPendingSessionTurn(ctx, SessionTurnWrite{UserID: "alice", SessionID: key, Generation: 1, UserText: "hello", AssistantText: "done", History: history, AssistantFinishReason: "stop", AssistantReasoning: "final reasoning", Pressure: SessionPromptPressure{Tokens: 1, Limit: 100, Version: "v1"}}); err != nil {
+	turn, err := s.AppendPendingSessionTurn(ctx, SessionTurnWrite{UserID: "alice", SessionID: key, Generation: 1, UserText: "hello", AssistantText: "done", History: history, AssistantFinishReason: "stop", AssistantReasoning: "final reasoning", Pressure: SessionPromptPressure{Tokens: 1, Limit: 100, Version: "v1"}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	type row struct {
@@ -509,7 +510,14 @@ func TestAppendPersistsPerIterationToolReasoning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, err := DecodeToolHistory(state.History)
+	if state.History == "" || !strings.Contains(state.History, `"version":2`) {
+		t.Fatalf("state history is not compact v2 metadata: %s", state.History)
+	}
+	sessionID, err := s.ActiveSessionID(ctx, "alice", key, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeProfileExchangeHistory(ctx, s.db.SQL(), sessionID, turn.ID, encoded)
 	if err != nil {
 		t.Fatal(err)
 	}

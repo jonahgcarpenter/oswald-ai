@@ -88,6 +88,13 @@ func (s *ProfileStore) messageByID(ctx context.Context, owner, sessionID string,
 	if err != nil {
 		return nil, err
 	}
+	if message.stateHistory != "" {
+		history, err := decodeProfileExchangeHistory(ctx, s.db.SQL(), sessionID, message.ID, message.stateHistory)
+		if err != nil {
+			return nil, err
+		}
+		message.History = history
+	}
 	return &message, nil
 }
 
@@ -113,6 +120,10 @@ func (s *ProfileStore) windowMessages(ctx context.Context, owner, sessionID stri
 	rows.Close()
 	if iterationErr != nil {
 		return nil, iterationErr
+	}
+	messages, err = hydrateSearchMessages(ctx, s.db.SQL(), sessionID, messages)
+	if err != nil {
+		return nil, err
 	}
 	if !forward {
 		for left, right := 0, len(messages)-1; left < right; left, right = left+1, right-1 {
@@ -182,6 +193,10 @@ func (s *ProfileStore) transcriptChunk(ctx context.Context, owner, sessionID str
 	if iterationErr != nil {
 		return nil, iterationErr
 	}
+	messages, err = hydrateSearchMessages(ctx, s.db.SQL(), sessionID, messages)
+	if err != nil {
+		return nil, err
+	}
 	if descending {
 		for left, right := 0, len(messages)-1; left < right; left, right = left+1, right-1 {
 			messages[left], messages[right] = messages[right], messages[left]
@@ -221,5 +236,5 @@ func (s *ProfileStore) SessionAllMessages(ctx context.Context, owner, sessionID 
 	if iterationErr != nil {
 		return nil, iterationErr
 	}
-	return messages, nil
+	return hydrateSearchMessages(ctx, s.db.SQL(), id, messages)
 }

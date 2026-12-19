@@ -35,11 +35,17 @@ model pins remain. Active sessions are never pruned.
 
 - `oswald:v1:files:<sid>` (≤32 KiB): first-writer-wins frozen USER/MEMORY pair. Both strings
   required; incomplete snapshots fail closed.
-- `oswald:v1:turn:<sid>:<id>` (≤256 KiB): correlated user message ID, bounded native tool history,
-  successful tool names, prompt pressure, delivery state, generated-image references.
+- `oswald:v1:turn:<sid>:<id>` (≤256 KiB): correlated user message ID, compact native tool-history
+  metadata (version 2), successful tool names, prompt pressure, delivery state, generated-image
+  references. Full tool arguments/results and assistant tool-batch content/reasoning live once in
+  the exchange's `messages` rows; readers hydrate compact v2 traces from those rows. Legacy version 1
+  full traces in this field remain readable unchanged. Per-row bounds: 128 KiB turn/batch text,
+  32,768-rune reasoning, 16 KiB tool arguments, 16,000-rune tool results. If compact metadata would
+  still exceed the 256 KiB envelope, oldest optional call metadata is trimmed first and readers fall
+  back to message rows rather than dropping the turn.
 - `oswald:v1:summary:<sid>` (≤64 KiB) and `oswald:v1:compression:<sid>:<from>:<through>:<contract>`
   (≤64 KiB, at most 4 submissions): durable artifacts with source ranges, retry state, exact leases,
-  and provider credits. Tool history as encoded is capped at 256 KiB.
+  and provider credits.
 - `oswald:v1:session_model:<source>:<session_key>` (≤1 KiB): version-1 JSON `{provider, model}`.
   Conversation-keyed so it survives `/new`; runtime-owned, never swept (deliberately absent from
   the `SweepProfile` prefix list), and changed only by setting another model.

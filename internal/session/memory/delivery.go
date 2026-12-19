@@ -179,32 +179,38 @@ func (s *ProfileStore) deliveredProfileTurns(ctx context.Context, owner, key str
 	if err != nil {
 		return nil, err
 	}
-	var turns []SessionTurn
+	type rawTurn struct {
+		turn    SessionTurn
+		encoded string
+	}
+	var raw []rawTurn
 	for rows.Next() {
-		var turn SessionTurn
-		var encoded string
-		if err := rows.Scan(&turn.ID, &turn.UserText, &turn.AssistantText, &encoded); err != nil {
+		var entry rawTurn
+		if err := rows.Scan(&entry.turn.ID, &entry.turn.UserText, &entry.turn.AssistantText, &entry.encoded); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		state, err := decodeProfileExchange(encoded)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		turn.ToolHistory, err = DecodeToolHistory(state.History)
-		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("decode profile exchange history: %w", err)
-		}
-		turn.ToolNames = state.ToolNames
-		turn.SessionID, turn.UserID, turn.Generation = key, owner, generation
-		turns = append(turns, turn)
+		raw = append(raw, entry)
 	}
 	iterationErr := rows.Err()
 	rows.Close()
 	if iterationErr != nil {
 		return nil, iterationErr
+	}
+	turns := make([]SessionTurn, 0, len(raw))
+	for _, entry := range raw {
+		state, err := decodeProfileExchange(entry.encoded)
+		if err != nil {
+			return nil, err
+		}
+		turn := entry.turn
+		turn.ToolHistory, err = hydrateStoredToolHistory(ctx, tx, id, turn.ID, state)
+		if err != nil {
+			return nil, fmt.Errorf("decode profile exchange history: %w", err)
+		}
+		turn.ToolNames = state.ToolNames
+		turn.SessionID, turn.UserID, turn.Generation = key, owner, generation
+		turns = append(turns, turn)
 	}
 	return turns, tx.Commit()
 }
