@@ -66,13 +66,18 @@ model pins remain. Active sessions are never pruned.
 
 Search is a disposable in-memory FTS5 projection over eligible rows — no new persisted index. The
 live session and its forks are excluded from discovery and browse; older lineage generations stay
-recallable, deduped to one entry per lineage root. In a group turn the owner's projection widens
-to their DMs plus the live group (other groups excluded) while each peer projection is constrained
-to that group prefix; group reads merge every member slice chronologically with per-message
-`profile`/`sender`/`scope` attribution, omitting the live slice already in context. Peer DMs and
-non-member groups fail closed without revealing which sessions exist elsewhere. Model-facing times
-render in the install's zone with an explicit suffix (UTC storage never changes); discovery
-headlines use the match instant with the session opening kept secondary.
+recallable, deduped to one entry per lineage root. Every profile store owns only its own sessions,
+messages, and `state_meta`; cross-profile recall is a read-only request-time union, never a copy or
+write across profile databases. In a group turn the owner's projection searches every session in
+the owner's `state.db` (owner DMs, all owner groups/channels), while each peer projection is
+constrained to the exact live group prefix (the current Discord channel or iMessage group chat).
+In a DM turn no peer projection is searched. Group reads merge every live-group member slice
+chronologically with per-message `profile`/`sender`/`scope` attribution, omitting the live slice
+already in context; an owner session from a non-live group is readable owner-only and never pulls
+in peer rows. Peer DMs, peer sessions from other groups, and non-member groups fail closed without
+revealing which sessions exist elsewhere. Model-facing times render in the install's zone with an
+explicit suffix (UTC storage never changes); discovery headlines use the match instant with the
+session opening kept secondary.
 
 ## Soul and files (why two mechanisms)
 

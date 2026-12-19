@@ -49,15 +49,15 @@ type discoveryArgs struct {
 // time, so a shared map populated during startup is safe to pass before it is
 // complete.
 func NewHandler(store *memory.ProfileStore, peerMaps ...map[string]*memory.ProfileStore) func(context.Context, map[string]interface{}) (governance.Result, error) {
-	peers := map[string]*memory.ProfileStore{}
-	for _, m := range peerMaps {
-		for name, peer := range m {
-			if peer != nil {
-				peers[name] = peer
+	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
+		peers := map[string]*memory.ProfileStore{}
+		for _, m := range peerMaps {
+			for name, peer := range m {
+				if peer != nil {
+					peers[name] = peer
+				}
 			}
 		}
-	}
-	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
 		if err := ctx.Err(); err != nil {
 			return governance.Result{}, err
 		}
@@ -121,7 +121,7 @@ func NewHandler(store *memory.ProfileStore, peerMaps ...map[string]*memory.Profi
 			parsed.LiveSessionID = liveSessionID
 			return discover(ctx, ownerStore, peers, owner, parsed)
 		}
-		return browse(ctx, ownerStore, owner, liveSessionID, intArgDefault(args, "limit", browseDefaultLimit))
+		return browse(ctx, ownerStore, peers, owner, liveSessionID, intArgDefault(args, "limit", browseDefaultLimit))
 	}
 }
 
@@ -301,11 +301,8 @@ func relativeDuration(value string) (time.Duration, bool) {
 func discover(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner string, parsed discoveryArgs) (governance.Result, error) {
 	hits := []discoverHit{}
 	scopeSource, scopeGroup, inGroup := liveGroupScope(ctx, ownerStore, owner, parsed.LiveSessionID)
+	// The owner always searches their complete own state across all sessions.
 	ownFilter := memory.SearchFilter{Query: parsed.Query, Limit: parsed.Limit, Sort: parsed.Sort, After: parsed.After, Before: parsed.Before, Exclude: parsed.Exclude, Roles: parsed.Roles, LiveSessionID: parsed.LiveSessionID}
-	if inGroup {
-		// Owner in a group turn sees their own DMs plus the live group.
-		ownFilter.GroupSource, ownFilter.GroupID, ownFilter.AllowDMs = scopeSource, scopeGroup, true
-	}
 	own, err := ownerStore.DiscoverySessions(ctx, owner, ownFilter)
 	if err != nil {
 		return governance.Result{}, fmt.Errorf("session_search: %w", err)
@@ -331,6 +328,15 @@ func discover(ctx context.Context, ownerStore *memory.ProfileStore, peers map[st
 			}
 		}
 	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].Session.MatchScore != hits[j].Session.MatchScore {
+			return hits[i].Session.MatchScore < hits[j].Session.MatchScore
+		}
+		if hits[i].Profile != hits[j].Profile {
+			return hits[i].Profile < hits[j].Profile
+		}
+		return hits[i].Session.SessionID < hits[j].Session.SessionID
+	})
 	if len(hits) > parsed.Limit {
 		hits = hits[:parsed.Limit]
 	}
@@ -431,19 +437,22 @@ func findSessionStores(ctx context.Context, ownerStore *memory.ProfileStore, pee
 	return matches
 }
 
-// checkGroupRead verifies a group anchor belongs to the live group
-// conversation. DM keys and other groups fail closed without revealing which
-// sessions exist elsewhere.
-func checkGroupRead(ctx context.Context, ownerStore *memory.ProfileStore, owner, liveSessionID, key string) (source, group string, err error) {
+// groupReadAccess authorizes group-session reads. The live group is a shared
+// cross-profile pot; an owner's session in another group is owner-only; any
+// peer session outside the live group and every DM key fail closed.
+func groupReadAccess(ctx context.Context, ownerStore *memory.ProfileStore, owner, liveSessionID, key, targetProfile string) (source, group string, ownerOnly bool, err error) {
 	source, group, parsed := memory.ParseGroupSessionKey(key)
 	if !parsed {
-		return "", "", errGroupNotFound
+		return "", "", false, errGroupNotFound
 	}
 	scopeSource, scopeGroup, ok := liveGroupScope(ctx, ownerStore, owner, liveSessionID)
-	if !ok || scopeSource != source || scopeGroup != group {
-		return "", "", errGroupNotFound
+	if ok && scopeSource == source && scopeGroup == group {
+		return source, group, false, nil
 	}
-	return source, group, nil
+	if targetProfile == owner {
+		return source, group, true, nil
+	}
+	return "", "", false, errGroupNotFound
 }
 
 func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID string, anchor int64, window int, includeReasoning bool) (governance.Result, error) {
@@ -452,11 +461,12 @@ func scroll(ctx context.Context, ownerStore *memory.ProfileStore, peers map[stri
 		return governance.Result{}, errSessionNotFound
 	}
 	target := matches[0]
-	if source, group, ok := parseGroupKey(target.Key); ok {
-		if _, _, err := checkGroupRead(ctx, ownerStore, owner, liveSessionID, target.Key); err != nil {
+	if _, _, ok := parseGroupKey(target.Key); ok {
+		source, group, ownerOnly, err := groupReadAccess(ctx, ownerStore, owner, liveSessionID, target.Key, target.Profile)
+		if err != nil {
 			return governance.Result{}, err
 		}
-		return scrollGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group, target, anchor, window, includeReasoning)
+		return scrollGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group, ownerOnly, target, anchor, window, includeReasoning)
 	}
 	if target.Profile != owner {
 		return governance.Result{}, errGroupNotFound
@@ -491,11 +501,12 @@ func read(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string
 		return governance.Result{}, errSessionNotFound
 	}
 	target := matches[0]
-	if source, group, ok := parseGroupKey(target.Key); ok {
-		if _, _, err := checkGroupRead(ctx, ownerStore, owner, liveSessionID, target.Key); err != nil {
+	if _, _, ok := parseGroupKey(target.Key); ok {
+		source, group, ownerOnly, err := groupReadAccess(ctx, ownerStore, owner, liveSessionID, target.Key, target.Profile)
+		if err != nil {
 			return governance.Result{}, err
 		}
-		return readGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group, includeReasoning)
+		return readGroup(ctx, ownerStore, peers, owner, liveSessionID, sessionID, source, group, ownerOnly, includeReasoning)
 	}
 	if target.Profile != owner {
 		return governance.Result{}, errGroupNotFound
@@ -529,7 +540,7 @@ func parseGroupKey(key string) (source, group string, ok bool) {
 	return memory.ParseGroupSessionKey(key)
 }
 
-func browse(ctx context.Context, ownerStore *memory.ProfileStore, owner, liveSessionID string, limit int) (governance.Result, error) {
+func browse(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID string, limit int) (governance.Result, error) {
 	if limit < 1 {
 		limit = browseDefaultLimit
 	}
@@ -537,13 +548,37 @@ func browse(ctx context.Context, ownerStore *memory.ProfileStore, owner, liveSes
 		limit = maxLimit
 	}
 	scopeSource, scopeGroup, inGroup := liveGroupScope(ctx, ownerStore, owner, liveSessionID)
-	var groupSource, groupID string
-	if inGroup {
-		groupSource, groupID = scopeSource, scopeGroup
-	}
-	records, err := ownerStore.RecentSessionsExcluding(ctx, owner, liveSessionID, limit, groupSource, groupID)
+	records, err := ownerStore.RecentSessionsExcluding(ctx, owner, liveSessionID, limit, "", "")
 	if err != nil {
 		return governance.Result{}, fmt.Errorf("session_search: %w", err)
+	}
+	if inGroup {
+		for _, name := range orderedPeers(peers, owner) {
+			if name == owner {
+				continue
+			}
+			peer := peers[name]
+			if peer == nil || peer.Profile() != name {
+				continue
+			}
+			peerRecords, err := peer.RecentSessionsExcluding(ctx, name, "", limit, scopeSource, scopeGroup)
+			if err != nil {
+				continue
+			}
+			records = append(records, peerRecords...)
+		}
+		sort.SliceStable(records, func(i, j int) bool {
+			if !records[i].LastActive.Equal(records[j].LastActive) {
+				return records[i].LastActive.After(records[j].LastActive)
+			}
+			if records[i].Profile != records[j].Profile {
+				return records[i].Profile < records[j].Profile
+			}
+			return records[i].SessionID < records[j].SessionID
+		})
+		if len(records) > limit {
+			records = records[:limit]
+		}
 	}
 	response, err := buildBrowse(owner, records)
 	if err != nil {

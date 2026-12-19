@@ -213,8 +213,8 @@ func TestBrowseDistinctLineagesAndResetHistoryRemainsSearchable(t *testing.T) {
 	if _, err := s.DiscoverySessions(canceled, s.profile, SearchFilter{Query: "resetkeyword"}); err == nil {
 		t.Fatal("canceled discovery succeeded")
 	}
-	if _, err := s.DiscoverySessions(ctx, s.profile, SearchFilter{Query: "\"unterminated"}); err == nil {
-		t.Fatal("invalid FTS syntax succeeded")
+	if results, err := s.DiscoverySessions(ctx, s.profile, SearchFilter{Query: "\"unterminated"}); err != nil || len(results) != 0 {
+		t.Fatalf("unterminated punctuation query should be safely treated as literals: results=%+v err=%v", results, err)
 	}
 }
 
@@ -263,5 +263,40 @@ func TestDiscoveryTemporalPreferenceBiasesEqualRelevance(t *testing.T) {
 		if err != nil || len(results) != 2 || results[0].SessionID != want {
 			t.Fatalf("%s ranking: %+v err=%v", sort, results, err)
 		}
+	}
+}
+
+func TestDiscoverySearchesSenderChatAttributionAndSafePunctuation(t *testing.T) {
+	s, _ := newProfileStateFixture(t)
+	ctx := context.Background()
+	key := "discord:general:markuser"
+	session, err := s.ResolveSessionContext(ctx, s.profile, key, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn, err := s.AppendPendingSessionTurn(ctx, SessionTurnWrite{
+		UserID: s.profile, SessionID: key, Generation: session.Generation,
+		UserText: "ordinary message without the sender word", AssistantText: "synthetic answer",
+		Platform: "discord", PlatformUserID: "markuser", PlatformDisplayName: "Mark Human",
+		ChatID: "general", ChatType: "group", ChatDisplayName: "general",
+		Pressure: SessionPromptPressure{Tokens: 1, Limit: 100, Version: "v1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkSessionTurnDelivered(ctx, s.profile, turn.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{"Mark", "Mark's question?", "general", "#general?"} {
+		results, err := s.DiscoverySessions(ctx, s.profile, SearchFilter{Query: query})
+		if err != nil || len(results) != 1 {
+			t.Fatalf("query %q results=%+v err=%v", query, results, err)
+		}
+		if results[0].Sender != "Mark Human" || results[0].Scope != "group:discord:general" {
+			t.Fatalf("query %q attribution = %+v", query, results[0])
+		}
+	}
+	if results, err := s.DiscoverySessions(ctx, s.profile, SearchFilter{Query: "!!! ???"}); err != nil || len(results) != 0 {
+		t.Fatalf("punctuation-only query results=%+v err=%v", results, err)
 	}
 }

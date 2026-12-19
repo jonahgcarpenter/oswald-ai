@@ -38,16 +38,21 @@ which gateways map to and the API intersects with caller `named`/`allowed_tools`
 - `session_search` — full searchable history with four inferred shapes: `query` (FTS5 discovery,
   BM25-ranked, lineage-deduped, default 5), `session_id` + `around_message_id` scroll (1–20 each side),
   `session_id` full read (first 20 / last 10 past 30 rows), no-args recent browse (default 3).
-  No `profile` argument: bare ids resolve owner-first across peer stores. In a group turn the
-  owner sees their DMs plus the live group while peer stores contribute that group only;
-  a group `session_id` merges every member slice chronologically (live slice omitted as
-  already in context) with per-message `profile`/`sender`/`scope` attribution, and `link`
-  values stay verbatim `@session:<profile>/<id>`. DMs and other groups fail closed as
-  `session not found in this group`. `include_reasoning` (default false) adds bounded assistant
-  reasoning traces with `reasoning_truncated`/`original_reasoning_chars`; the fifth detail shape
-  `session_id` + `message_id` + `reasoning_offset`/`reasoning_limit` pages the full stored trace
-  in bounded chunks (`reasoning_has_more`/`next_reasoning_offset`). Envelopes stay within
-  14,000 runes via progressive reduction that preserves navigation and attribution while marking
+  No `profile` argument: bare ids resolve owner-first across peer stores. The owner always searches
+  every session in their own `state.db` (DMs, all Discord channels, all iMessage chats) and browse
+  lists those sessions. In a group turn peer stores contribute only slices from that exact live
+  group (Discord channel or iMessage group chat), merged into discovery ranking and browse under
+  global limits; in a DM turn no peer store is queried. A live group `session_id` merges every
+  member slice chronologically (live slice omitted as already in context) with per-message
+  `profile`/`sender`/`scope` attribution, and `link` values stay verbatim
+  `@session:<profile>/<id>`. The owner's own session from a non-live group is readable owner-only
+  without peer rows. Peer DMs, peer sessions from other groups, and non-member groups fail closed as
+  `session not found in this group`; search text is compiled safely so punctuation is literal and
+  sender/profile/chat attribution is indexed. `include_reasoning` (default false) adds bounded
+  assistant reasoning traces with `reasoning_truncated`/`original_reasoning_chars`; the fifth detail
+  shape `session_id` + `message_id` + `reasoning_offset`/`reasoning_limit` pages the full stored trace
+  in bounded chunks (`reasoning_has_more`/`next_reasoning_offset`). Envelopes stay within 14,000
+  runes via progressive reduction that preserves navigation and attribution while marking
   truncation.
 - `web_search` — query ≤400 runes/50 words, ≤100 results requested (default 5), 16 KiB
   model envelope with tracking-stripped destinations.

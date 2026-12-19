@@ -304,6 +304,9 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	// Open every profile's state before constructing any per-profile tool
+	// registry so cross-profile session_search receives the complete peer map
+	// regardless of profile-name ordering.
 	for _, name := range names {
 		if ctx.Err() != nil {
 			return nil
@@ -331,6 +334,13 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		stores[name] = store
 		store.SetSessionRetention(profile.SessionInactivity, profile.SessionPruneAfter)
 		maintenanceStops = append(maintenanceStops, store.StartMaintenance())
+	}
+	for _, name := range names {
+		if ctx.Err() != nil {
+			return nil
+		}
+		profile, _ := directory.Config(name)
+		store := stores[name]
 		fileStore := files.NewProfileStore(profile.ProfileRoot, name)
 		cache := imagecache.NewProfileCache(profile.ProfileRoot, name)
 		mediaCache := docache.NewProfileMediaCache(profile.ProfileRoot, name)

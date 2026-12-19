@@ -31,11 +31,12 @@ func reasoningDetail(ctx context.Context, ownerStore *memory.ProfileStore, peers
 	group := ""
 	var role, reasoning string
 	found := false
-	if source, groupID, ok := parseGroupKey(target.Key); ok {
-		if _, _, err := checkGroupRead(ctx, ownerStore, owner, liveSessionID, target.Key); err != nil {
+	if _, _, ok := parseGroupKey(target.Key); ok {
+		source, groupID, ownerOnly, err := groupReadAccess(ctx, ownerStore, owner, liveSessionID, target.Key, target.Profile)
+		if err != nil {
 			return governance.Result{}, err
 		}
-		members, chatName, _, err := collectGroupMembers(ctx, ownerStore, peers, owner, liveSessionID, source, groupID)
+		members, chatName, _, err := collectGroupMembers(ctx, ownerStore, peers, owner, liveSessionID, source, groupID, ownerOnly)
 		if err != nil {
 			return governance.Result{}, err
 		}

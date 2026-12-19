@@ -58,21 +58,23 @@ type groupMemberHandle struct {
 // dropped when liveSessionID is set: that slice is already in the model's
 // active context. It returns the surviving members, a group label, and whether
 // any live slice was omitted.
-func collectGroupMembers(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, source, group string) ([]groupMemberHandle, string, bool, error) {
+func collectGroupMembers(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, source, group string, ownerOnly bool) ([]groupMemberHandle, string, bool, error) {
 	type namedStore struct {
 		store   *memory.ProfileStore
 		profile string
 	}
 	stores := []namedStore{{store: ownerStore, profile: owner}}
-	for _, name := range orderedPeers(peers, owner) {
-		if name == owner {
-			continue
+	if !ownerOnly {
+		for _, name := range orderedPeers(peers, owner) {
+			if name == owner {
+				continue
+			}
+			peer := peers[name]
+			if peer == nil || peer.Profile() != name {
+				continue
+			}
+			stores = append(stores, namedStore{store: peer, profile: name})
 		}
-		peer := peers[name]
-		if peer == nil || peer.Profile() != name {
-			continue
-		}
-		stores = append(stores, namedStore{store: peer, profile: name})
 	}
 	var members []groupMemberHandle
 	var chatName string
@@ -149,8 +151,8 @@ func sortAttributed(messages []attributedMessage) {
 // readGroup merges every member slice of one group conversation into a single
 // chronological read. DMs never enter: membership is listed per group prefix,
 // and peer DM rows live under different keys.
-func readGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID, source, group string, includeReasoning bool) (governance.Result, error) {
-	members, chatName, liveOmitted, err := collectGroupMembers(ctx, ownerStore, peers, owner, liveSessionID, source, group)
+func readGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID, source, group string, ownerOnly, includeReasoning bool) (governance.Result, error) {
+	members, chatName, liveOmitted, err := collectGroupMembers(ctx, ownerStore, peers, owner, liveSessionID, source, group, ownerOnly)
 	if err != nil {
 		return governance.Result{}, err
 	}
@@ -198,9 +200,9 @@ func readGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[s
 // scrollGroup centers a merged chronological window on an anchor living in
 // one member slice. The anchor session_id selects the member; the merged
 // neighbors come from every member by timestamp.
-func scrollGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID, source, group string, anchor sessionAnchor, anchorID int64, window int, includeReasoning bool) (governance.Result, error) {
+func scrollGroup(ctx context.Context, ownerStore *memory.ProfileStore, peers map[string]*memory.ProfileStore, owner, liveSessionID, sessionID, source, group string, ownerOnly bool, anchor sessionAnchor, anchorID int64, window int, includeReasoning bool) (governance.Result, error) {
 	window = max(minWindow, min(window, maxWindow))
-	members, chatName, _, err := collectGroupMembers(ctx, ownerStore, peers, owner, liveSessionID, source, group)
+	members, chatName, _, err := collectGroupMembers(ctx, ownerStore, peers, owner, liveSessionID, source, group, ownerOnly)
 	if err != nil {
 		return governance.Result{}, err
 	}

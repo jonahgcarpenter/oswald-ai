@@ -31,66 +31,83 @@ func (s *ProfileStore) discoverIndexed(ctx context.Context, owner string, filter
 	if _, err := index.ExecContext(ctx, `PRAGMA temp_store=MEMORY`); err != nil {
 		return nil, fmt.Errorf("configure recall projection: %w", err)
 	}
-	if _, err := index.ExecContext(ctx, `CREATE VIRTUAL TABLE recall USING fts5(content, tool_name, tool_calls, session_id UNINDEXED, message_id UNINDEXED, role UNINDEXED, started_at UNINDEXED)`); err != nil {
+	if _, err := index.ExecContext(ctx, `CREATE VIRTUAL TABLE recall USING fts5(content, tool_name, tool_calls, sender, scope, chat_name, profile, session_id UNINDEXED, message_id UNINDEXED, role UNINDEXED, started_at UNINDEXED)`); err != nil {
 		return nil, fmt.Errorf("initialize recall projection: %w", err)
 	}
 	if err := s.populateRecall(ctx, index, owner, filter, excluded, subtree); err != nil {
 		return nil, err
 	}
+	primary, fallback := compileFTSQuery(filter.Query)
+	if primary == "" {
+		return []SearchSession{}, nil
+	}
 	// Temporal preference gently biases relevance instead of replacing it with
 	// chronological ordering. Relevance and message id break deterministic ties.
-	order := "bm25(recall), message_id"
-	if filter.Sort == "newest" {
-		order = "bm25(recall) * (1.0 + 0.15 / (1.0 + max(0, ? - started_at) / 86400.0)), bm25(recall), message_id"
-	} else if filter.Sort == "oldest" {
-		order = "bm25(recall) * (1.0 + 0.15 * max(0, ? - started_at) / (86400.0 + max(0, ? - started_at))), bm25(recall), message_id"
-	}
-	args := []any{filter.Query}
+	rankExpr := "bm25(recall)"
 	now := float64(s.now().UnixNano()) / 1e9
-	if filter.Sort == "newest" || filter.Sort == "oldest" {
-		args = append(args, now)
-		if filter.Sort == "oldest" {
-			args = append(args, now)
-		}
+	var rankArgs []any
+	switch filter.Sort {
+	case "newest":
+		rankExpr = "bm25(recall) * (1.0 + 0.15 / (1.0 + max(0, ? - started_at) / 86400.0))"
+		rankArgs = append(rankArgs, now)
+	case "oldest":
+		rankExpr = "bm25(recall) * (1.0 + 0.15 * max(0, ? - started_at) / (86400.0 + max(0, ? - started_at)))"
+		rankArgs = append(rankArgs, now, now)
 	}
-	rows, err := index.QueryContext(ctx, `SELECT session_id, message_id, role, snippet(recall,0,'[',']','…',24) FROM recall WHERE recall MATCH ? ORDER BY `+order, args...)
-	if err != nil {
-		return nil, fmt.Errorf("query recall projection: %w", err)
+	query := `SELECT session_id, message_id, role, snippet(recall,0,'[',']','…',24), ` + rankExpr + ` AS rank FROM recall WHERE recall MATCH ? ORDER BY rank, message_id`
+	attempts := []string{primary}
+	if fallback != "" {
+		attempts = append(attempts, fallback)
 	}
-	defer rows.Close()
-	seen := make(map[string]bool)
-	results := make([]SearchSession, 0, filter.Limit)
-	for rows.Next() {
-		var id, role, snippet string
-		var anchor int64
-		if err := rows.Scan(&id, &anchor, &role, &snippet); err != nil {
-			return nil, err
-		}
-		root, err := s.lineageRoot(ctx, owner, id)
+	for _, attempt := range attempts {
+		args := append(append([]any{}, rankArgs...), attempt)
+		rows, err := index.QueryContext(ctx, query, args...)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("query recall projection: %w", err)
 		}
-		if root == "" || seen[root] || excluded[root] || subtree[id] {
-			continue
+		seen := make(map[string]bool)
+		results := make([]SearchSession, 0, filter.Limit)
+		for rows.Next() {
+			var id, role, snippet string
+			var anchor int64
+			var rank float64
+			if err := rows.Scan(&id, &anchor, &role, &snippet, &rank); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			root, err := s.lineageRoot(ctx, owner, id)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if root == "" || seen[root] || excluded[root] || subtree[id] {
+				continue
+			}
+			seen[root] = true
+			summary, err := s.sessionSummary(ctx, owner, id)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if summary == nil || summary.MessageCount == 0 {
+				continue
+			}
+			summary.MatchMessageID, summary.MatchedRole, summary.Snippet, summary.MatchScore = anchor, role, snippet, rank
+			results = append(results, *summary)
+			if len(results) == filter.Limit {
+				break
+			}
 		}
-		seen[root] = true
-		summary, err := s.sessionSummary(ctx, owner, id)
-		if err != nil {
-			return nil, err
+		iterationErr := rows.Err()
+		rows.Close()
+		if iterationErr != nil {
+			return nil, iterationErr
 		}
-		if summary == nil || summary.MessageCount == 0 {
-			continue
-		}
-		summary.MatchMessageID, summary.MatchedRole, summary.Snippet = anchor, role, snippet
-		results = append(results, *summary)
-		if len(results) == filter.Limit {
-			break
+		if len(results) > 0 {
+			return results, nil
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return results, nil
+	return []SearchSession{}, nil
 }
 
 func (s *ProfileStore) populateRecall(ctx context.Context, index *sql.DB, owner string, filter SearchFilter, excluded, subtree map[string]bool) error {
@@ -102,21 +119,15 @@ func (s *ProfileStore) populateRecall(ctx context.Context, index *sql.DB, owner 
 	if roles == nil {
 		roles = map[string]bool{"user": true, "assistant": true}
 	}
-	query := `SELECT m.session_id,m.id,m.role,COALESCE(m.content,''),COALESCE(m.tool_name,''),COALESCE(m.tool_calls,''),COALESCE(m.tool_call_id,''),COALESCE(m.reasoning,''),COALESCE(m.finish_reason,''),m.timestamp,s.started_at,COALESCE(s.title,''),COALESCE(v.value,'')
+	query := `SELECT m.session_id,m.id,m.role,COALESCE(m.content,''),COALESCE(m.tool_name,''),COALESCE(m.tool_calls,''),COALESCE(m.tool_call_id,''),COALESCE(m.reasoning,''),COALESCE(m.finish_reason,''),m.timestamp,s.started_at,COALESCE(s.title,''),COALESCE(s.display_name,''),COALESCE(s.session_key,''),COALESCE(json_extract(s.origin_json,'$.chat_name'),''),COALESCE(v.value,'')
 FROM messages m JOIN sessions s ON s.id=m.session_id
 LEFT JOIN state_meta v ON m.role='assistant' AND v.key=('oswald:v1:turn:'||m.session_id||':'||m.id)
 WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 	args := []any{owner}
 	if filter.GroupSource != "" && filter.GroupID != "" {
-		if filter.AllowDMs {
-			// Owner in a group turn: their own DMs plus the live group.
-			// Other groups stay excluded.
-			query += ` AND (s.session_key LIKE '%:dm:%' ESCAPE '\' OR s.session_key LIKE ? ESCAPE '\')`
-			args = append(args, escapeLikePrefix(filter.GroupSource)+":"+escapeLikePrefix(filter.GroupID)+":%")
-		} else {
-			query += ` AND s.session_key LIKE ? ESCAPE '\'`
-			args = append(args, escapeLikePrefix(filter.GroupSource)+":"+escapeLikePrefix(filter.GroupID)+":%")
-		}
+		// Peer projection is constrained to the exact live group slices only.
+		query += ` AND s.session_key LIKE ? ESCAPE '\'`
+		args = append(args, escapeLikePrefix(filter.GroupSource)+":"+escapeLikePrefix(filter.GroupID)+":%")
 	}
 	if filter.After != nil {
 		query += " AND s.started_at>=?"
@@ -137,7 +148,7 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 		return err
 	}
 	defer tx.Rollback()
-	insert, err := tx.PrepareContext(ctx, `INSERT INTO recall(content,tool_name,tool_calls,session_id,message_id,role,started_at) VALUES(?,?,?,?,?,?,?)`)
+	insert, err := tx.PrepareContext(ctx, `INSERT INTO recall(content,tool_name,tool_calls,sender,scope,chat_name,profile,session_id,message_id,role,started_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -146,12 +157,13 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 	bufferSession := ""
 	var turnRows []historyRow
 	for rows.Next() {
-		var id, role, content, tool, calls, toolCallID, reasoning, finishReason, title, encoded string
+		var id, role, content, tool, calls, toolCallID, reasoning, finishReason, title, displayName, sessionKey, chatName, encoded string
 		var messageID int64
 		var started, timestamp float64
-		if err := rows.Scan(&id, &messageID, &role, &content, &tool, &calls, &toolCallID, &reasoning, &finishReason, &timestamp, &started, &title, &encoded); err != nil {
+		if err := rows.Scan(&id, &messageID, &role, &content, &tool, &calls, &toolCallID, &reasoning, &finishReason, &timestamp, &started, &title, &displayName, &sessionKey, &chatName, &encoded); err != nil {
 			return err
 		}
+		sender, scope := senderScope(displayName, sessionKey)
 		if id != bufferSession {
 			turnRows = nil
 			bufferSession = id
@@ -167,7 +179,7 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 			root := roots[id]
 			previous, skip = id, root == "" || excluded[root] || subtree[id]
 			if !skip && title != "" && (roles["user"] || roles["assistant"]) {
-				if _, err := insert.ExecContext(ctx, title, "", "", id, messageID, "title", started); err != nil {
+				if _, err := insert.ExecContext(ctx, title, "", "", sender, scope, chatName, owner, id, messageID, "title", started); err != nil {
 					return err
 				}
 			}
@@ -180,7 +192,7 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 				// policy. Index the tool name and call arguments only.
 				content = ""
 			}
-			if _, err := insert.ExecContext(ctx, content, tool, calls, id, messageID, role, started); err != nil {
+			if _, err := insert.ExecContext(ctx, content, tool, calls, sender, scope, chatName, owner, id, messageID, role, started); err != nil {
 				return err
 			}
 		}
@@ -197,7 +209,7 @@ WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 						names = append(names, call.Name)
 					}
 				}
-				if _, err := insert.ExecContext(ctx, projection, strings.Join(names, "\n"), "", id, messageID, "tool", started); err != nil {
+				if _, err := insert.ExecContext(ctx, projection, strings.Join(names, "\n"), "", sender, scope, chatName, owner, id, messageID, "tool", started); err != nil {
 					return err
 				}
 			}

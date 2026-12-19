@@ -356,9 +356,13 @@ func buildGroupScroll(sessionID, group string, members []memberJSON, anchorProfi
 func buildBrowse(owner string, records []memory.SessionSummaryRecord) (string, error) {
 	envelope := browseEnvelope{Success: true, Mode: "browse", Count: len(records), Results: []browseResultJSON{}, Message: "Showing most recent sessions. Pass a query= to search, or session_id+around_message_id to scroll."}
 	for _, record := range records {
+		profile := record.Profile
+		if profile == "" {
+			profile = owner
+		}
 		envelope.Results = append(envelope.Results, browseResultJSON{
-			SessionID: record.SessionID, Profile: owner, Sender: record.Sender, Scope: record.Scope,
-			Link: sessionLink(owner, record.SessionID), Title: record.Title,
+			SessionID: record.SessionID, Profile: profile, Sender: record.Sender, Scope: record.Scope,
+			Link: sessionLink(profile, record.SessionID), Title: record.Title,
 			Source: record.Source, StartedAt: toEpoch(record.StartedAt), LastActive: toEpoch(record.LastActive),
 			MessageCount: record.MessageCount, Preview: clamp(record.Preview, bookendContentRunes),
 		})

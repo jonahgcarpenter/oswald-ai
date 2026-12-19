@@ -170,5 +170,5 @@ func (s *ProfileStore) SharesLineage(ctx context.Context, owner, left, right str
 
 // RecentSessionsExcluding returns recent stored sessions with the live
 // conversation and its forks omitted. Lineage mates dedupe to one entry per
-// lineage root. When groupSource and groupID name the live group conversation,
-// the owner's scope narrows to their DMs plus that group.
+// lineage root. Empty group fields include every session owned by the profile;
+// non-empty group fields constrain the result to that exact group's slices.
