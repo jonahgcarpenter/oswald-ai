@@ -10,9 +10,18 @@ import (
 )
 
 const (
-	ToolHistoryVersion       = 1
-	MaxToolHistoryBytes      = 256 * 1024
+	// ToolHistoryVersion is the runtime and legacy persisted full-trace version.
+	ToolHistoryVersion = 1
+	// CompactToolHistoryVersion is the persisted metadata-only trace version.
+	// Full arguments, results, and assistant text are reconstructed from the
+	// turn's message rows.
+	CompactToolHistoryVersion       = 2
+	MaxProfileExchangeMetadataBytes = 256 * 1024
+	// MaxToolHistoryBytes remains the legacy full-trace encode bound.
+	MaxToolHistoryBytes      = MaxProfileExchangeMetadataBytes
 	MaxToolSearchTextRunes   = 12_000
+	MaxToolResultRunes       = 16_000
+	MaxToolArgumentBytes     = 16 * 1024
 	maxReasoningRunes        = 32768
 	toolHistoryOmittedResult = "Historical tool result omitted because the durable history limit was reached."
 )

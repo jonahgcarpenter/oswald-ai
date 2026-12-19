@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -12,6 +11,12 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+)
+
+const (
+	maxSessionMessageBytes      = 128 * 1024
+	maxSessionBatchContentBytes = 128 * 1024
+	maxSessionSystemPromptBytes = 1024 * 1024
 )
 
 type messageToolCallFunction struct {
@@ -118,13 +123,11 @@ func encodeMessageToolCalls(batch ToolHistoryBatch, batchIndex int) (string, []s
 // AppendPendingSessionTurn writes one inactive user row, one inactive
 // assistant tool-request row per history batch, one inactive tool result row
 // per call, one inactive final assistant row, and one bounded, versioned
-// delivery/history record, including private cache image references.
+// delivery/history record with compact metadata, including private cache image
+// references.
 func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input SessionTurnWrite) (result StoredSessionTurn, resultErr error) {
 	defer s.measure("memory.profile.turn.complete", time.Now(), &resultErr)
-	if len(input.Images) > 4 {
-		return result, errTurnArtifacts
-	}
-	if !utf8.ValidString(input.UserText) || !utf8.ValidString(input.AssistantText) || len(input.UserText) > 128*1024 || len(input.AssistantText) > 128*1024 || strings.TrimSpace(input.AssistantText) == "" {
+	if !utf8.ValidString(input.UserText) || !utf8.ValidString(input.AssistantText) || len(input.UserText) > maxSessionMessageBytes || len(input.AssistantText) > maxSessionMessageBytes || strings.TrimSpace(input.AssistantText) == "" {
 		return result, errTurnText
 	}
 	if input.Pressure.Tokens < 0 || input.Pressure.Limit <= 0 || input.Pressure.Version == "" || len(input.Pressure.Version) > 1024 {
@@ -197,7 +200,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if systemPromptHash == "" && input.SystemPromptText != "" {
 		return result, errTurnSystemPromptText
 	}
-	if len(input.SystemPromptText) > 1024*1024 {
+	if len(input.SystemPromptText) > maxSessionSystemPromptBytes {
 		return result, errTurnSystemPromptText
 	}
 	if !utf8.ValidString(input.ActivityDescription) || utf8.RuneCountInString(input.ActivityDescription) > 256 {
@@ -208,7 +211,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	}
 	for batchIndex := range input.History.Batches {
 		batch := &input.History.Batches[batchIndex]
-		if !utf8.ValidString(batch.AssistantContent) || len(batch.AssistantContent) > 128*1024 {
+		if !utf8.ValidString(batch.AssistantContent) || len(batch.AssistantContent) > maxSessionBatchContentBytes {
 			return result, errTurnToolContent
 		}
 		if !utf8.ValidString(batch.AssistantReasoning) {
@@ -221,13 +224,13 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 			}
 		}
 	}
-	trace, _, err := EncodeToolHistory(input.History)
+	storageHistory, err := prepareToolHistoryForStorage(input.History)
 	if err != nil {
 		return result, err
 	}
 	toolNames := input.ToolNames
-	if len(input.History.Batches) > 0 {
-		toolNames = successfulToolHistoryNames(input.History)
+	if len(storageHistory.Batches) > 0 {
+		toolNames = successfulToolHistoryNames(storageHistory)
 	}
 	if len(toolNames) > 50 {
 		return result, errTurnTools
@@ -237,6 +240,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 			return result, errTurnToolName
 		}
 	}
+	preparedImages, skippedImages := s.prepareProfileImages(ctx, input.Images)
 	tx, err := s.db.SQL().BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
@@ -261,7 +265,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	// data: one assistant tool-request row per history batch and one tool
 	// result row per call, all inactive until delivery.
 	toolResultRows := 0
-	for batchIndex, batch := range input.History.Batches {
+	for batchIndex, batch := range storageHistory.Batches {
 		encodedCalls, providerIDs, err := encodeMessageToolCalls(batch, batchIndex)
 		if err != nil {
 			return result, err
@@ -296,35 +300,13 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if err != nil {
 		return result, err
 	}
-	state := profileExchangeState{Version: 1, UserMessageID: userMessageID, History: trace, ToolNames: uniqueStrings(toolNames), Pressure: input.Pressure, Delivery: "pending"}
-	for _, image := range input.Images {
-		data, err := base64.StdEncoding.DecodeString(image.Data)
-		if err != nil || len(data) > 280*1024 || image.ImageID == "" || len(image.ImageID) > 64 || image.Version <= 0 {
-			return result, errTurnImage
-		}
-		// Preserve the model-visible selector so a later explicit edit of the
-		// delivered path retains logical identity and its version high-water.
-		path := image.Path
-		if path != "" {
-			if _, _, err := s.cache.Resolve(ctx, s.profile, path); err != nil {
-				return result, err
-			}
-		} else {
-			path, err = s.cache.Save(ctx, s.profile, data, image.MIMEType)
-			if err != nil {
-				return result, err
-			}
-		}
-		state.Images = append(state.Images, profileImage{ID: image.ID, ImageID: image.ImageID, Version: image.Version, Highwater: image.VersionHighwater, Parent: image.ParentSourceImageID, Path: path, MIMEType: image.MIMEType})
-	}
-	encoded, err := json.Marshal(state)
+	state := profileExchangeState{Version: 1, UserMessageID: userMessageID, ToolNames: uniqueStrings(toolNames), Pressure: input.Pressure, Delivery: "pending", Images: preparedImages}
+	encoded, droppedImages, err := fitProfileExchangeStateMetadata(state, storageHistory)
 	if err != nil {
 		return result, err
 	}
-	if len(encoded) > 256*1024 {
-		return result, errTurnMetadataSize
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO state_meta(key,value) VALUES(?,?)`, exchangeKey(id, turnID), string(encoded)); err != nil {
+	skippedImages += droppedImages
+	if _, err := tx.ExecContext(ctx, `INSERT INTO state_meta(key,value) VALUES(?,?)`, exchangeKey(id, turnID), encoded); err != nil {
 		return result, err
 	}
 	// Ledger the rendered system prompt before referencing it: the sessions
@@ -337,7 +319,7 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	// One exchange owns the contiguous id range from its user row through its
 	// final assistant row: the broker serializes one execution per
 	// conversation, so no same-session rows can interleave this range.
-	totalRows := int64(2 + len(input.History.Batches) + toolResultRows)
+	totalRows := int64(2 + len(storageHistory.Batches) + toolResultRows)
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET message_count=message_count+?,tool_call_count=tool_call_count+?,last_activity_at=?,model=?,model_config=?,billing_provider=?,billing_base_url=?,chat_id=?,chat_type=?,user_id=?,display_name=?,transport_profile=?,system_prompt_hash=?,last_activity_description=?,last_activity_provenance='unknown' WHERE id=?`,
 		totalRows, toolResultRows, seconds,
 		nullString(model), nullString(input.ModelConfig), nullString(strings.TrimSpace(input.BillingProvider)), nullString(strings.TrimSpace(input.BillingBaseURL)),
@@ -356,12 +338,12 @@ func (s *ProfileStore) AppendPendingSessionTurn(ctx context.Context, input Sessi
 	if err := tx.Commit(); err != nil {
 		return result, err
 	}
-	return StoredSessionTurn{ID: turnID, UserID: input.UserID, SessionID: input.SessionID, Generation: input.Generation, UserText: input.UserText, AssistantResponse: input.AssistantText, CreatedAt: now}, nil
+	return StoredSessionTurn{ID: turnID, UserID: input.UserID, SessionID: input.SessionID, Generation: input.Generation, UserText: input.UserText, AssistantResponse: input.AssistantText, CreatedAt: now, SkippedImages: skippedImages}, nil
 }
 
 func decodeProfileExchange(encoded string) (profileExchangeState, error) {
 	var state profileExchangeState
-	if len(encoded) > 256*1024 || json.Unmarshal([]byte(encoded), &state) != nil || state.Version != 1 || state.UserMessageID <= 0 || (state.Delivery != "pending" && state.Delivery != "failed" && state.Delivery != "delivered") {
+	if len(encoded) > MaxProfileExchangeMetadataBytes || json.Unmarshal([]byte(encoded), &state) != nil || state.Version != 1 || state.UserMessageID <= 0 || (state.Delivery != "pending" && state.Delivery != "failed" && state.Delivery != "delivered") {
 		return state, errTurnMetadata
 	}
 	return state, nil

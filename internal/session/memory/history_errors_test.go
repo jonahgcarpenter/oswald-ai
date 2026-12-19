@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
-	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
 )
 
 func validTurnWrite(key string, generation int) SessionTurnWrite {
@@ -33,11 +32,6 @@ func TestAppendPendingSessionTurnValidationCodes(t *testing.T) {
 		mutate func(*SessionTurnWrite)
 		want   string
 	}{
-		{"artifacts", func(w *SessionTurnWrite) {
-			for i := 0; i < 5; i++ {
-				w.Images = append(w.Images, requestctx.InputImage{ID: "a", ImageID: "b", Version: 1})
-			}
-		}, "session_turn_artifacts"},
 		{"text", func(w *SessionTurnWrite) { w.AssistantText = "  " }, "session_turn_text"},
 		{"pressure tokens", func(w *SessionTurnWrite) { w.Pressure.Tokens = -1 }, "session_turn_pressure"},
 		{"pressure limit", func(w *SessionTurnWrite) { w.Pressure.Limit = 0 }, "session_turn_pressure"},
@@ -73,9 +67,6 @@ func TestAppendPendingSessionTurnValidationCodes(t *testing.T) {
 		}, "session_turn_reasoning"},
 		{"tools", func(w *SessionTurnWrite) { w.ToolNames = manyNames }, "session_turn_tools"},
 		{"tool name", func(w *SessionTurnWrite) { w.ToolNames = []string{strings.Repeat("n", 129)} }, "session_turn_tool_name"},
-		{"image", func(w *SessionTurnWrite) {
-			w.Images = []requestctx.InputImage{{ID: "a", ImageID: strings.Repeat("i", 65), Version: 1}}
-		}, "session_turn_image"},
 	}
 	for _, tc := range cases {
 		write := validTurnWrite(key, session.Generation)

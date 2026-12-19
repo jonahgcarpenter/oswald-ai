@@ -20,6 +20,10 @@ type StoredSessionTurn struct {
 	UserText          string
 	CreatedAt         time.Time
 	AssistantResponse string
+	// SkippedImages counts image references that could not be included in the
+	// exchange metadata (invalid/skipped/over-budget); the transcript still
+	// committed.
+	SkippedImages int
 }
 
 // SessionPromptPressure becomes planner-visible only after successful delivery.

@@ -442,8 +442,8 @@ func AssemblePromptContext(
 func prepareHistoricalTurns(turns []memory.SessionTurn, tools []llm.Tool) []memory.SessionTurn {
 	// All tool results stay in context: replay every persisted batch with
 	// read-time projections. Budget oversize still falls back per-turn via
-	// withoutToolHistory in AssemblePromptContext, and the 256 KiB aggregate
-	// bound in EncodeToolHistory still applies at persistence time.
+	// withoutToolHistory in AssemblePromptContext; persistence keeps full
+	// per-call content in message rows and compact metadata under its envelope.
 	prepared := append([]memory.SessionTurn(nil), turns...)
 	_ = tools
 	return prepared

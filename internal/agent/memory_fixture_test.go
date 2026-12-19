@@ -98,7 +98,7 @@ func (s *agentMemoryFixture) RecentSessionTurns(owner, key string, offset, count
 			return nil, err
 		}
 		turn.ToolNames = state.ToolNames
-		turn.ToolHistory, err = memory.DecodeToolHistory(state.History)
+		turn.ToolHistory, err = s.stores[owner].StoredToolHistory(context.Background(), fixtureSession(key), turn.ID, encoded)
 		if err != nil {
 			return nil, err
 		}

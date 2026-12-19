@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"context"
 	"strings"
 	"time"
 )
@@ -30,15 +31,16 @@ type SearchSession struct {
 // SearchMessage is one stored message rendered in a window or transcript.
 
 type SearchMessage struct {
-	ID         int64
-	Role       string
-	Content    string
-	ToolName   string
-	ToolCalls  string
-	ToolCallID string
-	Reasoning  string
-	History    ToolHistory
-	Timestamp  time.Time
+	ID           int64
+	Role         string
+	Content      string
+	ToolName     string
+	ToolCalls    string
+	ToolCallID   string
+	Reasoning    string
+	History      ToolHistory
+	Timestamp    time.Time
+	stateHistory string
 }
 
 // SessionSummaryRecord describes one stored session for browse results.
@@ -160,14 +162,22 @@ func scanSearchMessage(scan scanFunc) (SearchMessage, error) {
 		return message, err
 	}
 	message.Timestamp = secondsToTime(timestamp)
-	if encoded != "" {
-		history, err := searchExchangeHistory(encoded)
-		if err != nil {
-			return message, err
-		}
-		message.History = history
-	}
+	message.stateHistory = encoded
 	return message, nil
+}
+
+func hydrateSearchMessages(ctx context.Context, q historyRowQuerier, sessionID string, messages []SearchMessage) ([]SearchMessage, error) {
+	for index := range messages {
+		if messages[index].stateHistory == "" {
+			continue
+		}
+		history, err := decodeProfileExchangeHistory(ctx, q, sessionID, messages[index].ID, messages[index].stateHistory)
+		if err != nil {
+			return nil, err
+		}
+		messages[index].History = history
+	}
+	return messages, nil
 }
 
 func secondsToTime(seconds float64) time.Time {
