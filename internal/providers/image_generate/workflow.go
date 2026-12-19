@@ -9,6 +9,18 @@ import (
 	"reflect"
 )
 
+const (
+	fluxModelFile       = "flux-2-klein-4b-Q6_K.gguf"
+	fluxEncoderFile     = "qwen3-4b-heretic_fp8_e4m3fn.safetensors"
+	fluxVAEFile         = "flux2-vae.safetensors"
+	fluxLoRAFile        = "ExcellentFullNude_F2K4B_1.safetensors"
+	fluxLoRAStrength    = 1.0
+	fluxSteps           = 4
+	fluxCFG             = 1
+	fluxTextOutputNode  = "14"
+	fluxImageOutputNode = "19"
+)
+
 type node struct {
 	Inputs    map[string]interface{} `json:"inputs"`
 	ClassType string                 `json:"class_type"`
@@ -21,34 +33,45 @@ type Workflow struct {
 	nodes map[string]node
 }
 
-// NewWorkflow builds a fixed SD3.5 Large Turbo graph with deployment-owned models.
+// NewWorkflow builds a fixed FLUX.2 Klein 4B graph with deployment-owned models.
 func NewWorkflow(mode Mode) (*Workflow, error) {
 	link := func(id string, output float64) []interface{} { return []interface{}{id, output} }
 	n := func(class string, inputs map[string]interface{}) node { return node{ClassType: class, Inputs: inputs} }
 	nodes := map[string]node{
-		"1": n("UnetLoaderGGUF", map[string]interface{}{"unet_name": "sd3.5_large_turbo-Q5_0.gguf"}),
-		"2": n("DualCLIPLoaderGGUF", map[string]interface{}{"clip_name1": "clip_l.safetensors", "clip_name2": "t5-v1_1-xxl-encoder-Q5_K_M.gguf", "type": "sd3"}),
-		"3": n("VAELoader", map[string]interface{}{"vae_name": "diffusion_pytorch_model.safetensors"}),
+		"1": n("UnetLoaderGGUF", map[string]interface{}{"unet_name": fluxModelFile}),
+		"2": n("CLIPLoader", map[string]interface{}{"clip_name": fluxEncoderFile, "type": "flux2"}),
+		"3": n("VAELoader", map[string]interface{}{"vae_name": fluxVAEFile}),
+		"4": n("LoraLoaderModelOnly", map[string]interface{}{"lora_name": fluxLoRAFile, "strength_model": fluxLoRAStrength, "model": link("1", 0)}),
 	}
+	guiderModel := link("4", 0)
 	switch mode {
 	case TextToImage:
-		nodes["4"] = n("CLIPTextEncode", map[string]interface{}{"text": "", "clip": link("2", 0)})
 		nodes["5"] = n("CLIPTextEncode", map[string]interface{}{"text": "", "clip": link("2", 0)})
-		nodes["6"] = n("ModelSamplingSD3", map[string]interface{}{"shift": float64(3), "model": link("1", 0)})
-		nodes["7"] = n("EmptySD3LatentImage", map[string]interface{}{"width": float64(1280), "height": float64(720), "batch_size": float64(1)})
-		nodes["8"] = n("KSampler", map[string]interface{}{"seed": float64(0), "steps": float64(4), "cfg": float64(1), "sampler_name": "euler", "scheduler": "sgm_uniform", "denoise": float64(1), "model": link("6", 0), "positive": link("4", 0), "negative": link("5", 0), "latent_image": link("7", 0)})
-		nodes["9"] = n("VAEDecode", map[string]interface{}{"samples": link("8", 0), "vae": link("3", 0)})
-		nodes["10"] = n("SaveImage", map[string]interface{}{"filename_prefix": "Oswald/SD35-Turbo-text", "images": link("9", 0)})
+		nodes["6"] = n("ConditioningZeroOut", map[string]interface{}{"conditioning": link("5", 0)})
+		nodes["7"] = n("EmptyFlux2LatentImage", map[string]interface{}{"width": float64(1280), "height": float64(720), "batch_size": float64(1)})
+		nodes["8"] = n("Flux2Scheduler", map[string]interface{}{"steps": float64(fluxSteps), "width": float64(1280), "height": float64(720)})
+		nodes["9"] = n("RandomNoise", map[string]interface{}{"noise_seed": float64(0)})
+		nodes["10"] = n("KSamplerSelect", map[string]interface{}{"sampler_name": "euler"})
+		nodes["11"] = n("CFGGuider", map[string]interface{}{"cfg": float64(fluxCFG), "model": guiderModel, "positive": link("5", 0), "negative": link("6", 0)})
+		nodes["12"] = n("SamplerCustomAdvanced", map[string]interface{}{"noise": link("9", 0), "guider": link("11", 0), "sampler": link("10", 0), "sigmas": link("8", 0), "latent_image": link("7", 0)})
+		nodes["13"] = n("VAEDecode", map[string]interface{}{"samples": link("12", 0), "vae": link("3", 0)})
+		nodes["14"] = n("SaveImage", map[string]interface{}{"filename_prefix": "Oswald/Flux2-Klein-text", "images": link("13", 0)})
 	case ImageToImage:
-		nodes["4"] = n("LoadImage", map[string]interface{}{"image": InputImageReference})
-		nodes["5"] = n("VAEEncode", map[string]interface{}{"pixels": link("12", 0), "vae": link("3", 0)})
-		nodes["6"] = n("CLIPTextEncode", map[string]interface{}{"text": "", "clip": link("2", 0)})
-		nodes["7"] = n("CLIPTextEncode", map[string]interface{}{"text": "", "clip": link("2", 0)})
-		nodes["8"] = n("ModelSamplingSD3", map[string]interface{}{"shift": float64(3), "model": link("1", 0)})
-		nodes["9"] = n("KSampler", map[string]interface{}{"seed": float64(0), "steps": float64(4), "cfg": float64(1), "sampler_name": "euler", "scheduler": "sgm_uniform", "denoise": 0.75, "model": link("8", 0), "positive": link("6", 0), "negative": link("7", 0), "latent_image": link("5", 0)})
-		nodes["10"] = n("VAEDecode", map[string]interface{}{"samples": link("9", 0), "vae": link("3", 0)})
-		nodes["11"] = n("SaveImage", map[string]interface{}{"filename_prefix": "Oswald/SD35-Turbo-edit", "images": link("10", 0)})
-		nodes["12"] = n("ImageScale", map[string]interface{}{"upscale_method": "lanczos", "width": float64(1280), "height": float64(720), "crop": "center", "image": link("4", 0)})
+		nodes["5"] = n("LoadImage", map[string]interface{}{"image": InputImageReference})
+		nodes["6"] = n("ImageScale", map[string]interface{}{"upscale_method": "lanczos", "width": float64(1280), "height": float64(720), "crop": "center", "image": link("5", 0)})
+		nodes["7"] = n("VAEEncode", map[string]interface{}{"pixels": link("6", 0), "vae": link("3", 0)})
+		nodes["8"] = n("CLIPTextEncode", map[string]interface{}{"text": "", "clip": link("2", 0)})
+		nodes["9"] = n("ConditioningZeroOut", map[string]interface{}{"conditioning": link("8", 0)})
+		nodes["10"] = n("ReferenceLatent", map[string]interface{}{"conditioning": link("8", 0), "latent": link("7", 0)})
+		nodes["11"] = n("ReferenceLatent", map[string]interface{}{"conditioning": link("9", 0), "latent": link("7", 0)})
+		nodes["12"] = n("EmptyFlux2LatentImage", map[string]interface{}{"width": float64(1280), "height": float64(720), "batch_size": float64(1)})
+		nodes["13"] = n("Flux2Scheduler", map[string]interface{}{"steps": float64(fluxSteps), "width": float64(1280), "height": float64(720)})
+		nodes["14"] = n("RandomNoise", map[string]interface{}{"noise_seed": float64(0)})
+		nodes["15"] = n("KSamplerSelect", map[string]interface{}{"sampler_name": "euler"})
+		nodes["16"] = n("CFGGuider", map[string]interface{}{"cfg": float64(fluxCFG), "model": guiderModel, "positive": link("10", 0), "negative": link("11", 0)})
+		nodes["17"] = n("SamplerCustomAdvanced", map[string]interface{}{"noise": link("14", 0), "guider": link("16", 0), "sampler": link("15", 0), "sigmas": link("13", 0), "latent_image": link("12", 0)})
+		nodes["18"] = n("VAEDecode", map[string]interface{}{"samples": link("17", 0), "vae": link("3", 0)})
+		nodes["19"] = n("SaveImage", map[string]interface{}{"filename_prefix": "Oswald/Flux2-Klein-edit", "images": link("18", 0)})
 	default:
 		return nil, fmt.Errorf("unsupported workflow mode %q: %w", mode, errWorkflowMode)
 	}
@@ -59,12 +82,15 @@ func NewWorkflow(mode Mode) (*Workflow, error) {
 	return w, nil
 }
 
-// build returns a deep copy with only request-controlled fields changed.
-// A nil strength preserves the default denoise; overrides are image-to-image only.
-func (w *Workflow) build(prompt, negativePrompt string, strength *float64, aspect string) (map[string]node, uint32, *float64, error) {
-	if strength != nil && (w.mode != ImageToImage || math.IsNaN(*strength) || math.IsInf(*strength, 0) || *strength < 0.1 || *strength > 0.9) {
-		return nil, 0, nil, errWorkflowStrength
+func (w *Workflow) outputNodeID() string {
+	if w.mode == ImageToImage {
+		return fluxImageOutputNode
 	}
+	return fluxTextOutputNode
+}
+
+// build returns a deep copy with only request-controlled fields changed.
+func (w *Workflow) build(prompt, aspect string) (map[string]node, uint32, error) {
 	width, height := float64(0), float64(0)
 	switch aspect {
 	case "landscape":
@@ -74,125 +100,168 @@ func (w *Workflow) build(prompt, negativePrompt string, strength *float64, aspec
 	case "portrait":
 		width, height = 720, 1280
 	default:
-		return nil, 0, nil, errWorkflowAspect
+		return nil, 0, errWorkflowAspect
 	}
 	encoded, err := json.Marshal(w.nodes)
 	if err != nil {
-		return nil, 0, nil, errWorkflowClone
+		return nil, 0, errWorkflowClone
 	}
 	var nodes map[string]node
 	if err := json.Unmarshal(encoded, &nodes); err != nil {
-		return nil, 0, nil, errWorkflowClone
+		return nil, 0, errWorkflowClone
 	}
 	seedBytes := [4]byte{}
 	if _, err := rand.Read(seedBytes[:]); err != nil {
-		return nil, 0, nil, fmt.Errorf("generate ComfyUI seed: %w", err)
+		return nil, 0, fmt.Errorf("generate ComfyUI seed: %w", err)
 	}
 	seed := binary.BigEndian.Uint32(seedBytes[:])
 	if w.mode == TextToImage {
 		nodes["7"].Inputs["width"], nodes["7"].Inputs["height"] = width, height
-		nodes["4"].Inputs["text"] = prompt
-		nodes["5"].Inputs["text"] = negativePrompt
-		nodes["8"].Inputs["seed"] = seed
+		nodes["8"].Inputs["width"], nodes["8"].Inputs["height"] = width, height
+		nodes["5"].Inputs["text"] = prompt
+		nodes["9"].Inputs["noise_seed"] = seed
 	} else {
+		nodes["6"].Inputs["width"], nodes["6"].Inputs["height"] = width, height
 		nodes["12"].Inputs["width"], nodes["12"].Inputs["height"] = width, height
-		nodes["6"].Inputs["text"] = prompt
-		nodes["7"].Inputs["text"] = negativePrompt
-		nodes["9"].Inputs["seed"] = seed
-		if strength != nil {
-			nodes["9"].Inputs["denoise"] = *strength
-		}
-		nodes["4"].Inputs["image"] = InputImageReference
+		nodes["13"].Inputs["width"], nodes["13"].Inputs["height"] = width, height
+		nodes["8"].Inputs["text"] = prompt
+		nodes["14"].Inputs["noise_seed"] = seed
+		nodes["5"].Inputs["image"] = InputImageReference
 	}
-	if w.mode == ImageToImage {
-		value := nodes["9"].Inputs["denoise"].(float64)
-		return nodes, seed, &value, nil
-	}
-	return nodes, seed, nil, nil
+	return nodes, seed, nil
 }
 
 func (w *Workflow) validate() error {
-	classes := map[string]string{"1": "UnetLoaderGGUF", "2": "DualCLIPLoaderGGUF", "3": "VAELoader"}
-	positive, negative, sampling, sampler, latent, decoded, output := "4", "5", "6", "8", "7", "9", "10"
-	dimension := "7"
+	classes := map[string]string{
+		"1": "UnetLoaderGGUF",
+		"2": "CLIPLoader",
+		"3": "VAELoader",
+		"4": "LoraLoaderModelOnly",
+	}
+	var positive, zeroOut, latent, scheduler, noise, sampler, guider, customSampler, decoded, output string
+	var dimensionNodes []string
+	var connections []connectionCheck
 	switch w.mode {
 	case TextToImage:
-		classes[latent] = "EmptySD3LatentImage"
+		positive, zeroOut, latent, scheduler = "5", "6", "7", "8"
+		noise, sampler, guider, customSampler, decoded, output = "9", "10", "11", "12", "13", "14"
+		classes["5"], classes["6"], classes["7"], classes["8"] = "CLIPTextEncode", "ConditioningZeroOut", "EmptyFlux2LatentImage", "Flux2Scheduler"
+		classes["9"], classes["10"], classes["11"], classes["12"] = "RandomNoise", "KSamplerSelect", "CFGGuider", "SamplerCustomAdvanced"
+		classes["13"], classes["14"] = "VAEDecode", "SaveImage"
+		dimensionNodes = []string{"7", "8"}
+		connections = []connectionCheck{
+			{w.nodes[positive].Inputs, "clip", "2", 0},
+			{w.nodes[zeroOut].Inputs, "conditioning", positive, 0},
+			{w.nodes[guider].Inputs, "positive", positive, 0},
+			{w.nodes[guider].Inputs, "negative", zeroOut, 0},
+			{w.nodes[customSampler].Inputs, "latent_image", latent, 0},
+		}
 	case ImageToImage:
-		positive, negative, sampling, sampler, latent, decoded, output = "6", "7", "8", "9", "5", "10", "11"
-		dimension = "12"
-		classes["4"], classes[latent], classes[dimension] = "LoadImage", "VAEEncode", "ImageScale"
+		positive, zeroOut, latent, scheduler = "8", "9", "12", "13"
+		noise, sampler, guider, customSampler, decoded, output = "14", "15", "16", "17", "18", "19"
+		classes["5"], classes["6"], classes["7"] = "LoadImage", "ImageScale", "VAEEncode"
+		classes["8"], classes["9"], classes["10"], classes["11"] = "CLIPTextEncode", "ConditioningZeroOut", "ReferenceLatent", "ReferenceLatent"
+		classes["12"], classes["13"], classes["14"], classes["15"] = "EmptyFlux2LatentImage", "Flux2Scheduler", "RandomNoise", "KSamplerSelect"
+		classes["16"], classes["17"], classes["18"], classes["19"] = "CFGGuider", "SamplerCustomAdvanced", "VAEDecode", "SaveImage"
+		dimensionNodes = []string{"6", "12", "13"}
+		connections = []connectionCheck{
+			{w.nodes["6"].Inputs, "image", "5", 0},
+			{w.nodes["7"].Inputs, "pixels", "6", 0},
+			{w.nodes["7"].Inputs, "vae", "3", 0},
+			{w.nodes[positive].Inputs, "clip", "2", 0},
+			{w.nodes[zeroOut].Inputs, "conditioning", positive, 0},
+			{w.nodes["10"].Inputs, "conditioning", positive, 0},
+			{w.nodes["10"].Inputs, "latent", "7", 0},
+			{w.nodes["11"].Inputs, "conditioning", zeroOut, 0},
+			{w.nodes["11"].Inputs, "latent", "7", 0},
+			{w.nodes[guider].Inputs, "positive", "10", 0},
+			{w.nodes[guider].Inputs, "negative", "11", 0},
+			{w.nodes[customSampler].Inputs, "latent_image", latent, 0},
+		}
 	default:
 		return fmt.Errorf("unsupported workflow mode %q: %w", w.mode, errWorkflowMode)
 	}
-	classes[positive], classes[negative], classes[sampling] = "CLIPTextEncode", "CLIPTextEncode", "ModelSamplingSD3"
-	classes[sampler], classes[decoded], classes[output] = "KSampler", "VAEDecode", "SaveImage"
 	for id, class := range classes {
 		if err := w.requireNode(id, class); err != nil {
 			return err
 		}
 	}
 	for _, check := range []struct{ id, key, value string }{
-		{"1", "unet_name", "sd3.5_large_turbo-Q5_0.gguf"},
-		{"2", "clip_name1", "clip_l.safetensors"},
-		{"2", "clip_name2", "t5-v1_1-xxl-encoder-Q5_K_M.gguf"},
-		{"2", "type", "sd3"},
-		{"3", "vae_name", "diffusion_pytorch_model.safetensors"},
+		{"1", "unet_name", fluxModelFile},
+		{"2", "clip_name", fluxEncoderFile},
+		{"2", "type", "flux2"},
+		{"3", "vae_name", fluxVAEFile},
+		{"4", "lora_name", fluxLoRAFile},
 	} {
 		if err := exactString(w.nodes[check.id].Inputs, check.key, check.value); err != nil {
 			return err
 		}
 	}
-	if err := dimensions(w.nodes[dimension].Inputs); err != nil {
+	if err := exactNumber(w.nodes["4"].Inputs, "strength_model", fluxLoRAStrength); err != nil {
 		return err
 	}
-	for _, id := range []string{positive, negative} {
-		if err := stringInput(w.nodes[id].Inputs, "text"); err != nil {
-			return err
-		}
-	}
-	if err := exactNumber(w.nodes[sampling].Inputs, "shift", 3); err != nil {
+	if err := exactNumber(w.nodes[latent].Inputs, "batch_size", 1); err != nil {
 		return err
 	}
-	connections := []connectionCheck{
-		{w.nodes[sampling].Inputs, "model", "1", 0},
-		{w.nodes[positive].Inputs, "clip", "2", 0},
-		{w.nodes[negative].Inputs, "clip", "2", 0},
-		{w.nodes[sampler].Inputs, "model", sampling, 0},
-		{w.nodes[sampler].Inputs, "positive", positive, 0},
-		{w.nodes[sampler].Inputs, "negative", negative, 0},
-		{w.nodes[sampler].Inputs, "latent_image", latent, 0},
-		{w.nodes[decoded].Inputs, "samples", sampler, 0},
-		{w.nodes[decoded].Inputs, "vae", "3", 0},
-		{w.nodes[output].Inputs, "images", decoded, 0},
+	if err := stringInput(w.nodes[positive].Inputs, "text"); err != nil {
+		return err
 	}
-	if w.mode == TextToImage {
-		if err := exactNumber(w.nodes[latent].Inputs, "batch_size", 1); err != nil {
-			return err
-		}
-		if err := exactNumber(w.nodes[sampler].Inputs, "denoise", 1); err != nil {
-			return err
-		}
-	} else {
-		if err := stringInput(w.nodes["4"].Inputs, "image"); err != nil {
-			return err
-		}
-		if err := exactString(w.nodes[dimension].Inputs, "upscale_method", "lanczos"); err != nil {
-			return err
-		}
-		if err := exactString(w.nodes[dimension].Inputs, "crop", "center"); err != nil {
-			return err
-		}
-		connections = append(connections,
-			connectionCheck{w.nodes[latent].Inputs, "pixels", dimension, 0},
-			connectionCheck{w.nodes[latent].Inputs, "vae", "3", 0},
-			connectionCheck{w.nodes[dimension].Inputs, "image", "4", 0},
-		)
+	if err := exactNumber(w.nodes[scheduler].Inputs, "steps", fluxSteps); err != nil {
+		return err
 	}
+	if err := boundedInteger(w.nodes[noise].Inputs, "noise_seed", 0, math.MaxUint32); err != nil {
+		return err
+	}
+	if err := exactString(w.nodes[sampler].Inputs, "sampler_name", "euler"); err != nil {
+		return err
+	}
+	if err := exactNumber(w.nodes[guider].Inputs, "cfg", fluxCFG); err != nil {
+		return err
+	}
+	for _, id := range dimensionNodes {
+		if err := dimensions(w.nodes[id].Inputs); err != nil {
+			return err
+		}
+	}
+	if err := sameDimensions(w.nodes, dimensionNodes); err != nil {
+		return err
+	}
+	if w.mode == ImageToImage {
+		if err := stringInput(w.nodes["5"].Inputs, "image"); err != nil {
+			return err
+		}
+		if err := exactString(w.nodes["6"].Inputs, "upscale_method", "lanczos"); err != nil {
+			return err
+		}
+		if err := exactString(w.nodes["6"].Inputs, "crop", "center"); err != nil {
+			return err
+		}
+	}
+	connections = append(connections,
+		connectionCheck{w.nodes["4"].Inputs, "model", "1", 0},
+		connectionCheck{w.nodes[guider].Inputs, "model", "4", 0},
+		connectionCheck{w.nodes[customSampler].Inputs, "noise", noise, 0},
+		connectionCheck{w.nodes[customSampler].Inputs, "guider", guider, 0},
+		connectionCheck{w.nodes[customSampler].Inputs, "sampler", sampler, 0},
+		connectionCheck{w.nodes[customSampler].Inputs, "sigmas", scheduler, 0},
+		connectionCheck{w.nodes[decoded].Inputs, "samples", customSampler, 0},
+		connectionCheck{w.nodes[decoded].Inputs, "vae", "3", 0},
+		connectionCheck{w.nodes[output].Inputs, "images", decoded, 0},
+	)
 	if err := validateConnections(connections); err != nil {
 		return err
 	}
-	return samplerBounds(w.nodes[sampler].Inputs, w.mode == ImageToImage)
+	return nil
+}
+
+func sameDimensions(nodes map[string]node, ids []string) error {
+	first := nodes[ids[0]].Inputs
+	for _, id := range ids[1:] {
+		if !reflect.DeepEqual(first["width"], nodes[id].Inputs["width"]) || !reflect.DeepEqual(first["height"], nodes[id].Inputs["height"]) {
+			return errWorkflowDims
+		}
+	}
+	return nil
 }
 
 func (w *Workflow) requireNode(id, class string) error {
@@ -246,25 +315,6 @@ func dimensions(inputs map[string]interface{}) error {
 	}
 	if width*height > 1024*1024 {
 		return errWorkflowPixels
-	}
-	return nil
-}
-
-func samplerBounds(inputs map[string]interface{}, imageMode bool) error {
-	if err := exactNumber(inputs, "steps", 4); err != nil {
-		return err
-	}
-	if err := exactNumber(inputs, "cfg", 1); err != nil {
-		return err
-	}
-	if err := exactString(inputs, "sampler_name", "euler"); err != nil {
-		return err
-	}
-	if err := exactString(inputs, "scheduler", "sgm_uniform"); err != nil {
-		return err
-	}
-	if imageMode {
-		return boundedNumber(inputs, "denoise", 0.1, 0.9)
 	}
 	return nil
 }
