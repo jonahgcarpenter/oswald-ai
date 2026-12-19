@@ -35,6 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   ffmpeg \
   poppler-utils \
   python3 \
+  tini \
   xz-utils \
   chromium \
   fonts-liberation \
@@ -83,4 +84,7 @@ WORKDIR /home/oswald
 
 EXPOSE 8000
 
+# tini is PID 1 so orphaned Chromium descendants are reaped; it forwards
+# SIGTERM to oswald-server for the normal drain and Kubernetes pod lifecycle.
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["oswald-server"]

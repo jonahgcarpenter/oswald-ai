@@ -13,17 +13,25 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
 
-// LaunchedBrowser owns a Chromium child process and its DevTools endpoint.
+// LaunchedBrowser owns a Chromium child process, its process group, and its
+// DevTools endpoint. ReleaseProcess is idempotent and reaps the child through
+// the launch watcher; callers never call Process.Wait directly.
 type LaunchedBrowser struct {
 	Cmd        *exec.Cmd
 	Dir        string
 	URL        string
 	Persistent bool
 	lockFile   *os.File
+
+	pgid        int
+	exit        *processExit
+	capture     *stderrCapture
+	releaseOnce sync.Once
 }
 
 // sandboxBypassArgs are required when Chromium's own sandbox cannot work:
@@ -133,6 +141,12 @@ func LaunchPersistent(ctx context.Context, binary string, extraArgs []string, pr
 		return nil, fmt.Errorf("create browser profile: %w", err)
 	}
 	_ = os.Chmod(dir, 0700)
+	// We hold the exclusive profile lock, so singleton links pointing at a
+	// missing host/socket from a previous container or crash are stale.
+	if err := clearStaleSingletons(dir); err != nil {
+		lock.Close()
+		return nil, err
+	}
 	launched, err := launchAt(ctx, binary, extraArgs, dir, true)
 	if err != nil {
 		lock.Close()
@@ -142,25 +156,42 @@ func LaunchPersistent(ctx context.Context, binary string, extraArgs []string, pr
 	return launched, nil
 }
 
-// ReleaseProcess stops the Chromium child and closes any profile lock.
-// Ephemeral profile directories are removed by the caller when removeDir is
-// true; persistent directories are always retained.
+// ReleaseProcess stops the Chromium process group, reaps the direct child,
+// closes diagnostics, and releases any profile lock. It is idempotent.
+// Ephemeral profile directories are removed when removeDir is true; persistent
+// directories are always retained.
 func ReleaseProcess(launched *LaunchedBrowser, removeDir bool) {
 	if launched == nil {
 		return
 	}
-	if launched.Cmd != nil && launched.Cmd.Process != nil {
-		_ = launched.Cmd.Process.Kill()
-		_, _ = launched.Cmd.Process.Wait()
-	}
-	if launched.lockFile != nil {
-		_ = syscall.Flock(int(launched.lockFile.Fd()), syscall.LOCK_UN)
-		_ = launched.lockFile.Close()
-		launched.lockFile = nil
-	}
-	if removeDir && !launched.Persistent && launched.Dir != "" {
-		_ = os.RemoveAll(launched.Dir)
-	}
+	launched.releaseOnce.Do(func() {
+		if launched.Cmd != nil && launched.Cmd.Process != nil {
+			if launched.pgid > 0 {
+				terminateGroup(launched.pgid, launched.exit)
+				if launched.exit != nil {
+					<-launched.exit.done
+				}
+			} else {
+				_ = launched.Cmd.Process.Kill()
+				if launched.exit != nil {
+					<-launched.exit.done
+				} else {
+					_, _ = launched.Cmd.Process.Wait()
+				}
+			}
+		}
+		if launched.capture != nil {
+			launched.capture.close()
+		}
+		if launched.lockFile != nil {
+			_ = syscall.Flock(int(launched.lockFile.Fd()), syscall.LOCK_UN)
+			_ = launched.lockFile.Close()
+			launched.lockFile = nil
+		}
+		if removeDir && !launched.Persistent && launched.Dir != "" {
+			_ = os.RemoveAll(launched.Dir)
+		}
+	})
 }
 
 // PrepareReplacement stages a fresh persistent profile and swaps it into the
@@ -234,37 +265,68 @@ func launchAt(ctx context.Context, binary string, extraArgs []string, dir string
 	cmd := exec.Command(binary, args...)
 	cmd.Env = ScrubBrowserEnv()
 	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start browser: %w", err)
-	}
-	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
-	if err := waitForEndpoint(ctx, endpoint, cmd); err != nil {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+	exit, capture, err := startBrowserProcess(cmd)
+	if err != nil {
 		return nil, err
 	}
-	return &LaunchedBrowser{Cmd: cmd, Dir: dir, URL: endpoint, Persistent: persistent}, nil
+	pgid := cmd.Process.Pid
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if err := waitForEndpoint(ctx, endpoint, exit); err != nil {
+		killProcessGroupNow(pgid, exit)
+		capture.finish()
+		if errors.Is(err, errStartupExit) {
+			if diagnostic := capture.sanitized(); diagnostic != "" {
+				return nil, fmt.Errorf("%w: %s", errStartupExit, diagnostic)
+			}
+		}
+		return nil, err
+	}
+	return &LaunchedBrowser{
+		Cmd:        cmd,
+		Dir:        dir,
+		URL:        endpoint,
+		Persistent: persistent,
+		pgid:       pgid,
+		exit:       exit,
+		capture:    capture,
+	}, nil
 }
 
-func waitForEndpoint(ctx context.Context, endpoint string, cmd *exec.Cmd) error {
+func waitForEndpoint(ctx context.Context, endpoint string, exit *processExit) error {
+	var exitDone <-chan struct{}
+	if exit != nil {
+		exitDone = exit.done
+	}
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-			return errStartupExit
+		if exitDone != nil {
+			select {
+			case <-exitDone:
+				return errStartupExit
+			default:
+			}
 		}
 		reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		targets, err := ListTargets(reqCtx, endpoint)
 		cancel()
 		if err == nil && len(targets) > 0 {
+			if exitDone != nil {
+				select {
+				case <-exitDone:
+					return errStartupExit
+				default:
+				}
+			}
 			return nil
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-exitDone:
+			return errStartupExit
 		case <-time.After(250 * time.Millisecond):
 		}
 	}

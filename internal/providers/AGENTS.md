@@ -60,13 +60,21 @@ both conditionings for instruction-driven edits.
 websocket, `cdp_page.go` one page target, `launcher/` scrubbed env and either a protected
 single-slot persistent profile under `<profile>/browser/user-data` (default) or ephemeral
 `cache/browser/profile-*` dirs (`persist_profile:false`), `safety/` URL/secret policy). Profiles
-are islands: sessions never cross profiles. `backend*.go` owns navigation with commit/readiness
-waits, bounded settle, partial-load degrade, structured net-error reasons, challenge
-classification, bounded text excerpts, ref-addressed interaction, console buffers, dialog
-tracking, screenshots with optional box annotation, and a trusted `VaultEval` lane that bypasses
-only the `restrict_evaluate` denylist. Spills hash-name into `cache/browser/scratch-<hash>.txt`;
-the hourly prune hook reaps idle sessions and day-old spills and never deletes the persistent
-profile.
+are islands: sessions never cross profiles. Persistent launches hold an exclusive profile lock,
+remove only stale Chromium transient singleton links (`SingletonLock`/`SingletonSocket`/
+`SingletonCookie`) before start, and fail closed if the singleton names a live process on the
+same host; cookies and user data are never auto-deleted. The launcher watches child exit with a
+single `Wait` goroutine, drains a bounded sanitized stderr tail for typed startup errors (never
+raw logs), terminates Chromium's whole process group on release/failure, and treats release as
+idempotent. The container image runs under `tini` as PID 1 so orphaned Chromium descendants are
+reaped and Kubernetes SIGTERM still reaches `oswald-server`. `backend*.go` owns navigation with
+commit/readiness waits, bounded settle, partial-load degrade, structured net-error reasons,
+challenge classification, bounded text excerpts, ref-addressed interaction, console buffers,
+dialog tracking, screenshots with optional box annotation, and a trusted `VaultEval` lane that
+bypasses only the `restrict_evaluate` denylist. Spills hash-name into
+`cache/browser/scratch-<hash>.txt`; the hourly prune hook reaps idle sessions and day-old spills
+and never deletes the persistent profile. Page-open failure releases the launch through the same
+path, so persistent profiles survive and only explicit operator reset replaces them.
 
 ## Bounds that bite
 
