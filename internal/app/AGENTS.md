@@ -68,7 +68,8 @@ without re-seating (the default routing did not move), and a failed apply WARNs
 logs an advisory `config.reload.restart_required` (with
 `reason_code`). The operator (or model) batches edits and runs `oswald restart` once when ready:
 it signals the local oswald-server process (nearest `oswald-server` ancestor, else PID 1 when
-it is the server) with `SIGTERM`. The first SIGTERM drains instead of exiting: cron tickers stop,
+it is the server, else the server child of PID 1 under a container init such as `tini`) with
+`SIGTERM`. The first SIGTERM drains instead of exiting: cron tickers stop,
 the broker stops admission (new prompts get the `DrainNoticeText` retry notice, drain rejections
 never count toward cron `failure_streak`), in-flight turns run to the `restartDrainTimeout`
 grace, and then Discord final delivery drains (broker idle precedes the last edit, so the
@@ -117,4 +118,4 @@ Inject clients and gateways rather than starting real listeners. Cover dispatch 
 seed-only setup, create/delete guards and rollback, command aliasing, approval consumption,
 partial-failure shutdown order, hot-vs-advisory signaling (validated non-hot logs once;
 hot and invalid never log restart_required), and restart discovery (ancestor
-vs PID 1 vs not-running, SIGTERM vs SIGKILL, no real kills).
+vs PID 1 vs PID-1 child vs not-running, SIGTERM vs SIGKILL, no real kills).

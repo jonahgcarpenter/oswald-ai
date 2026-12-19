@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -36,13 +37,74 @@ var killFunc = func(pid int, sig syscall.Signal) error {
 // resolveServerPID locates the server to signal. It is a variable for tests
 // so process discovery can be stubbed without touching /proc.
 var resolveServerPID = func() (int, error) {
-	if pid, ok := ancestorServerPID(os.Getpid()); ok {
+	return locateServerPID(os.Getpid(), ancestorServerPID, rootServerPID, childServerPID)
+}
+
+// locateServerPID prefers the nearest oswald-server ancestor, then PID 1 when
+// the server itself is PID 1 (direct container execution), then a direct
+// oswald-server child of PID 1 (container init/tini or kubectl exec).
+func locateServerPID(self int, ancestor func(int) (int, bool), root func() (int, bool), child func(int) (int, bool)) (int, error) {
+	if pid, ok := ancestor(self); ok && pid > 0 {
 		return pid, nil
 	}
-	if isServerPID(1) {
-		return 1, nil
+	if pid, ok := root(); ok && pid > 0 {
+		return pid, nil
+	}
+	if pid, ok := child(1); ok && pid > 0 {
+		return pid, nil
 	}
 	return 0, errNoServer
+}
+
+func rootServerPID() (int, bool) {
+	if isServerPID(1) {
+		return 1, true
+	}
+	return 0, false
+}
+
+// childServerPID finds a direct oswald-server child of PID 1 when the
+// container init (tini) is PID 1 and `oswald restart` runs via kubectl exec.
+func childServerPID(parent int) (int, bool) {
+	ids, err := listProcessIDs()
+	if err != nil {
+		return 0, false
+	}
+	return matchChildServer(parent, ids, parentPID, isServerPID)
+}
+
+func listProcessIDs() ([]int, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 0 {
+			continue
+		}
+		ids = append(ids, pid)
+	}
+	sort.Ints(ids)
+	return ids, nil
+}
+
+func matchChildServer(parent int, ids []int, parentOf func(int) int, isServer func(int) bool) (int, bool) {
+	sorted := append([]int(nil), ids...)
+	sort.Ints(sorted)
+	for _, pid := range sorted {
+		if pid <= 0 || pid == parent {
+			continue
+		}
+		if parentOf(pid) == parent && isServer(pid) {
+			return pid, true
+		}
+	}
+	return 0, false
 }
 
 // Run signals the local server. Exit codes mirror the parent cli convention.

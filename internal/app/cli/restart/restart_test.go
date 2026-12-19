@@ -107,3 +107,79 @@ func TestHelpPages(t *testing.T) {
 		}
 	}
 }
+
+func TestLocateServerPIDOrder(t *testing.T) {
+	self := 100
+	t.Run("ancestor wins", func(t *testing.T) {
+		calledRoot, calledChild := false, false
+		pid, err := locateServerPID(self,
+			func(id int) (int, bool) {
+				if id != self {
+					t.Fatalf("ancestor self = %d, want %d", id, self)
+				}
+				return 222, true
+			},
+			func() (int, bool) { calledRoot = true; return 1, true },
+			func(int) (int, bool) { calledChild = true; return 4321, true },
+		)
+		if err != nil || pid != 222 {
+			t.Fatalf("locate = %d %v, want 222", pid, err)
+		}
+		if calledRoot || calledChild {
+			t.Fatalf("fallbacks called: root=%v child=%v", calledRoot, calledChild)
+		}
+	})
+	t.Run("PID 1 server", func(t *testing.T) {
+		calledChild := false
+		pid, err := locateServerPID(self,
+			func(int) (int, bool) { return 0, false },
+			func() (int, bool) { return 1, true },
+			func(int) (int, bool) { calledChild = true; return 4321, true },
+		)
+		if err != nil || pid != 1 {
+			t.Fatalf("locate = %d %v, want 1", pid, err)
+		}
+		if calledChild {
+			t.Fatal("child fallback called after PID 1 server match")
+		}
+	})
+	t.Run("server child of PID 1", func(t *testing.T) {
+		childParent := -1
+		pid, err := locateServerPID(self,
+			func(int) (int, bool) { return 0, false },
+			func() (int, bool) { return 0, false },
+			func(parent int) (int, bool) { childParent = parent; return 4321, true },
+		)
+		if err != nil || pid != 4321 {
+			t.Fatalf("locate = %d %v, want 4321", pid, err)
+		}
+		if childParent != 1 {
+			t.Fatalf("child parent = %d, want 1", childParent)
+		}
+	})
+	t.Run("not running", func(t *testing.T) {
+		pid, err := locateServerPID(self,
+			func(int) (int, bool) { return 0, false },
+			func() (int, bool) { return 0, false },
+			func(int) (int, bool) { return 0, false },
+		)
+		if pid != 0 || !errors.Is(err, errNoServer) {
+			t.Fatalf("locate = %d %v, want errNoServer", pid, err)
+		}
+	})
+}
+
+func TestMatchChildServerSelectsDirectServerChild(t *testing.T) {
+	parents := map[int]int{200: 1, 201: 200, 202: 1, 300: 1}
+	servers := map[int]bool{200: false, 201: true, 202: true, 300: true}
+	pid, ok := matchChildServer(1, []int{300, 200, 201, 202}, func(id int) int { return parents[id] }, func(id int) bool { return servers[id] })
+	if !ok || pid != 202 {
+		t.Fatalf("child server = %d %v, want 202", pid, ok)
+	}
+	if pid, ok := matchChildServer(1, []int{200, 201}, func(id int) int { return parents[id] }, func(id int) bool { return servers[id] }); ok || pid != 0 {
+		t.Fatalf("unexpected direct server child = %d %v", pid, ok)
+	}
+	if pid, ok := matchChildServer(1, []int{1, 0, -1}, func(int) int { return 1 }, func(int) bool { return true }); ok || pid != 0 {
+		t.Fatalf("parent/self should not match = %d %v", pid, ok)
+	}
+}

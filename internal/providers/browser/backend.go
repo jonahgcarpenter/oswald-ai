@@ -125,8 +125,7 @@ func (b *LocalBackend) defaultDial(ctx context.Context, sess *browserSession) (p
 	}
 	pt, err := openPage(ctx, launched.URL, onLog, onErr)
 	if err != nil {
-		_ = launched.Cmd.Process.Kill()
-		os.RemoveAll(launched.Dir)
+		launcher.ReleaseProcess(launched, true)
 		return nil, nil, err
 	}
 	return pt, launched, nil
