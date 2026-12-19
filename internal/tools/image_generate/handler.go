@@ -23,7 +23,7 @@ import (
 )
 
 type generator interface {
-	Generate(context.Context, *config.Logger, *image_generate.Workflow, string, string, *float64, []byte, string) (image_generate.Generation, error)
+	Generate(context.Context, *config.Logger, *image_generate.Workflow, string, []byte, string) (image_generate.Generation, error)
 }
 
 type sourceCache interface {
@@ -94,7 +94,7 @@ func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client gen
 		}
 		meta := requestctx.MetadataFromContext(ctx)
 		agentLog := log.Agent("agent.tool.comfyui", meta.RequestID, principal.CanonicalUserID, principal.Gateway, meta.Model).With(requestctx.LogFields(ctx)...)
-		generated, err := client.Generate(ctx, log, workflow, prompt, "", nil, inputPNG, aspect)
+		generated, err := client.Generate(ctx, log, workflow, prompt, inputPNG, aspect)
 		if err != nil {
 			if ctx.Err() != nil {
 				return governance.Result{}, fmt.Errorf("image generation canceled: %w", ctx.Err())

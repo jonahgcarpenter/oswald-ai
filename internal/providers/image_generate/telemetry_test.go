@@ -32,7 +32,7 @@ func TestGenerationStagesAndCleanupWarningExcludeProviderProse(t *testing.T) {
 		case "/prompt":
 			_, _ = io.WriteString(w, `{"prompt_id":"`+canary+`","unknown":"`+canary+`"}`)
 		case "/history/" + canary:
-			_, _ = io.WriteString(w, `{"`+canary+`":{"outputs":{"10":{"images":[{"filename":"`+canary+`.png","type":"output"}]}}}}`)
+			_, _ = io.WriteString(w, `{"`+canary+`":{"outputs":{"14":{"images":[{"filename":"`+canary+`.png","type":"output"}]}}}}`)
 		case "/view":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(imageData)
@@ -55,7 +55,7 @@ func TestGenerationStagesAndCleanupWarningExcludeProviderProse(t *testing.T) {
 	log := config.NewLogger(config.LevelDebug)
 	log.SetOutput(&output)
 	ctx := requestctx.WithMetadata(context.Background(), requestctx.Metadata{RequestID: "req_image", OperationID: "op_parent"})
-	result, err := client.Generate(ctx, log, workflow, canary, canary, nil, nil, "landscape")
+	result, err := client.Generate(ctx, log, workflow, canary, nil, "landscape")
 	if err != nil || !result.CleanupFailed {
 		t.Fatalf("err=%v degraded=%t", err, result.CleanupFailed)
 	}
@@ -86,8 +86,8 @@ func TestGenerationStagesAndCleanupWarningExcludeProviderProse(t *testing.T) {
 	}
 }
 
-func TestImageStrengthStageTelemetry(t *testing.T) {
-	const canary = "private_strength_prompt"
+func TestImageGenerationStageTelemetry(t *testing.T) {
+	const canary = "private_image_prompt"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/upload/image":
@@ -102,51 +102,40 @@ func TestImageStrengthStageTelemetry(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	for _, level := range []config.Level{config.LevelDebug} {
-		for _, explicit := range []bool{false, true} {
-			client, err := NewClient(server.URL, time.Second)
-			if err != nil {
-				t.Fatal(err)
-			}
-			workflow, err := NewWorkflow(ImageToImage)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var output bytes.Buffer
-			log := config.NewLogger(level)
-			log.SetOutput(&output)
-			ctx := requestctx.WithMetadata(context.Background(), requestctx.Metadata{RequestID: "req_strength", OperationID: "op_strength"})
-			want := interface{}(0.75)
-			var strength *float64
-			if explicit {
-				value := 0.6
-				strength = &value
-				want = 0.6
-			}
-			result, err := client.Generate(ctx, log, workflow, canary, "", strength, testPNG(t), "landscape")
-			if err == nil {
-				t.Fatal("expected submission failure")
-			}
-			if result.EffectiveStrength == nil || *result.EffectiveStrength != want {
-				t.Fatalf("effective strength = %v, want %v", result.EffectiveStrength, want)
-			}
-			submits := 0
-			for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
-				var record map[string]interface{}
-				if err := json.Unmarshal([]byte(line), &record); err != nil {
-					t.Fatal(err)
-				}
-				if record["event"] == "provider.comfyui.stage.complete" && logDetails(t, record)["phase"] == "submit" {
-					submits++
-					d := logDetails(t, record)
-					if d["strength"] != want || record["level"] != "debug" || d["status"] != "error" || d["request_id"] != "req_strength" || d["parent_operation_id"] != "op_strength" {
-						t.Fatalf("unexpected strength measurement: %+v", record)
-					}
-				}
-			}
-			if submits != 1 || strings.Contains(output.String(), canary) {
-				t.Fatalf("unsafe or missing measurement: %s", output.String())
-			}
+	client, err := NewClient(server.URL, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow, err := NewWorkflow(ImageToImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	log := config.NewLogger(config.LevelDebug)
+	log.SetOutput(&output)
+	ctx := requestctx.WithMetadata(context.Background(), requestctx.Metadata{RequestID: "req_image", OperationID: "op_image"})
+	if _, err := client.Generate(ctx, log, workflow, canary, testPNG(t), "landscape"); err == nil {
+		t.Fatal("expected submission failure")
+	}
+	stages := map[string]int{}
+	for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
+		var record map[string]interface{}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
 		}
+		if record["event"] == "provider.comfyui.stage.complete" {
+			stages[logDetails(t, record)["phase"].(string)]++
+		}
+	}
+	for _, phase := range []string{"upload", "submit", "cleanup"} {
+		if stages[phase] != 1 {
+			t.Fatalf("phases=%v", stages)
+		}
+	}
+	if stages["permit"] != 1 || stages["poll"] != 0 || stages["download"] != 0 {
+		t.Fatalf("unexpected phases=%v", stages)
+	}
+	if strings.Contains(output.String(), canary) {
+		t.Fatalf("logs leaked prompt: %s", output.String())
 	}
 }

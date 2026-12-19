@@ -50,9 +50,11 @@ Brave-primary/SearXNG-fallback selector. `web/brave/` posts the LLM-context endp
 ~3,072-token budget, 30s attempts, 50/sec rolling limiter, retry only when the 429 burst resets
 within a second). `web/searxng/` queries first-page JSON with 8s attempts and same-origin
 redirects. `image_generate/` is a dedicated serialized client (single-flight permit,
-250ms history polling, `/free` model unload with 10s detached cleanup) driving a fixed SD3.5
-Large Turbo graph: pinned UNet, dual CLIP, VAE, shift 3, euler/sgm_uniform, 4 steps, CFG 1, fresh
-seed per generation.
+250ms history polling, `/free` model unload with 10s detached cleanup) driving fixed FLUX.2
+Klein 4B distilled graphs: pinned GGUF UNet, Heretic Qwen3-4B `flux2` encoder, FLUX.2 VAE and a
+pinned uncensored LoRA, euler/Flux2Scheduler, 4 steps, CFG 1, zeroed negative conditioning,
+fresh seed per generation. Image-to-image attaches the scaled source as a reference latent to
+both conditionings for instruction-driven edits.
 
 `browser/` drives one on-machine headless Chromium per profile over CDP (`cdp.go` multiplexed
 websocket, `cdp_page.go` one page target, `launcher/` scrubbed env and either a protected
@@ -74,10 +76,10 @@ localhost/private/link-local destinations dropped and tracking params stripped. 
 explicit 408, eligible short-window 429, and selected 5xx — never for ambiguous metered or
 malformed successes; a clean empty fallback is not degradation.
 
-ComfyUI requests control only prompt, ratio (1280×720 / 1024² / 720×1280), optional source, and
-denoise (default .75, range 0.1–0.9, image-edit only). Output is PNG/JPEG/GIF/WebP ≤8 MiB with
-dims ≤8192 and MIME plus decode-config validated. Timeouts start after caller-cancelable permit
-acquisition, and upstream cancellation always interrupts provider work.
+ComfyUI requests control only prompt, ratio (1280×720 / 1024² / 720×1280), and optional source.
+Output is PNG/JPEG/GIF/WebP ≤8 MiB with dims ≤8192 and MIME plus decode-config validated.
+Timeouts start after caller-cancelable permit acquisition, and upstream cancellation always
+interrupts provider work.
 
 Browser bounds: one command timeout (floor 5s, default 30s; 60s open, 120s first open),
 compact-snapshot threshold (floor 1,000 runes, default 15,000, full tree capped at 2M chars),

@@ -20,12 +20,11 @@ import (
 )
 
 type fakeGenerator struct {
-	called           int
-	workflow         *image_generate.Workflow
-	input            []byte
-	negative, aspect string
-	strength         *float64
-	result           image_generate.Generation
+	called   int
+	workflow *image_generate.Workflow
+	input    []byte
+	aspect   string
+	result   image_generate.Generation
 }
 
 type fakeSourceCache struct {
@@ -45,9 +44,9 @@ func (f *fakeSourceCache) Resolve(_ context.Context, user, path string) ([]byte,
 	return f.data, "image/png", nil
 }
 
-func (f *fakeGenerator) Generate(_ context.Context, _ *config.Logger, w *image_generate.Workflow, _, negative string, strength *float64, input []byte, aspect string) (image_generate.Generation, error) {
+func (f *fakeGenerator) Generate(_ context.Context, _ *config.Logger, w *image_generate.Workflow, _ string, input []byte, aspect string) (image_generate.Generation, error) {
 	f.called++
-	f.workflow, f.input, f.negative, f.strength, f.aspect = w, append([]byte(nil), input...), negative, strength, aspect
+	f.workflow, f.input, f.aspect = w, append([]byte(nil), input...), aspect
 	return f.result, nil
 }
 
@@ -89,7 +88,7 @@ func TestHandlerOutputAndSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if fake.called != 1 || fake.aspect != tc.aspect || fake.negative != "" || fake.strength != nil || (len(fake.input) > 0) != tc.source {
+			if fake.called != 1 || fake.aspect != tc.aspect || (len(fake.input) > 0) != tc.source {
 				t.Fatalf("provider args: %+v", fake)
 			}
 			if (fake.workflow == edit) != tc.source {

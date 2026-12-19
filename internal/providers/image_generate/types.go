@@ -28,10 +28,9 @@ type GeneratedImage struct {
 // Generation contains a validated image and the effective workflow parameters.
 // CleanupFailed can be true even if generation failed after the permit was acquired.
 type Generation struct {
-	Image             GeneratedImage
-	Seed              uint32
-	EffectiveStrength *float64 // nil for text-to-image
-	CleanupFailed     bool
+	Image         GeneratedImage
+	Seed          uint32
+	CleanupFailed bool
 }
 
 type outputDescriptor struct {

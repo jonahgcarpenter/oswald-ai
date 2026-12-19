@@ -37,7 +37,7 @@ func TestClientPollsPendingHistoryDownloadsAndCleansUp(t *testing.T) {
 				_, _ = w.Write([]byte(`{}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"job-1":{"outputs":{"10":{"images":[{"filename":"result.png","subfolder":"","type":"output"}]}},"status":{"completed":true,"status_str":"success"}}}`))
+			_, _ = w.Write([]byte(`{"job-1":{"outputs":{"14":{"images":[{"filename":"result.png","subfolder":"","type":"output"}]}},"status":{"completed":true,"status_str":"success"}}}`))
 		case "/view":
 			if r.URL.Query().Get("filename") != "result.png" {
 				t.Errorf("unexpected view query: %s", r.URL.RawQuery)
@@ -62,7 +62,7 @@ func TestClientPollsPendingHistoryDownloadsAndCleansUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.pollInterval = time.Millisecond
-	result, err := generateTest(client, context.Background(), "10", nil)
+	result, err := generateTest(client, context.Background(), "14", nil)
 	got, degraded := result.Image, result.CleanupFailed
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +80,7 @@ func TestClientReturnsImageDegradedAfterCleanupRetriesFail(t *testing.T) {
 		case "/prompt":
 			_, _ = w.Write([]byte(`{"prompt_id":"job"}`))
 		case "/history/job":
-			_, _ = w.Write([]byte(`{"job":{"outputs":{"10":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
+			_, _ = w.Write([]byte(`{"job":{"outputs":{"14":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
 		case "/view":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(imageData)
@@ -96,7 +96,7 @@ func TestClientReturnsImageDegradedAfterCleanupRetriesFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := generateTest(client, context.Background(), "10", nil)
+	result, err := generateTest(client, context.Background(), "14", nil)
 	degraded := result.CleanupFailed
 	if err != nil || !degraded || cleanups.Load() != 2 {
 		t.Fatalf("err=%v degraded=%t cleanups=%d", err, degraded, cleanups.Load())
@@ -127,7 +127,7 @@ func TestClientUploadsFixedPNG(t *testing.T) {
 		case "/prompt":
 			_, _ = w.Write([]byte(`{"prompt_id":"job"}`))
 		case "/history/job":
-			_, _ = w.Write([]byte(`{"job":{"outputs":{"11":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
+			_, _ = w.Write([]byte(`{"job":{"outputs":{"19":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
 		case "/view":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(input)
@@ -139,12 +139,12 @@ func TestClientUploadsFixedPNG(t *testing.T) {
 	}))
 	defer server.Close()
 	client, _ := NewClient(server.URL, time.Second)
-	if _, err := generateTest(client, context.Background(), "11", input); err != nil {
+	if _, err := generateTest(client, context.Background(), "19", input); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestGenerateBuildsWorkflowAndReportsEffectiveParameters(t *testing.T) {
+func TestGenerateBuildsWorkflow(t *testing.T) {
 	input := testPNG(t)
 	var submitted map[string]node
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +161,7 @@ func TestGenerateBuildsWorkflowAndReportsEffectiveParameters(t *testing.T) {
 			submitted = payload.Prompt
 			_, _ = w.Write([]byte(`{"prompt_id":"job"}`))
 		case "/history/job":
-			_, _ = w.Write([]byte(`{"job":{"outputs":{"11":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
+			_, _ = w.Write([]byte(`{"job":{"outputs":{"19":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
 		case "/view":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(input)
@@ -180,18 +180,17 @@ func TestGenerateBuildsWorkflowAndReportsEffectiveParameters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	strength := 0.6
-	result, err := client.Generate(context.Background(), nil, workflow, "positive", "negative", &strength, input, "landscape")
+	result, err := client.Generate(context.Background(), nil, workflow, "positive", input, "landscape")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.CleanupFailed || result.EffectiveStrength == nil || *result.EffectiveStrength != strength || result.Image.MIMEType != "image/png" {
+	if result.CleanupFailed || result.Image.MIMEType != "image/png" {
 		t.Fatalf("generation metadata = %+v", result)
 	}
-	if submitted["9"].Inputs["denoise"] != strength || submitted["9"].Inputs["seed"] != float64(result.Seed) || submitted["6"].Inputs["text"] != "positive" || submitted["7"].Inputs["text"] != "negative" || submitted["4"].Inputs["image"] != InputImageReference {
-		t.Fatalf("submitted workflow does not match generation metadata")
+	if submitted["14"].Inputs["noise_seed"] != float64(result.Seed) || submitted["8"].Inputs["text"] != "positive" || submitted["5"].Inputs["image"] != InputImageReference || submitted["6"].Inputs["width"] != float64(1280) || submitted["6"].Inputs["height"] != float64(720) {
+		t.Fatalf("submitted workflow does not match generation metadata: %+v", submitted)
 	}
-	if workflow.nodes["9"].Inputs["denoise"] == strength {
+	if workflow.nodes["14"].Inputs["noise_seed"] != float64(0) || workflow.nodes["5"].Inputs["image"] != InputImageReference {
 		t.Fatal("template was mutated")
 	}
 }
@@ -204,12 +203,32 @@ func TestGenerateSubmitsCompleteRuntimeGraphs(t *testing.T) {
 		classes map[string]string
 		links   map[string]map[string][]interface{}
 	}{
-		{TextToImage, "10", false,
-			map[string]string{"1": "UnetLoaderGGUF", "2": "DualCLIPLoaderGGUF", "3": "VAELoader", "4": "CLIPTextEncode", "5": "CLIPTextEncode", "6": "ModelSamplingSD3", "7": "EmptySD3LatentImage", "8": "KSampler", "9": "VAEDecode", "10": "SaveImage"},
-			map[string]map[string][]interface{}{"4": {"clip": {"2", float64(0)}}, "5": {"clip": {"2", float64(0)}}, "6": {"model": {"1", float64(0)}}, "8": {"model": {"6", float64(0)}, "positive": {"4", float64(0)}, "negative": {"5", float64(0)}, "latent_image": {"7", float64(0)}}, "9": {"samples": {"8", float64(0)}, "vae": {"3", float64(0)}}, "10": {"images": {"9", float64(0)}}}},
-		{ImageToImage, "11", true,
-			map[string]string{"1": "UnetLoaderGGUF", "2": "DualCLIPLoaderGGUF", "3": "VAELoader", "4": "LoadImage", "5": "VAEEncode", "6": "CLIPTextEncode", "7": "CLIPTextEncode", "8": "ModelSamplingSD3", "9": "KSampler", "10": "VAEDecode", "11": "SaveImage", "12": "ImageScale"},
-			map[string]map[string][]interface{}{"5": {"pixels": {"12", float64(0)}, "vae": {"3", float64(0)}}, "6": {"clip": {"2", float64(0)}}, "7": {"clip": {"2", float64(0)}}, "8": {"model": {"1", float64(0)}}, "9": {"model": {"8", float64(0)}, "positive": {"6", float64(0)}, "negative": {"7", float64(0)}, "latent_image": {"5", float64(0)}}, "10": {"samples": {"9", float64(0)}, "vae": {"3", float64(0)}}, "11": {"images": {"10", float64(0)}}, "12": {"image": {"4", float64(0)}}}},
+		{TextToImage, "14", false,
+			map[string]string{"1": "UnetLoaderGGUF", "2": "CLIPLoader", "3": "VAELoader", "4": "LoraLoaderModelOnly", "5": "CLIPTextEncode", "6": "ConditioningZeroOut", "7": "EmptyFlux2LatentImage", "8": "Flux2Scheduler", "9": "RandomNoise", "10": "KSamplerSelect", "11": "CFGGuider", "12": "SamplerCustomAdvanced", "13": "VAEDecode", "14": "SaveImage"},
+			map[string]map[string][]interface{}{
+				"4":  {"model": {"1", float64(0)}},
+				"5":  {"clip": {"2", float64(0)}},
+				"6":  {"conditioning": {"5", float64(0)}},
+				"11": {"model": {"4", float64(0)}, "positive": {"5", float64(0)}, "negative": {"6", float64(0)}},
+				"12": {"noise": {"9", float64(0)}, "guider": {"11", float64(0)}, "sampler": {"10", float64(0)}, "sigmas": {"8", float64(0)}, "latent_image": {"7", float64(0)}},
+				"13": {"samples": {"12", float64(0)}, "vae": {"3", float64(0)}},
+				"14": {"images": {"13", float64(0)}},
+			}},
+		{ImageToImage, "19", true,
+			map[string]string{"1": "UnetLoaderGGUF", "2": "CLIPLoader", "3": "VAELoader", "4": "LoraLoaderModelOnly", "5": "LoadImage", "6": "ImageScale", "7": "VAEEncode", "8": "CLIPTextEncode", "9": "ConditioningZeroOut", "10": "ReferenceLatent", "11": "ReferenceLatent", "12": "EmptyFlux2LatentImage", "13": "Flux2Scheduler", "14": "RandomNoise", "15": "KSamplerSelect", "16": "CFGGuider", "17": "SamplerCustomAdvanced", "18": "VAEDecode", "19": "SaveImage"},
+			map[string]map[string][]interface{}{
+				"4":  {"model": {"1", float64(0)}},
+				"6":  {"image": {"5", float64(0)}},
+				"7":  {"pixels": {"6", float64(0)}, "vae": {"3", float64(0)}},
+				"8":  {"clip": {"2", float64(0)}},
+				"9":  {"conditioning": {"8", float64(0)}},
+				"10": {"conditioning": {"8", float64(0)}, "latent": {"7", float64(0)}},
+				"11": {"conditioning": {"9", float64(0)}, "latent": {"7", float64(0)}},
+				"16": {"model": {"4", float64(0)}, "positive": {"10", float64(0)}, "negative": {"11", float64(0)}},
+				"17": {"noise": {"14", float64(0)}, "guider": {"16", float64(0)}, "sampler": {"15", float64(0)}, "sigmas": {"13", float64(0)}, "latent_image": {"12", float64(0)}},
+				"18": {"samples": {"17", float64(0)}, "vae": {"3", float64(0)}},
+				"19": {"images": {"18", float64(0)}},
+			}},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			var submitted map[string]node
@@ -251,7 +270,7 @@ func TestGenerateSubmitsCompleteRuntimeGraphs(t *testing.T) {
 			if tc.png {
 				input = imageData
 			}
-			result, err := client.Generate(context.Background(), nil, workflow, "prompt", "negative", nil, input, "portrait")
+			result, err := client.Generate(context.Background(), nil, workflow, "prompt", input, "portrait")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -268,18 +287,32 @@ func TestGenerateSubmitsCompleteRuntimeGraphs(t *testing.T) {
 					}
 				}
 			}
-			samID, dimensionsID, samplingID, positiveID, negativeID := "8", "7", "6", "4", "5"
+			common := map[string]map[string]interface{}{
+				"1": {"unet_name": "flux-2-klein-4b-Q6_K.gguf"},
+				"2": {"clip_name": "qwen3-4b-heretic_fp8_e4m3fn.safetensors", "type": "flux2"},
+				"3": {"vae_name": "flux2-vae.safetensors"},
+				"4": {"lora_name": "ExcellentFullNude_F2K4B_1.safetensors", "strength_model": float64(1)},
+			}
+			noiseID, positiveID, schedulerID, latentID, samplerID, guiderID, outputID := "9", "5", "8", "7", "10", "11", "14"
+			dimensionIDs := []string{"7", "8"}
 			if tc.png {
-				samID, dimensionsID, samplingID, positiveID, negativeID = "9", "12", "8", "6", "7"
+				noiseID, positiveID, schedulerID, latentID, samplerID, guiderID, outputID = "14", "8", "13", "12", "15", "16", "19"
+				dimensionIDs = []string{"6", "12", "13"}
+			}
+			for id, fields := range common {
+				for key, want := range fields {
+					if got := submitted[id].Inputs[key]; got != want {
+						t.Errorf("node %s %s = %v, want %v", id, key, got, want)
+					}
+				}
 			}
 			for id, fields := range map[string]map[string]interface{}{
-				samID:        {"seed": float64(result.Seed), "sampler_name": "euler", "scheduler": "sgm_uniform", "steps": float64(4), "cfg": float64(1)},
-				dimensionsID: {"width": float64(720), "height": float64(1280)},
-				samplingID:   {"shift": float64(3)},
-				"1":          {"unet_name": "sd3.5_large_turbo-Q5_0.gguf"},
-				"2":          {"clip_name1": "clip_l.safetensors", "clip_name2": "t5-v1_1-xxl-encoder-Q5_K_M.gguf", "type": "sd3"},
-				"3":          {"vae_name": "diffusion_pytorch_model.safetensors"},
-				positiveID:   {"text": "prompt"}, negativeID: {"text": "negative"},
+				noiseID:     {"noise_seed": float64(result.Seed)},
+				positiveID:  {"text": "prompt"},
+				schedulerID: {"steps": float64(4)},
+				samplerID:   {"sampler_name": "euler"},
+				guiderID:    {"cfg": float64(1)},
+				latentID:    {"batch_size": float64(1)},
 			} {
 				for key, want := range fields {
 					if got := submitted[id].Inputs[key]; got != want {
@@ -287,11 +320,16 @@ func TestGenerateSubmitsCompleteRuntimeGraphs(t *testing.T) {
 					}
 				}
 			}
+			for _, id := range dimensionIDs {
+				if submitted[id].Inputs["width"] != float64(720) || submitted[id].Inputs["height"] != float64(1280) {
+					t.Errorf("node %s dims = %vx%v", id, submitted[id].Inputs["width"], submitted[id].Inputs["height"])
+				}
+			}
 			if tc.png {
-				if submitted["4"].Inputs["image"] != InputImageReference || submitted["12"].Inputs["upscale_method"] != "lanczos" || submitted["12"].Inputs["crop"] != "center" || submitted["9"].Inputs["denoise"] != 0.75 || result.EffectiveStrength == nil || *result.EffectiveStrength != 0.75 || submitted["11"].Inputs["filename_prefix"] != "Oswald/SD35-Turbo-edit" {
+				if submitted["5"].Inputs["image"] != InputImageReference || submitted["6"].Inputs["upscale_method"] != "lanczos" || submitted["6"].Inputs["crop"] != "center" || submitted[outputID].Inputs["filename_prefix"] != "Oswald/Flux2-Klein-edit" {
 					t.Fatal("image graph parameters changed")
 				}
-			} else if submitted["8"].Inputs["denoise"] != float64(1) || result.EffectiveStrength != nil || submitted["7"].Inputs["batch_size"] != float64(1) || submitted["10"].Inputs["filename_prefix"] != "Oswald/SD35-Turbo-text" {
+			} else if submitted[outputID].Inputs["filename_prefix"] != "Oswald/Flux2-Klein-text" {
 				t.Fatal("text graph parameters changed")
 			}
 		})
@@ -311,16 +349,14 @@ func TestGenerateRejectsInvalidInputsBeforeProviderWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	strength := 0.95
 	for _, test := range []struct {
 		workflow *Workflow
-		strength *float64
 		png      []byte
 	}{
-		{nil, nil, nil}, {text, nil, []byte("png")}, {imageWorkflow, nil, nil}, {imageWorkflow, &strength, []byte("png")},
+		{nil, nil}, {text, []byte("png")}, {imageWorkflow, nil},
 	} {
-		if _, err := client.Generate(context.Background(), nil, test.workflow, "prompt", "", test.strength, test.png, "landscape"); err == nil {
-			t.Fatalf("accepted invalid request: workflow=%v strength=%v png=%t", test.workflow, test.strength, test.png != nil)
+		if _, err := client.Generate(context.Background(), nil, test.workflow, "prompt", test.png, "landscape"); err == nil {
+			t.Fatalf("accepted invalid request: workflow=%v png=%t", test.workflow, test.png != nil)
 		}
 	}
 }
@@ -333,7 +369,7 @@ func TestClientCleanupRunsAfterViewBeforeReturn(t *testing.T) {
 		case "/prompt":
 			_, _ = w.Write([]byte(`{"prompt_id":"job"}`))
 		case "/history/job":
-			_, _ = w.Write([]byte(`{"job":{"outputs":{"10":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
+			_, _ = w.Write([]byte(`{"job":{"outputs":{"14":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
 		case "/view":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(testPNG(t))
@@ -349,7 +385,7 @@ func TestClientCleanupRunsAfterViewBeforeReturn(t *testing.T) {
 	}))
 	defer server.Close()
 	client, _ := NewClient(server.URL, time.Second)
-	if _, err := generateTest(client, context.Background(), "10", nil); err != nil {
+	if _, err := generateTest(client, context.Background(), "14", nil); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -383,7 +419,7 @@ func TestClientCancellationStillUsesDetachedCleanupContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := generateTest(client, ctx, "10", nil)
+		_, err := generateTest(client, ctx, "14", nil)
 		done <- err
 	}()
 	<-historyStarted
@@ -404,7 +440,7 @@ func TestClientCleansUpWorkflowFailureAndUnsafeOutput(t *testing.T) {
 		history string
 	}{
 		{name: "terminal failure", history: `{"job":{"status":{"completed":true,"status_str":"error"}}}`},
-		{name: "path traversal", history: `{"job":{"outputs":{"10":{"images":[{"filename":"../secret.png","type":"output"}]}}}}`},
+		{name: "path traversal", history: `{"job":{"outputs":{"14":{"images":[{"filename":"../secret.png","type":"output"}]}}}}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var cleanup atomic.Int32
@@ -421,7 +457,7 @@ func TestClientCleansUpWorkflowFailureAndUnsafeOutput(t *testing.T) {
 			}))
 			defer server.Close()
 			client, _ := NewClient(server.URL, time.Second)
-			if _, err := generateTest(client, context.Background(), "10", nil); err == nil || cleanup.Load() != 1 {
+			if _, err := generateTest(client, context.Background(), "14", nil); err == nil || cleanup.Load() != 1 {
 				t.Fatalf("err=%v cleanup=%d", err, cleanup.Load())
 			}
 		})
@@ -444,7 +480,7 @@ func TestClientRejectsInvalidAndOversizedOutputImages(t *testing.T) {
 				case "/prompt":
 					_, _ = w.Write([]byte(`{"prompt_id":"job"}`))
 				case "/history/job":
-					_, _ = w.Write([]byte(`{"job":{"outputs":{"10":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
+					_, _ = w.Write([]byte(`{"job":{"outputs":{"14":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
 				case "/view":
 					w.Header().Set("Content-Type", test.mime)
 					_, _ = w.Write(test.body)
@@ -455,7 +491,7 @@ func TestClientRejectsInvalidAndOversizedOutputImages(t *testing.T) {
 			}))
 			defer server.Close()
 			client, _ := NewClient(server.URL, time.Second)
-			if _, err := generateTest(client, context.Background(), "10", nil); err == nil || cleanup.Load() != 1 {
+			if _, err := generateTest(client, context.Background(), "14", nil); err == nil || cleanup.Load() != 1 {
 				t.Fatalf("err=%v cleanup=%d", err, cleanup.Load())
 			}
 		})
@@ -489,7 +525,7 @@ func TestClientSerializesGenerationsThroughCleanup(t *testing.T) {
 				}
 				<-release
 			}
-			_, _ = w.Write([]byte(`{"job":{"outputs":{"10":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
+			_, _ = w.Write([]byte(`{"job":{"outputs":{"14":{"images":[{"filename":"x.png","type":"output"}]}}}}`))
 		case "/view":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(testPNG(t))
@@ -501,9 +537,9 @@ func TestClientSerializesGenerationsThroughCleanup(t *testing.T) {
 	defer server.Close()
 	client, _ := NewClient(server.URL, 2*time.Second)
 	done := make(chan error, 2)
-	go func() { _, err := generateTest(client, context.Background(), "10", nil); done <- err }()
+	go func() { _, err := generateTest(client, context.Background(), "14", nil); done <- err }()
 	<-firstHistory
-	go func() { _, err := generateTest(client, context.Background(), "10", nil); done <- err }()
+	go func() { _, err := generateTest(client, context.Background(), "14", nil); done <- err }()
 	time.Sleep(25 * time.Millisecond)
 	if promptCalls.Load() != 1 {
 		t.Fatalf("second generation reached ComfyUI concurrently: calls=%d", promptCalls.Load())
@@ -525,14 +561,14 @@ func maxOutputBytesForTest() int {
 
 func generateTest(client *Client, ctx context.Context, outputNode string, png []byte) (Generation, error) {
 	mode := TextToImage
-	if outputNode == "11" {
+	if outputNode == "19" {
 		mode = ImageToImage
 	}
 	workflow, err := NewWorkflow(mode)
 	if err != nil {
 		return Generation{}, err
 	}
-	return client.Generate(ctx, nil, workflow, "positive", "negative", nil, png, "landscape")
+	return client.Generate(ctx, nil, workflow, "positive", png, "landscape")
 }
 
 func testPNG(t *testing.T) []byte {

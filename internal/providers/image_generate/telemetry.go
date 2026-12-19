@@ -10,12 +10,9 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
 )
 
-func generationStageLogger(ctx context.Context, log *config.Logger, strength *float64) func(string, time.Time, error) {
+func generationStageLogger(ctx context.Context, log *config.Logger) func(string, time.Time, error) {
 	if log == nil {
 		return func(string, time.Time, error) {}
-	}
-	if strength != nil {
-		log = log.With(config.F("strength", *strength))
 	}
 	meta := requestctx.MetadataFromContext(ctx)
 	parent := meta.OperationID
