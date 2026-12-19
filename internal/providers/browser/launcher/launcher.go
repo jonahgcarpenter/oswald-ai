@@ -372,9 +372,10 @@ func sessionDir(profileRoot string) (string, error) {
 }
 
 // SweepStaleProfiles removes orphaned Chromium user-data dirs under
-// cache/browser. Call at process start, when no live session can
-// exist in this process. Best-effort; missing roots are a no-op. It returns
-// the number of removed directories.
+// cache/browser and stale reset staging/previous copies under browser/. Call at
+// process start, when no live session can exist in this process. The active
+// persistent user-data slot is never touched. Best-effort; missing roots are a
+// no-op. It returns the number of removed directories.
 func SweepStaleProfiles(profileRoot string) int {
 	reaped := 0
 	if strings.TrimSpace(profileRoot) != "" {
@@ -386,6 +387,19 @@ func SweepStaleProfiles(profileRoot string) int {
 					continue
 				}
 				if err := os.RemoveAll(filepath.Join(base, e.Name())); err == nil {
+					reaped++
+				}
+			}
+		}
+		browserBase := filepath.Join(profileRoot, "browser")
+		entries, err = os.ReadDir(browserBase)
+		if err == nil {
+			for _, e := range entries {
+				name := e.Name()
+				if !e.IsDir() || (!strings.HasPrefix(name, "staging-") && !strings.HasPrefix(name, "previous-")) {
+					continue
+				}
+				if err := os.RemoveAll(filepath.Join(browserBase, name)); err == nil {
 					reaped++
 				}
 			}

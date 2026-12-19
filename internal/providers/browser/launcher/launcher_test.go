@@ -77,13 +77,37 @@ func TestSweepStaleProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	browserBase := filepath.Join(root, "browser")
+	staging := filepath.Join(browserBase, "staging-profile-old")
+	previous := filepath.Join(browserBase, "previous-profile-old")
+	unrelated := filepath.Join(browserBase, "notes")
+	for _, dir := range []string{staging, previous, unrelated} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	persistent := PersistentProfileDir(root)
+	cookies := filepath.Join(persistent, "Default", "Cookies")
+	if err := os.MkdirAll(filepath.Dir(cookies), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cookies, []byte("synthetic-cookie"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	// A fresh session dir proves the sweeper only runs at startup: a live
 	// backend session must never be reaped by age here.
-	if got := SweepStaleProfiles(root); got != 1 {
-		t.Fatalf("reaped %d, want 1", got)
+	if got := SweepStaleProfiles(root); got != 3 {
+		t.Fatalf("reaped %d, want 3", got)
 	}
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatal("stale session dir survived")
+	for _, dir := range []string{stale, staging, previous} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("stale dir %s survived", dir)
+		}
+	}
+	for _, path := range []string{unrelated, cookies} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("sweep removed %s: %v", path, err)
+		}
 	}
 	if got := SweepStaleProfiles(root); got != 0 {
 		t.Fatalf("empty sweep reaped %d", got)

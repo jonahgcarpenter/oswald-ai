@@ -73,8 +73,11 @@ challenge classification, bounded text excerpts, ref-addressed interaction, cons
 dialog tracking, screenshots with optional box annotation, and a trusted `VaultEval` lane that
 bypasses only the `restrict_evaluate` denylist. Spills hash-name into
 `cache/browser/scratch-<hash>.txt`; the hourly prune hook reaps idle sessions and day-old spills
-and never deletes the persistent profile. Page-open failure releases the launch through the same
-path, so persistent profiles survive and only explicit operator reset replaces them.
+and never deletes the persistent profile. Startup sweeps orphaned ephemeral `cache/browser/profile-*`
+dirs and stale reset `browser/staging-*`/`browser/previous-*` copies even when browser tools are
+disabled; the active `browser/user-data` slot survives untouched. Page-open failure releases the
+launch through the same path, so persistent profiles survive and only explicit operator reset
+replaces them.
 
 ## Bounds that bite
 

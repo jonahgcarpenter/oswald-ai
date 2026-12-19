@@ -239,6 +239,12 @@ func PluginSkillRoots(cfg *config.Config) []skills.PluginRoot {
 // session); shutdown and the hourly prune tick own the rest.
 func registerBrowserTools(reg *registry.Registry, cfg *config.Config, cache *imagecache.Cache, log *config.Logger) error {
 	names := append(toolbrowser.Names(), toolbrowser.VaultNames()...)
+	// Startup cleanup runs even when browser tools are disabled so switching
+	// browser off still reclaims orphaned ephemeral/reset directories.
+	reaped := providerbrowser.SweepStaleProfiles(cfg.ProfileRoot)
+	if reaped > 0 {
+		log.Server("tool.bootstrap").Debug("tool.bootstrap.browser_stale_reaped", "removed orphaned browser session dirs", config.F("reaped_dirs", reaped))
+	}
 	configured := strings.TrimSpace(cfg.BrowserEndpointURL) != "" || strings.TrimSpace(cfg.BrowserLaunchCommand) != ""
 	if !configured {
 		for _, name := range names {
@@ -248,10 +254,6 @@ func registerBrowserTools(reg *registry.Registry, cfg *config.Config, cache *ima
 		}
 		log.Server("tool.bootstrap").Debug("tool.bootstrap.disabled", "disabled browser tools because no browser backend is configured", config.F("tool_count", len(names)))
 		return nil
-	}
-	reaped := providerbrowser.SweepStaleProfiles(cfg.ProfileRoot)
-	if reaped > 0 {
-		log.Server("tool.bootstrap").Debug("tool.bootstrap.browser_stale_reaped", "removed orphaned browser session dirs", config.F("reaped_dirs", reaped))
 	}
 	opts := providerbrowser.Options{
 		LaunchCommand:     cfg.BrowserLaunchCommand,
