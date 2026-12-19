@@ -122,6 +122,22 @@ func TestValidation(t *testing.T) {
 	}
 }
 
+func TestLeadingSlashCommandRejectedBeforeRuntime(t *testing.T) {
+	g := testGateway(t)
+	called := false
+	g.execute = func(gatewayruntime.Request, gatewayruntime.Dependencies, gatewayruntime.Responder) gatewayruntime.Outcome {
+		called = true
+		return gatewayruntime.Outcome{}
+	}
+	w := request(g, "POST", "/v1/chat/completions", `{"model":"oswald","messages":[{"role":"user","content":"/help"}]}`, "Bearer "+testAPIKey)
+	if w.Code != http.StatusBadRequest || called {
+		t.Fatalf("leading command: code=%d runtime_called=%t body=%s", w.Code, called, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"message":"A nonempty, non-command user message is required."`) {
+		t.Fatalf("unexpected error body: %s", w.Body.String())
+	}
+}
+
 func TestOpenCodeChatRequest(t *testing.T) {
 	g := testGateway(t)
 	called := 0
