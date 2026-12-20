@@ -834,6 +834,68 @@ func TestDiscordMentionedGuildMessageStripsMentionAndResolvesMentions(t *testing
 	}
 }
 
+func TestDiscordStripsOnlyLeadingBotMention(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "user mention", content: " <@9001> keep Oswald and <@9001> and <@456>"},
+		{name: "nickname mention", content: "<@!9001> keep Oswald and <@!9001> and <@456>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rest := newFakeDiscordREST(t)
+			dg, b, chat := newDiscordTestGateway(t, rest.server.URL)
+			dg.BotID = "9001"
+			defer b.Shutdown()
+			defer rest.server.Close()
+
+			msg := discordMessage("msg-1", "channel-1", "guild-1", "123", "Alice", tc.content)
+			msg.Mentions = []struct {
+				ID       string `json:"id"`
+				Username string `json:"username"`
+			}{{ID: "9001", Username: "Oswald"}, {ID: "456", Username: "Bob"}}
+			dg.handleMessage(msg)
+
+			primary := primaryDiscordRequests(chat.requests)
+			if len(primary) != 1 {
+				t.Fatalf("expected one LLM request, got %d", len(primary))
+			}
+			prompt := primary[0].Messages[len(primary[0].Messages)-1].Content
+			if prompt != "keep Oswald and @Oswald and @Bob" {
+				t.Fatalf("unexpected prompt %q", prompt)
+			}
+		})
+	}
+}
+
+func TestDiscordCommandUsesGroupAdmission(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	dg, b, _ := newDiscordTestGateway(t, rest.server.URL)
+	defer b.Shutdown()
+	defer rest.server.Close()
+
+	service, err := commands.NewServiceWithCommands(commands.Command{Handler: commands.HandlerFunc{
+		DefinitionValue: commands.Definition{Name: "ping", Summary: "Ping."},
+		ExecuteFunc: func(context.Context, commands.Request) (commands.Result, error) {
+			return commands.Result{Text: "pong"}, nil
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dg.Runtime.Commands = service
+
+	dg.handleMessage(discordMessage("msg-ignored", "channel-1", "guild-1", "123", "Alice", "/ping"))
+	if len(rest.sentMessages()) != 0 {
+		t.Fatalf("unmentioned group command produced output: %+v", rest.sentMessages())
+	}
+	dg.handleMessage(discordMessage("msg-command", "channel-1", "guild-1", "123", "Alice", "<@bot-1> /ping"))
+	sent := rest.sentMessages()
+	if len(sent) != 1 || sent[0]["content"] != "pong" {
+		t.Fatalf("mentioned group command delivery: %+v", sent)
+	}
+}
+
 func TestDiscordReplyToBotIncludesReplyContext(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	dg, b, chat := newDiscordTestGateway(t, rest.server.URL)

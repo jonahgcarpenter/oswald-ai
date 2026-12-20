@@ -19,12 +19,29 @@ BlueBubbles API reference: https://documenter.getpostman.com/view/765844/UV5Rnfw
 send payloads carry no mention field (outbound @-prefixes are plain text), and the
 server normalizes chat GUID service prefixes (any/iMessage/SMS) on delivery.
 
+## Gateway UX parity
+
+| Surface | Discord | iMessage | OpenAI-compatible API |
+|---|---|---|---|
+| Commands | Leading `/` executes registered public commands; groups still require invocation | Same registered commands and group admission via leading `/` | None; a leading `/` is a pre-runtime `400` |
+| Invocation | DMs direct; groups require a leading native mention, bot reply, or self-invoking parent reply, unless `require_mention` is off | DMs direct; groups require an anchored mention, bot reply, or self-invoking parent reply, unless `require_mention` is off; coalesced parts may carry the invocation | Always direct and stateless |
+| Progress | Live status/thinking/content previews, 2,000-unit chunks, final reconciliation | Final-only response; approval and clarify asks arrive as explicit notices while blocked | SSE `reasoning_content`, `content`, and `oswald_tool_calls` when `stream: true`; non-stream returns the final message; status/pinned notices are suppressed |
+| Inputs | Shared image/document/media lanes plus Discord embeds/GIFV | Shared image/document/media lanes; multipart coalescing | Current user turn text plus image URLs (data/http); history is text-only; no documents or media attachments |
+| Generated output | Text plus separate `ATTACHMENT:` messages | Text first, then threaded `ATTACHMENT:` sends | Text/tool calls only; generated attachments fail as `unsupported_response` |
+| Errors and fallbacks | Shared chat fallback wording; unsupported input becomes a prompt note; command errors are message text | Same shared chat wording; approval/clarify notices are threaded replies | OpenAI-style JSON errors; generic `503` for runtime failures |
+
+These differences follow from transport shape rather than independent policy: chat gateways execute
+commands and render approvals in chat, while the API stays stateless and command-free.
+
 ## Admission (cheap before expensive)
 
 Private messages need no mention; group messages and group commands require the mention policy or
 a recognized bot reply — and the mention must lead the message (leading whitespace trimmed).
 Discord checks leading native `<@ID>`/`<@!ID>` tokens; BlueBubbles uses anchored
-`mention_pattern` regexes (default `@?Oswald\b`), stripped before the model call.
+`mention_pattern` regexes (default `@?Oswald\b`). Both chat gateways strip only the single
+invocation mention before the model call (leading, or leading one coalesced part on iMessage);
+later `Oswald` references and native mention tokens stay in the prompt (Discord resolves native
+mentions to display names).
 iMessage coalesces one sender's rapid bubbles into a single turn with newlines,
 so any part may carry the invocation (e.g. a pasted link arrives as its own
 bubble ahead of the typed text); non-invoking parts stay in the prompt.
@@ -60,9 +77,11 @@ explicit quote. Link-unfurl preview payloads are dropped from
 both inbound and reply contexts (the URL text is kept) so the agent fetches link content itself
 instead of receiving unvalidated preview media.
 
-The OpenAI API is text-only: no commands (a leading `/` is a pre-runtime `400`), no persistence,
-no attachments. Client history is lower-authority quoted reference, and caller-owned tool calls
-round-trip verbatim with `finish_reason: tool_calls` for the external app to run.
+The OpenAI API is stateless and command-free (a leading `/` is a pre-runtime `400`), with no
+persistence. Current-turn user text may include image URLs; history is text-only, and generated
+output attachments are rejected as `unsupported_response`. Client history is lower-authority
+quoted reference, and caller-owned tool calls round-trip verbatim with
+`finish_reason: tool_calls` for the external app to run.
 
 ## Delivery
 
@@ -97,7 +116,7 @@ HEIC/HEIF with container transforms winning so pixels are never double-rotated. 
 audio resolve with media validation, everything else as a generic file) tokens resolve against the sender's cache first,
 then raw absolute
 paths under the file groups (protected names sealed, managed cache via the cache resolver), and
-are stripped before history and the text-only API.
+are stripped before history and the attachment-free API.
 
 ## Limitations
 

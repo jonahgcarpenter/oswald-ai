@@ -46,6 +46,13 @@ lifecycle (`profile create|rename|delete`) additionally require the default scop
 `/name` parsing; `builtin/` registers the eight public handlers (`/help`, `/new`, `/stop`,
 `/approve`, `/deny`, `/compact`, `/queue`, `/model`).
 
+Command surface by gateway:
+
+| Surface | Commands |
+|---|---|
+| Discord / iMessage | Registered public commands via leading `/`; group admission still applies. `/help` renders `Service.Definitions()`, so optional `/compact` and `/model` appear only when wired. |
+| OpenAI-compatible API | None; leading `/` is rejected before runtime. |
+
 ## Validation and reload (how edits take effect)
 
 Every mutating group funnels through `platform/config.CommitConfigCandidate`: the candidate is
