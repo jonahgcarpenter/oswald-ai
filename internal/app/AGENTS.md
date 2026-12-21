@@ -102,7 +102,8 @@ fires twice, so rapid successive writes coalesce.
   as the next turn.
 - `/model` shows `Current: <provider>/<model>` with `(context N)` when the window was
   reported, plus configured providers and (when configured) a numbered `Favorites:`
-  section (max 5, `model_favorites` in `state_meta`); `/model <provider>`
+  section (max 5, `model_favorites` in `state_meta`, sorted by ID ascending; new
+  entries reuse the lowest unused ID while existing entries keep their IDs); `/model <provider>`
   lists that provider's models live (capped at 40 with an ellipsis note); `/model
   <provider>/<model>` pins the conversation — live from the next turn, survives `/new`, changed
   only by setting another model; `/model <number>` pins that favorite; `/model fav

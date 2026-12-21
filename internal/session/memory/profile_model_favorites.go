@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sort"
 	"strings"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
@@ -21,8 +22,9 @@ const (
 var errModelFavoritesValue = config.NewCodedError("session_model_favorites_value", "state_meta model favorites value is invalid")
 
 // ModelFavorite is one pinned provider/model pair. ID is a stable per-profile
-// identifier assigned once at creation; it never changes and is never reused,
-// so /model <number> keeps pointing at the same pair after adds/removes.
+// identifier while the entry exists; re-adding an existing pair keeps its ID,
+// while removed slots may be reused by later additions. /model <number> always
+// resolves the current entry with that ID.
 type ModelFavorite struct {
 	ID       int    `json:"id"`
 	Provider string `json:"provider"`
@@ -87,12 +89,14 @@ func decodeModelFavorites(encoded string) (modelFavoritesDoc, error) {
 		}
 		seen[key] = true
 	}
+	sort.Slice(required.Favorites, func(i, j int) bool { return required.Favorites[i].ID < required.Favorites[j].ID })
 	doc = modelFavoritesDoc{Version: *required.Version, NextID: *required.NextID, Favorites: required.Favorites}
 	return doc, nil
 }
 
 func encodeModelFavorites(doc modelFavoritesDoc) (string, error) {
 	doc.Version = modelFavoritesVersion
+	sort.Slice(doc.Favorites, func(i, j int) bool { return doc.Favorites[i].ID < doc.Favorites[j].ID })
 	encoded, err := json.Marshal(doc)
 	if err != nil {
 		return "", err
@@ -146,9 +150,10 @@ func (s *ProfileStore) loadFavoritesDoc(ctx context.Context, owner string) (mode
 	return empty, err
 }
 
-// ModelFavorites returns the profile's favorite models in stored order.
+// ModelFavorites returns the profile's favorite models in ascending ID order.
 // Absent rows read as empty, never an error; corrupt or legacy (v1) rows fail
-// closed with errModelFavoritesValue.
+// closed with errModelFavoritesValue. Stored rows are sorted on read without
+// rewriting operator data.
 func (s *ProfileStore) ModelFavorites(ctx context.Context, owner string) ([]ModelFavorite, error) {
 	if owner != s.profile {
 		return nil, errUsageScope
@@ -171,11 +176,12 @@ func (s *ProfileStore) ModelFavorites(ctx context.Context, owner string) ([]Mode
 	return doc.Favorites, nil
 }
 
-// AddModelFavorite saves a favorite with a fresh stable ID, deduping exact
-// matches (re-add keeps the existing ID, moves the entry to the front).
-// The list caps at maxModelFavorites; beyond that the add is rejected.
-// A legacy v1 row is replaced outright by a fresh v2 document — its prior
-// entries do not carry over and its list position offers no ID mapping.
+// AddModelFavorite saves a favorite, deduping exact matches (re-add keeps the
+// existing ID). New entries reuse the lowest positive unused ID; NextID stays
+// the high-water mark so existing v2 documents keep decoding. The list caps at
+// maxModelFavorites; beyond that the add is rejected. A legacy v1 row is
+// replaced outright by a fresh v2 document — its prior entries do not carry
+// over and its list position offers no ID mapping.
 func (s *ProfileStore) AddModelFavorite(ctx context.Context, owner, provider, model string) ([]ModelFavorite, error) {
 	if owner != s.profile {
 		return nil, errUsageScope
@@ -205,16 +211,27 @@ func (s *ProfileStore) AddModelFavorite(ctx context.Context, owner, provider, mo
 		if len(kept) >= maxModelFavorites {
 			return nil, errModelPinLimit
 		}
-		existingID = doc.NextID
-		doc.NextID++
+		used := make(map[int]bool, len(kept))
+		for _, fav := range kept {
+			used[fav.ID] = true
+		}
+		existingID = 1
+		for used[existingID] {
+			existingID++
+		}
+		if existingID >= doc.NextID {
+			doc.NextID = existingID + 1
+		}
 	}
-	kept = append([]ModelFavorite{{ID: existingID, Provider: provider, Model: model}}, kept...)
+	kept = append(kept, ModelFavorite{ID: existingID, Provider: provider, Model: model})
+	sort.Slice(kept, func(i, j int) bool { return kept[i].ID < kept[j].ID })
 	doc.Favorites = kept
 	return s.saveFavoritesDoc(ctx, doc)
 }
 
 // RemoveModelFavorite deletes one exact favorite pair. Removing a missing
-// pair is a no-op returning the unchanged list. Removed IDs are never reused.
+// pair is a no-op returning the unchanged list. Removed IDs become available
+// for reuse by later additions.
 func (s *ProfileStore) RemoveModelFavorite(ctx context.Context, owner, provider, model string) ([]ModelFavorite, error) {
 	if owner != s.profile {
 		return nil, errUsageScope
@@ -237,6 +254,7 @@ func (s *ProfileStore) RemoveModelFavorite(ctx context.Context, owner, provider,
 	if !removed {
 		return kept, nil
 	}
+	sort.Slice(kept, func(i, j int) bool { return kept[i].ID < kept[j].ID })
 	doc.Favorites = kept
 	return s.saveFavoritesDoc(ctx, doc)
 }
