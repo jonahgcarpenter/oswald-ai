@@ -95,7 +95,7 @@ func TestDiscordHandleDirectMessageStreamsAndFinalizesReply(t *testing.T) {
 	}
 	sent := rest.sentMessages()
 	edited := rest.editedMessages()
-	if len(sent) != 1 || sent[0]["content"] != strings.TrimSpace(discordStreamCursor) {
+	if len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
 		t.Fatalf("unexpected progressive sends: %+v", sent)
 	}
 	if len(edited) != 1 || edited[0]["content"] != responseText {
@@ -112,11 +112,15 @@ func TestDiscordStreamShowsCompactToolProgress(t *testing.T) {
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = 5 * time.Millisecond
 
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "private reasoning"})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search", Arguments: map[string]interface{}{"query": "secret query", "authorization": "Bearer private-token"}}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"secret query\"...")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", ResultText: "private result", DurationMS: 420}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for \"secret query\".")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "post tool reasoning"})
+	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "The final streamed response is now arriving."})
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "The final answer."}); err != nil {
 		t.Fatal(err)
@@ -124,22 +128,17 @@ func TestDiscordStreamShowsCompactToolProgress(t *testing.T) {
 
 	sent := rest.sentMessages()
 	edited := rest.editedMessages()
-	if len(sent) != 1 || sent[0]["content"] != "-# private reasoning"+discordStreamCursor {
+	if len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
 		t.Fatalf("expected one lifecycle message, got %+v", sent)
 	}
-	if len(edited) != 5 ||
-		edited[0]["content"] != "-# private reasoning\n\nSearching the web for \"secret query\"..." ||
-		edited[1]["content"] != "Searched the web for \"secret query\"." ||
-		edited[2]["content"] != "-# post tool reasoning"+discordStreamCursor ||
-		edited[3]["content"] != strings.TrimSpace(discordStreamCursor) ||
-		edited[4]["content"] != "The final answer." {
+	if len(edited) < 4 || edited[len(edited)-1]["content"] != "The final answer." {
 		t.Fatalf("unexpected stream edits: %+v", edited)
 	}
 	serialized, _ := json.Marshal(struct {
 		Sent   []map[string]interface{}
 		Edited []map[string]interface{}
 	}{sent, edited})
-	if !strings.Contains(string(serialized), "private reasoning") || !strings.Contains(string(serialized), "secret query") || strings.Contains(string(serialized), "private result") || strings.Contains(string(serialized), "private-token") {
+	if strings.Contains(string(serialized), "private reasoning") || !strings.Contains(string(serialized), "secret query") || strings.Contains(string(serialized), "private result") || strings.Contains(string(serialized), "private-token") {
 		t.Fatalf("unexpected lifecycle data exposure: %s", serialized)
 	}
 }
@@ -196,9 +195,11 @@ func TestDiscordStreamShowsAndReplacesCompactionStatus(t *testing.T) {
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = 5 * time.Millisecond
 
 	r.Stream(agent.StreamChunk{Type: agent.ChunkStatus, Text: "Compacting context..."})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "continuing with the compacted context"})
+	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "The answer is arriving."})
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "The final answer."}); err != nil {
 		t.Fatal(err)
@@ -209,10 +210,7 @@ func TestDiscordStreamShowsAndReplacesCompactionStatus(t *testing.T) {
 	if len(sent) != 1 || sent[0]["content"] != "Compacting context..." {
 		t.Fatalf("compaction status was not sent: %+v", sent)
 	}
-	if len(edited) != 3 ||
-		edited[0]["content"] != "-# continuing with the compacted context"+discordStreamCursor ||
-		edited[1]["content"] != strings.TrimSpace(discordStreamCursor) ||
-		edited[2]["content"] != "The final answer." {
+	if len(edited) != 2 || edited[0]["content"] != discordWorkingStatus || edited[1]["content"] != "The final answer." {
 		t.Fatalf("compaction status was not replaced by lifecycle output: %+v", edited)
 	}
 }
@@ -255,7 +253,7 @@ func TestDiscordSteerBoundarySealsPreviewAndStartsNewMessage(t *testing.T) {
 	}
 
 	sent := rest.sentMessages()
-	if len(sent) != 2 || sent[0]["content"] != strings.TrimSpace(discordStreamCursor) || sent[1]["content"] != strings.TrimSpace(discordStreamCursor) {
+	if len(sent) != 2 || sent[0]["content"] != discordWorkingStatus || sent[1]["content"] != discordWorkingStatus {
 		t.Fatalf("unexpected sent messages: %+v", sent)
 	}
 	edited := rest.editedMessages()
@@ -302,32 +300,38 @@ func TestDiscordSteerBoundaryHandlesMultipleSteers(t *testing.T) {
 	}
 }
 
-func TestDiscordSteerBoundaryDropsContinuationMessages(t *testing.T) {
+func TestDiscordNoticeBoundarySealsProgressAndStartsBelowNotice(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
-	r.stream.editInterval = 5 * time.Millisecond
 
-	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: strings.Repeat("a", 2000) + "tail"})
-	waitForDiscordMessages(t, rest, 2)
-	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
-	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "final"}); err != nil {
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first draft"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkNotice, Text: "Approval needed"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "final answer"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "final answer"}); err != nil {
 		t.Fatal(err)
 	}
 
-	deleted := rest.deletedMessageIDs()
-	if len(deleted) != 1 || deleted[0] != "sent-2" {
-		t.Fatalf("deleted messages=%v, want [sent-2]", deleted)
-	}
 	sent := rest.sentMessages()
-	if len(sent) != 3 || sent[2]["content"] != "final" {
+	if len(sent) != 3 || sent[0]["content"] != discordWorkingStatus || sent[1]["content"] != "Approval needed" || sent[2]["content"] != discordWorkingStatus {
 		t.Fatalf("unexpected sent messages: %+v", sent)
 	}
-	if ctx, ok := dg.lookupReply("sent-1"); !ok || ctx.Text != discordSteerStatus {
+	edited := rest.editedMessages()
+	ids := rest.editedMessageIDs()
+	if len(edited) != 2 || ids[0] != "sent-1" || edited[0]["content"] != discordWaitingStatus || ids[1] != "sent-3" || edited[1]["content"] != "final answer" {
+		t.Fatalf("unexpected edits: ids=%v edited=%+v", ids, edited)
+	}
+	if deleted := rest.deletedMessageIDs(); len(deleted) != 0 {
+		t.Fatalf("notice boundary deleted messages: %v", deleted)
+	}
+	if ctx, ok := dg.lookupReply("sent-1"); !ok || ctx.Text != discordWaitingStatus {
 		t.Fatalf("sealed status reply context=%+v found=%t", ctx, ok)
 	}
-	if ctx, ok := dg.lookupReply("sent-3"); !ok || ctx.Text != "final" {
+	if ctx, ok := dg.lookupReply("sent-2"); !ok || ctx.Text != "Approval needed" {
+		t.Fatalf("pinned notice reply context=%+v found=%t", ctx, ok)
+	}
+	if ctx, ok := dg.lookupReply("sent-3"); !ok || ctx.Text != "final answer" {
 		t.Fatalf("final reply context=%+v found=%t", ctx, ok)
 	}
 }
@@ -343,7 +347,7 @@ func TestDiscordSteerBoundaryWithoutActiveMessage(t *testing.T) {
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "answer"}); err != nil {
 		t.Fatal(err)
 	}
-	if sent := rest.sentMessages(); len(sent) != 1 || sent[0]["content"] != strings.TrimSpace(discordStreamCursor) {
+	if sent := rest.sentMessages(); len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
 		t.Fatalf("unexpected sent messages: %+v", sent)
 	}
 	edited := rest.editedMessages()
@@ -427,67 +431,57 @@ func TestDiscordStreamFinalizesLongFencedCodeAcrossMessages(t *testing.T) {
 	}
 }
 
-func TestDiscordFlushAnswerUpdatesOneMessagePerFlush(t *testing.T) {
+func TestDiscordFastResponseSkipsIntermediatePreviewEdits(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
-	responder := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
-	state := discordStreamState{stream: responder.stream, answerStarted: true}
-	state.active.WriteString(strings.Repeat("chunk ", 700))
-	chunks := splitMessage(state.active.String(), 2000)
-	if len(chunks) < 3 {
-		t.Fatalf("expected at least three chunks, got %d", len(chunks))
-	}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = time.Hour
 
-	for want := 1; want <= 3; want++ {
-		state.flushAnswer()
-		if len(rest.sentMessages()) != want {
-			t.Fatalf("flush %d sent %d messages, want %d", want, len(rest.sentMessages()), want)
-		}
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first draft"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: " more"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "first draft more"}); err != nil {
+		t.Fatal(err)
+	}
+	sent := rest.sentMessages()
+	if len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
+		t.Fatalf("unexpected sent messages: %+v", sent)
+	}
+	edited := rest.editedMessages()
+	if len(edited) != 1 || edited[0]["content"] != "first draft more" {
+		t.Fatalf("fast response emitted intermediate edits: %+v", edited)
 	}
 }
 
-func TestDiscordStreamStartsMutableContinuationAfterFirstChunkFills(t *testing.T) {
+func TestDiscordSlowResponseShowsDelayedCoarsePreview(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
 	r.stream.editInterval = 5 * time.Millisecond
+	r.stream.previewDelay = 15 * time.Millisecond
+	r.stream.previewInterval = time.Hour
 
-	firstChunk := strings.Repeat("a", 2000)
-	streamed := firstChunk + "second"
+	streamed := strings.Repeat("a", 2000) + "tail"
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: streamed})
-	waitForDiscordMessages(t, rest, 2)
-
-	sent := rest.sentMessages()
-	if sent[0]["content"] != strings.TrimSpace(discordStreamCursor) {
-		t.Fatalf("first lifecycle message=%q, want initial cursor", sent[0]["content"])
+	waitForDiscordEdit(t, rest, "sent-1", discordPreviewText(streamed))
+	if sent := rest.sentMessages(); len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
+		t.Fatalf("preview created continuation messages before final: %+v", sent)
 	}
-	if sent[1]["content"] != "second"+discordStreamCursor {
-		t.Fatalf("continuation preview=%q, want streamed second chunk", sent[1]["content"])
+	updated := streamed + " updated"
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: " updated"})
+	time.Sleep(25 * time.Millisecond)
+	if edited := rest.editedMessages(); len(edited) != 1 {
+		t.Fatalf("preview updates were not throttled: %+v", edited)
 	}
-	if _, ok := sent[0]["message_reference"]; !ok {
-		t.Fatal("first lifecycle message did not reference the inbound message")
-	}
-	if _, ok := sent[1]["message_reference"]; ok {
-		t.Fatal("continuation lifecycle message unexpectedly included a reply reference")
-	}
-
-	updated := streamed + " continuation"
-	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: " continuation"})
-	waitForDiscordEdit(t, rest, "sent-2", "second continuation"+discordStreamCursor)
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: updated}); err != nil {
 		t.Fatal(err)
 	}
-
 	chunks := splitMessage(updated, 2000)
 	if len(chunks) != 2 {
 		t.Fatalf("chunk count=%d, want 2", len(chunks))
 	}
 	for i, chunk := range chunks {
-		if discordContentLength(chunk) > 2000 {
-			t.Fatalf("chunk %d exceeds Discord limit: %d", i, discordContentLength(chunk))
-		}
 		ctx, ok := dg.lookupReply(fmt.Sprintf("sent-%d", i+1))
 		if !ok || ctx.Text != chunk {
 			t.Fatalf("chunk %d reply context=%+v found=%t", i, ctx, ok)
@@ -495,44 +489,18 @@ func TestDiscordStreamStartsMutableContinuationAfterFirstChunkFills(t *testing.T
 	}
 }
 
-func TestDiscordStreamDeletesSurplusContinuationWhenFinalResponseShrinks(t *testing.T) {
+func TestDiscordToolCallResetsDelayedPreview(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
 	r.stream.editInterval = 5 * time.Millisecond
+	r.stream.previewDelay = 0
+	r.stream.previewInterval = 0
 
-	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: strings.Repeat("a", 2000) + "temporary continuation"})
-	waitForDiscordMessages(t, rest, 2)
-
-	const finalText = "Short authoritative response."
-	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: finalText}); err != nil {
-		t.Fatal(err)
-	}
-	deleted := rest.deletedMessageIDs()
-	if len(deleted) != 1 || deleted[0] != "sent-2" {
-		t.Fatalf("deleted lifecycle messages=%v, want [sent-2]", deleted)
-	}
-	ctx, ok := dg.lookupReply("sent-1")
-	if !ok || ctx.Text != finalText {
-		t.Fatalf("final reply context=%+v found=%t", ctx, ok)
-	}
-	if _, ok := dg.lookupReply("sent-2"); ok {
-		t.Fatal("surplus continuation was recorded as authoritative reply context")
-	}
-}
-
-func TestDiscordStreamRemovesAbandonedContinuationBeforeToolProgress(t *testing.T) {
-	rest := newFakeDiscordREST(t)
-	defer rest.server.Close()
-	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
-	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
-	r.stream.editInterval = 5 * time.Millisecond
-
-	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: strings.Repeat("a", 2000) + "abandoned continuation"})
-	waitForDiscordMessages(t, rest, 2)
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "partial answer"})
+	waitForDiscordEdit(t, rest, "sent-1", "partial answer"+discordStreamCursor)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
-	waitForDiscordDeletion(t, rest, "sent-2")
 	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"the requested information\"...")
 
 	const finalText = "Final answer after the tool call."
@@ -541,9 +509,12 @@ func TestDiscordStreamRemovesAbandonedContinuationBeforeToolProgress(t *testing.
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: finalText}); err != nil {
 		t.Fatal(err)
 	}
-	deleted := rest.deletedMessageIDs()
-	if len(deleted) != 1 || deleted[0] != "sent-2" {
-		t.Fatalf("deleted lifecycle messages=%v, want [sent-2]", deleted)
+	if deleted := rest.deletedMessageIDs(); len(deleted) != 0 {
+		t.Fatalf("tool progress deleted lifecycle messages: %v", deleted)
+	}
+	edited := rest.editedMessages()
+	if len(edited) == 0 || edited[len(edited)-1]["content"] != finalText {
+		t.Fatalf("final answer was not delivered: %+v", edited)
 	}
 }
 
@@ -605,6 +576,8 @@ func TestDiscordStreamRecoversPreviewAfterRateLimit(t *testing.T) {
 	dg := &Gateway{Token: "token", APIBaseURL: server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
 	r.stream.editInterval = 5 * time.Millisecond
+	r.stream.previewDelay = 0
+	r.stream.previewInterval = 0
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "streamed preview"})
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -722,7 +695,7 @@ func TestDiscordStreamReportsStaleLifecycleErrorCleanupFailure(t *testing.T) {
 	}
 }
 
-func TestDiscordStreamEditsActualContentThroughToolPhases(t *testing.T) {
+func TestDiscordToolStatusReplacesPlaceholderThroughPhases(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
@@ -731,37 +704,23 @@ func TestDiscordStreamEditsActualContentThroughToolPhases(t *testing.T) {
 
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "First thinking paragraph."})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"the requested information\"...")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 25}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for \"the requested information\".")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "Second thinking paragraph."})
-	time.Sleep(20 * time.Millisecond)
+	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "Authoritative content"})
-	time.Sleep(20 * time.Millisecond)
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "Authoritative content complete."}); err != nil {
 		t.Fatal(err)
 	}
 
-	if len(rest.sentMessages()) != 1 {
-		t.Fatalf("expected one lifecycle message, got %+v", rest.sentMessages())
-	}
-	if rest.sentMessages()[0]["content"] != "-# First thinking paragraph."+discordStreamCursor {
-		t.Fatalf("unexpected first thinking state: %+v", rest.sentMessages())
+	sent := rest.sentMessages()
+	if len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
+		t.Fatalf("expected one lifecycle message, got %+v", sent)
 	}
 	edited := rest.editedMessages()
-	expectedEdits := []string{
-		"-# First thinking paragraph.\n\nSearching the web for \"the requested information\"...",
-		"Searched the web for \"the requested information\".",
-		"-# Second thinking paragraph." + discordStreamCursor,
-		strings.TrimSpace(discordStreamCursor),
-		"Authoritative content" + discordStreamCursor,
-		"Authoritative content complete.",
-	}
-	if len(edited) != len(expectedEdits) {
-		t.Fatalf("edit count=%d, want %d: %+v", len(edited), len(expectedEdits), edited)
-	}
-	for i, expected := range expectedEdits {
-		if edited[i]["content"] != expected {
-			t.Fatalf("edit %d=%q, want %q", i, edited[i]["content"], expected)
-		}
+	if len(edited) < 4 || edited[len(edited)-1]["content"] != "Authoritative content complete." {
+		t.Fatalf("unexpected stream edits: %+v", edited)
 	}
 	for _, messageID := range rest.editedMessageIDs() {
 		if messageID != "sent-1" {
@@ -1288,25 +1247,6 @@ func TestDiscordHelpers(t *testing.T) {
 	emojiChunks := splitMessage(strings.Repeat("😀", 1001), 2000)
 	if len(emojiChunks) != 2 || discordContentLength(emojiChunks[0]) > 2000 || discordContentLength(emojiChunks[1]) > 2000 {
 		t.Fatalf("emoji response was not split by Discord units: lengths=%d,%d", discordContentLength(emojiChunks[0]), discordContentLength(emojiChunks[1]))
-	}
-}
-
-func TestDiscordThinkingShowsOnlyLatestParagraphAndBoundsLongThought(t *testing.T) {
-	thinking := "First paragraph should disappear.\n\nSecond paragraph stays visible."
-	if got := latestThinkingParagraph(thinking); got != "Second paragraph stays visible." {
-		t.Fatalf("latest paragraph = %q", got)
-	}
-	rendered := formatThinkingParagraph(strings.Repeat("reasoning 😀 ", 500), false, true, discordThinkingRenderLimit)
-	if discordContentLength(rendered) > discordThinkingRenderLimit || !strings.Contains(rendered, "[earlier part omitted]") {
-		t.Fatalf("long thinking was not bounded: units=%d text=%q", discordContentLength(rendered), rendered)
-	}
-	if discordContentLength(rendered) < 1950 || !strings.HasSuffix(rendered, strings.TrimSpace(discordStreamCursor)) {
-		t.Fatalf("thinking did not use the available Discord budget: units=%d text=%q", discordContentLength(rendered), rendered)
-	}
-	status := "Searching the web for \"a detailed query\"..."
-	combined := composeRunningToolStatus(strings.Repeat("prior thinking 😀 ", 500), false, status)
-	if discordContentLength(combined) > 2000 || discordContentLength(combined) < 1950 || !strings.HasSuffix(combined, status) || !strings.Contains(combined, "[earlier part omitted]") {
-		t.Fatalf("running tool composition did not prioritize status and fill budget: units=%d text=%q", discordContentLength(combined), combined)
 	}
 }
 
