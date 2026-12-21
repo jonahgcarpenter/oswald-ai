@@ -23,8 +23,13 @@ logs, and listeners can outlive `Run` until process exit.
 providers | model | delegation | api | tools | plugins | skills | runtime | retention | config | env | help` with exit codes 0/1/2 and injectable
 stdio. Every group answers `help|-h|--help` on stdout (exit 0), and every leaf
 command answers `<command> --help` the same way via the shared
-`cli/help.WantsHelp` check placed before any scope resolution or parsing. `setup` seeds missing entries only and rolls back partial state; `profile create` scaffolds
-one private subtree (`.env`, minimal `config.yaml`, approved-schema `state.db`, root `SOUL.md`
+`cli/help.WantsHelp` check placed before any scope resolution or parsing. `setup` seeds missing entries only by default and rolls back partial state; `setup --interactive`
+runs a guided first-run configuration flow that validates a candidate config/env pair before
+atomically creating config.yaml/.env/SOUL.md only when config.yaml and .env are absent, and
+`setup --from-env` consumes the allowlisted initial-setup-only `OSWALD_SETUP_*` variables
+(`PROVIDER_URL`, `MODEL` required; optional provider/API keys, Discord token, BlueBubbles URL/password)
+with fail-closed validation and private permissions — these variables are never a runtime override
+surface. `profile create` scaffolds one private subtree (`.env`, minimal `config.yaml`, approved-schema `state.db`, root `SOUL.md`
 copy) and `profile delete` refuses `default` over an explicit `y`/`yes`. `mcp auth` is the only
 interactive OAuth path. `platforms <name> <enable|disable>` flips only the global
 `platforms.<name>.enabled` flag (`discord|bluebubbles|api`, exact match, no aliases) through the

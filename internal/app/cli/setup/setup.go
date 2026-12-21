@@ -22,18 +22,42 @@ const (
 	exitUsage = 2
 )
 
-const setupUsage = "usage: oswald setup"
+const setupUsage = "usage: oswald setup [--interactive | --from-env]"
 
-// Run seeds the selected configuration root.
-func Run(ctx context.Context, root string, args []string, stdout, stderr io.Writer) int {
+// Run seeds the selected configuration root or runs guided/bootstrap setup.
+func Run(ctx context.Context, root string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if help.WantsHelp(args) {
 		fmt.Fprintln(stdout, setupUsage)
 		fmt.Fprintln(stdout, "  seed missing config.yaml/.env/SOUL.md entries (never overwrites)")
+		fmt.Fprintln(stdout, "  --interactive  guided first-run configuration (writes only when config.yaml and .env are absent)")
+		fmt.Fprintln(stdout, "  --from-env     initial-setup-only environment bootstrap:")
+		fmt.Fprintln(stdout, "                 OSWALD_SETUP_PROVIDER_URL, OSWALD_SETUP_MODEL, OSWALD_SETUP_PROVIDER_KEY,")
+		fmt.Fprintln(stdout, "                 OSWALD_SETUP_API_KEY, OSWALD_SETUP_DISCORD_TOKEN,")
+		fmt.Fprintln(stdout, "                 OSWALD_SETUP_BLUEBUBBLES_URL, OSWALD_SETUP_BLUEBUBBLES_PASSWORD")
 		return exitOK
 	}
-	if len(args) != 0 {
+	interactive := false
+	fromEnv := false
+	for _, arg := range args {
+		switch arg {
+		case "--interactive":
+			interactive = true
+		case "--from-env":
+			fromEnv = true
+		default:
+			fmt.Fprintln(stderr, setupUsage)
+			return exitUsage
+		}
+	}
+	if interactive && fromEnv {
 		fmt.Fprintln(stderr, setupUsage)
 		return exitUsage
+	}
+	if interactive {
+		return runInteractive(ctx, root, stdin, stdout, stderr)
+	}
+	if fromEnv {
+		return runBootstrap(ctx, root, stdout, stderr)
 	}
 	results, err := seed(ctx, root)
 	if err != nil {
