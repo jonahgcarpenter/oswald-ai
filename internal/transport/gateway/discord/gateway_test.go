@@ -269,6 +269,51 @@ func TestDiscordStreamFinalizesLongResponseAcrossMessages(t *testing.T) {
 	}
 }
 
+func TestDiscordStreamFinalizesLongFencedCodeAcrossMessages(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	responseText := "Here is code:\n```go\n" + strings.Repeat("fmt.Println(\"hello\")\n", 200) + "```\nDone."
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: responseText})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: responseText}); err != nil {
+		t.Fatal(err)
+	}
+	chunks := splitMessage(responseText, 2000)
+	if len(chunks) < 2 {
+		t.Fatalf("expected a multi-chunk response, got %d", len(chunks))
+	}
+	for i, chunk := range chunks {
+		if discordContentLength(chunk) > 2000 || strings.Count(chunk, "```")%2 != 0 {
+			t.Fatalf("chunk %d is unbalanced or oversized: units=%d text=%q", i, discordContentLength(chunk), chunk)
+		}
+		ctx, ok := dg.lookupReply(fmt.Sprintf("sent-%d", i+1))
+		if !ok || ctx.Text != chunk {
+			t.Fatalf("chunk %d reply context=%+v found=%t", i, ctx, ok)
+		}
+	}
+}
+
+func TestDiscordFlushAnswerUpdatesOneMessagePerFlush(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	responder := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	state := discordStreamState{stream: responder.stream, answerStarted: true}
+	state.active.WriteString(strings.Repeat("chunk ", 700))
+	chunks := splitMessage(state.active.String(), 2000)
+	if len(chunks) < 3 {
+		t.Fatalf("expected at least three chunks, got %d", len(chunks))
+	}
+
+	for want := 1; want <= 3; want++ {
+		state.flushAnswer()
+		if len(rest.sentMessages()) != want {
+			t.Fatalf("flush %d sent %d messages, want %d", want, len(rest.sentMessages()), want)
+		}
+	}
+}
+
 func TestDiscordStreamStartsMutableContinuationAfterFirstChunkFills(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
@@ -388,6 +433,74 @@ func TestDiscordEditMessageRetriesRateLimit(t *testing.T) {
 	}
 	if attempts != 2 {
 		t.Fatalf("attempts=%d, want 2", attempts)
+	}
+}
+
+func TestDiscordStreamRecoversPreviewAfterRateLimit(t *testing.T) {
+	var mu sync.Mutex
+	patches := 0
+	var edited []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			_, _ = w.Write([]byte(`{"id":"sent-1"}`))
+		case http.MethodPatch:
+			var payload map[string]interface{}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			patches++
+			attempt := patches
+			mu.Unlock()
+			if attempt <= 2 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"retry_after":0.01}`))
+				return
+			}
+			mu.Lock()
+			edited = append(edited, payload["content"].(string))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"id":"sent-1"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = 5 * time.Millisecond
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "streamed preview"})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		count := len(edited)
+		attempts := patches
+		mu.Unlock()
+		if count > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("preview did not recover after rate limit; patches=%d", attempts)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	preview := edited[0]
+	mu.Unlock()
+	if preview != "streamed preview"+discordStreamCursor {
+		t.Fatalf("unexpected recovered preview %q", preview)
+	}
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "Final answer."}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(edited) != 2 || edited[1] != "Final answer." {
+		t.Fatalf("final delivery after rate limit: %q", edited)
 	}
 }
 

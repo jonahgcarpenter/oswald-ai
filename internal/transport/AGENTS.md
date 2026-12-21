@@ -86,7 +86,16 @@ quoted reference, and caller-owned tool calls round-trip verbatim with
 ## Delivery
 
 Discord streams status and previews under its 2,000-unit limit while a final inventory reconciles
-streamed output; all final answers share one FIFO outbound worker (20 entries / 80 MiB, five-minute
+streamed output. Chunk splitting counts UTF-16 units, prefers line/sentence/space boundaries, and
+keeps fenced code blocks balanced by closing at a chunk boundary and reopening with the original
+fence/language on the next chunk; status and preview truncation keep an open fence balanced within
+the limit alongside the omission marker. Streaming edits coalesce through the edit ticker: at most
+one changed lifecycle message per flush, unchanged displays skipped, and a rate-limited preview
+honors Retry-After with a cooldown instead of permanently disabling previews; other preview
+failures degrade to final
+delivery. Generated attachments are deferred to the final response and delivered before the final
+text edit; lifecycle reconciliation only edits or deletes tracked text messages, never attachment
+messages. All final answers share one FIFO outbound worker (20 entries / 80 MiB, five-minute
 admission, 15s attempts, 1–30s exponential retry with numeric Retry-After able to exceed the cap).
 iMessage posts typing/read indicators on admission and sends a final-only response with
 plain-send fallback; the webhook route is operator-configurable and registration degrades to
@@ -130,5 +139,5 @@ follow-ups use text-only tool history.
 
 Cover the admission/mention matrices per transport, the reply-predecessor selection (including the
 root case and corrupt/retracted rows), ownership isolation, streaming and outbound limits,
-attachment denials, orientation handling, and expiry sweeps — with fake transports, never live
-credentials.
+fence-balanced chunking and truncation, preview rate-limit recovery, attachment denials,
+orientation handling, and expiry sweeps — with fake transports, never live credentials.
