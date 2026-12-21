@@ -97,6 +97,9 @@ type Gateway struct {
 	outboundClosed bool
 	outboundCancel context.CancelFunc
 	outboundDone   chan struct{}
+	askMu          sync.Mutex
+	askTokens      map[string]discordAskToken
+	activeAsks     map[string]string
 	// deliveryContext is set only on a request-local REST client.
 	deliveryContext context.Context
 }

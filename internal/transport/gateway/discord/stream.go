@@ -173,7 +173,7 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 	switch chunk.Type {
 	case agent.ChunkNotice:
 		s.sealBoundary(discordWaitingStatus)
-		s.pin(chunk.Text)
+		s.pin(chunk.Text, chunk.Ask)
 		return
 	case agent.ChunkSteer:
 		s.sealBoundary(discordSteerStatus)
@@ -300,16 +300,52 @@ func (s *discordStreamState) flush() {
 // pin sends a standalone message outside lifecycle tracking so later edits,
 // finishes, and aborts never alter or remove it. Parked approval asks use this
 // so the request stays in chat after the turn moves on.
-func (s *discordStreamState) pin(content string) {
+func (s *discordStreamState) pin(content string, ask *agent.AskNotice) {
 	content = truncateDiscordText(sanitizeDiscordDisplayText(content, true), discordToolStatusRenderLimit)
 	if content == "" {
 		return
 	}
-	id, err := s.send(content)
+	r := s.stream.responder
+	dg := r.gateway
+	if ask != nil && ask.Expired {
+		if expired, ok := dg.expireAskToken(ask.Kind, r.sessionKey); ok {
+			if err := dg.clearAskMessageComponents(expired.channelID, expired.messageID); err != nil {
+				dg.log().Debug("gateway.stream.preview_failed", "discord ask expiry cleanup degraded", config.F("request_id", r.requestID), config.F("status", "degraded"))
+			}
+		}
+		ask = nil
+	}
+	var components []map[string]any
+	token := ""
+	if ask != nil {
+		token = discordAskTokenID()
+		components = discordAskComponents(token, ask)
+		if len(components) == 0 {
+			ask = nil
+			token = ""
+		}
+	}
+	id, err := s.sendWithComponents(content, components)
 	if err != nil {
 		s.previewDisabled = true
-		s.stream.responder.gateway.log().Debug("gateway.stream.preview_failed", "discord lifecycle preview degraded", config.F("request_id", s.stream.responder.requestID), config.F("status", "degraded"), config.ErrorField(err))
+		dg.log().Debug("gateway.stream.preview_failed", "discord lifecycle preview degraded", config.F("request_id", r.requestID), config.F("status", "degraded"), config.ErrorField(err))
 		return
+	}
+	if ask != nil && token != "" {
+		if previous, ok := dg.expireAskToken(ask.Kind, r.sessionKey); ok {
+			_ = dg.clearAskMessageComponents(previous.channelID, previous.messageID)
+		}
+		dg.registerAskToken(token, discordAskToken{
+			kind:        ask.Kind,
+			requesterID: r.authorID,
+			profile:     r.profile,
+			channelID:   r.channelID,
+			sessionKey:  r.sessionKey,
+			messageID:   id,
+			choices:     append([]string(nil), ask.Choices...),
+			multiSelect: ask.MultiSelect,
+			expiresAt:   time.Now().Add(discordAskTokenLifetime),
+		})
 	}
 	s.remember(id, content)
 }
@@ -726,6 +762,10 @@ func (s *discordStreamState) discardActiveAfterFirst() error {
 }
 
 func (s *discordStreamState) send(content string) (string, error) {
+	return s.sendWithComponents(content, nil)
+}
+
+func (s *discordStreamState) sendWithComponents(content string, components []map[string]any) (string, error) {
 	replyToID := ""
 	if !s.replyUsed {
 		replyToID = s.stream.responder.replyToID
@@ -735,6 +775,9 @@ func (s *discordStreamState) send(content string) (string, error) {
 	}
 	dg := s.restGateway()
 	payload := map[string]any{"content": content, "nonce": s.sendNonce, "enforce_nonce": true}
+	if len(components) > 0 {
+		payload["components"] = components
+	}
 	if replyToID != "" {
 		payload["message_reference"] = map[string]string{"message_id": replyToID}
 	}

@@ -100,7 +100,9 @@ message as `Steering the current request`; a pinned notice (approval or clarify 
 `Waiting for your reply` before sending the notice. Both boundaries reset active response state and
 start the continuation in a fresh message below the boundary, and multiple boundaries compose.
 Sealed statuses and pinned notices are never edited or deleted by later reconciliation, and
-cancellation removes only active partial output. Generated attachments are deferred to the final
+cancellation removes only active partial output. Discord approval and clarify notices may carry
+interactive components (`Approve`/`Deny`, choice buttons or a multi-select menu, `Skip`) while
+keeping the same text fallback and typed-reply commands. Generated attachments are deferred to the final
 response and delivered before the final text edit; lifecycle reconciliation only edits or deletes
 tracked active text messages, never attachment or sealed status messages. The OpenAI stream
 suppresses `ChunkSteer`. All final answers share one FIFO outbound worker (20 entries / 80 MiB,
@@ -116,6 +118,23 @@ iMessage splits one user send into per-part webhooks (text, attachment, link pre
 parts from one sender/chat coalesce into a single turn (2000ms quiet / 3000ms max hold, guid
 dedupe, creation-time ordering) before admission. Shutdown sends deliberate typing DELETEs
 for in-flight chats; nothing clears typing at startup.
+
+## Discord interactions
+
+Component interactions arrive as `INTERACTION_CREATE` dispatch events over the existing Discord
+gateway websocket; no HTTP interactions endpoint or extra intent is required. Pinned clarify and
+approval asks are normal channel messages visible to every member, including in groups. Only the
+requester whose parked session owns the ask can operate its controls: an opaque in-memory token
+maps the component `custom_id` to kind, requester ID, canonical profile, channel ID, session key,
+message ID, choices, and expiry. Never encode profile, session, command, question, or prompt data
+in a `custom_id`. Clicks verify requester, resolved profile, channel, session, and expiry before
+consuming the one-shot token; other group members, stale/expired clicks, and duplicate clicks get
+an ephemeral rejection without modifying the ask or consuming the owner's token. Valid clicks
+resolve through the same `approvals.Take`/`Notify` or `toolclarify.Fulfill` path as text replies and
+update the ask message with the outcome and cleared components within Discord's callback window.
+Expiry notices remove the active token and clear the original ask components; tokens are pruned by
+expiry. Typed replies and `/approve`/`/deny` remain supported. Interaction logs never include
+tokens, custom IDs, commands, questions, or message content.
 
 Media in: at most 4 images, 10 MiB each (JPEG/PNG/WebP/HEIC/HEIF/BMP/TIFF), normalized to
 ≤2560 longest edge / 280 KiB JPEG/PNG. One raw media lane carries everything not inlined:
@@ -149,5 +168,6 @@ follow-ups use text-only tool history.
 Cover the admission/mention matrices per transport, the reply-predecessor selection (including the
 root case and corrupt/retracted rows), ownership isolation, streaming and outbound limits,
 fence-balanced chunking and truncation, delayed preview throttling, notice/steer boundary ordering,
-preview rate-limit recovery, attachment denials, orientation handling, and expiry sweeps — with
-fake transports, never live credentials.
+Discord interaction ownership/expiry/callbacks and free-text fallback, preview rate-limit recovery,
+attachment denials, orientation handling, and expiry sweeps — with fake transports, never live
+credentials.

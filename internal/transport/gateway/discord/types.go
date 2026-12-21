@@ -107,6 +107,49 @@ type createMessageResponse struct {
 	ID string `json:"id"`
 }
 
+type discordInteractionUser struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Bot      bool   `json:"bot"`
+}
+
+type discordInteractionMember struct {
+	User discordInteractionUser `json:"user"`
+}
+
+type discordInteractionMessage struct {
+	ID      string `json:"id"`
+	Content string `json:"content"`
+}
+
+// InteractionCreate is the Discord INTERACTION_CREATE dispatch payload subset
+// needed for message-component interactions.
+type InteractionCreate struct {
+	ID        string `json:"id"`
+	Token     string `json:"token"`
+	Type      int    `json:"type"`
+	ChannelID string `json:"channel_id"`
+	GuildID   string `json:"guild_id,omitempty"`
+	Data      struct {
+		CustomID      string   `json:"custom_id"`
+		ComponentType int      `json:"component_type"`
+		Values        []string `json:"values,omitempty"`
+	} `json:"data"`
+	Member  *discordInteractionMember  `json:"member,omitempty"`
+	User    *discordInteractionUser    `json:"user,omitempty"`
+	Message *discordInteractionMessage `json:"message,omitempty"`
+}
+
+func (i InteractionCreate) user() discordInteractionUser {
+	if i.Member != nil {
+		return i.Member.User
+	}
+	if i.User != nil {
+		return *i.User
+	}
+	return discordInteractionUser{}
+}
+
 // replyContext records the routing metadata for a message Oswald sent, so that
 // reply-chain lookups can determine which session and channel a prior message belongs to.
 type replyContext struct {
