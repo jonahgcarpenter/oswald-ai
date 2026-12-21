@@ -44,6 +44,8 @@ type interactionTestServer struct {
 	sent      []map[string]any
 	patches   []map[string]any
 	callbacks []map[string]any
+	followups []map[string]any
+	commands  []map[string]any
 	nextID    int
 }
 
@@ -52,6 +54,30 @@ func newInteractionTestServer(t *testing.T) *interactionTestServer {
 	ts := &interactionTestServer{}
 	ts.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/applications/") && strings.HasSuffix(r.URL.Path, "/commands") {
+			var payload []map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decode command registration: %v", err)
+				return
+			}
+			ts.mu.Lock()
+			ts.commands = payload
+			ts.mu.Unlock()
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
+		if r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/webhooks/") && strings.HasSuffix(r.URL.Path, "/messages/@original") {
+			var payload map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decode interaction followup: %v", err)
+				return
+			}
+			ts.mu.Lock()
+			ts.followups = append(ts.followups, payload)
+			ts.mu.Unlock()
+			_, _ = w.Write([]byte(`{"id":"original"}`))
+			return
+		}
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/callback") {
 			var payload map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -111,6 +137,18 @@ func (s *interactionTestServer) callbackPayloads() []map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]map[string]any(nil), s.callbacks...)
+}
+
+func (s *interactionTestServer) followupPayloads() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any(nil), s.followups...)
+}
+
+func (s *interactionTestServer) registeredCommands() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any(nil), s.commands...)
 }
 
 func newInteractionTestGateway(t *testing.T, serverURL string) *Gateway {

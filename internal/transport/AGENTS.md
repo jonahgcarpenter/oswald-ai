@@ -135,6 +135,18 @@ responses send visible text before threaded attachments, fall back to a plain se
 reply fields fail, and keep link-preview payloads out of prompt media. Shutdown sends deliberate
 typing DELETEs for in-flight chats; nothing clears typing at startup.
 
+## Discord slash commands
+
+On READY, Discord registers native application commands with `PUT /applications/{bot_id}/commands`:
+`/help [command]`, `/new`, `/stop`, `/approve`, `/deny`, `/compact`, `/queue <prompt>`, and
+`/model [selection] [global]`. Slash interactions reuse the gateway websocket
+`INTERACTION_CREATE` path (no HTTP interactions endpoint): the gateway defers with an ephemeral
+response within the ack window, maps typed options to the same `/command` raw text, and executes
+through the shared `app/commands` service and runtime with the same profile/session resolution as
+messages. Slash command replies are ephemeral follow-ups and command-only exchanges do not enter
+agent conversation history. Registration is idempotent and logs fixed status/count fields without
+raw errors or credentials.
+
 ## Discord interactions
 
 Component interactions arrive as `INTERACTION_CREATE` dispatch events over the existing Discord
@@ -184,7 +196,7 @@ follow-ups use text-only tool history.
 Cover the admission/mention matrices per transport, the reply-predecessor selection (including the
 root case and corrupt/retracted rows), ownership isolation, streaming and outbound limits,
 fence-balanced chunking and truncation, delayed preview throttling, notice/steer boundary ordering,
-Discord tool status wording/durations/redaction, interaction ownership/expiry/callbacks and
-free-text fallback, iMessage coalesced-turn transcripts/typing/final-only ordering, preview
-rate-limit recovery, attachment denials, orientation handling, and expiry sweeps — with fake
-transports, never live credentials.
+Discord tool status wording/durations/redaction, slash-command registration/options/dispatch,
+interaction ownership/expiry/callbacks and free-text fallback, iMessage coalesced-turn
+transcripts/typing/final-only ordering, preview rate-limit recovery, attachment denials,
+orientation handling, and expiry sweeps — with fake transports, never live credentials.

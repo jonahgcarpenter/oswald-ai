@@ -122,18 +122,27 @@ type discordInteractionMessage struct {
 	Content string `json:"content"`
 }
 
+type discordInteractionOption struct {
+	Name  string          `json:"name"`
+	Type  int             `json:"type"`
+	Value json.RawMessage `json:"value,omitempty"`
+}
+
 // InteractionCreate is the Discord INTERACTION_CREATE dispatch payload subset
-// needed for message-component interactions.
+// needed for message-component and application-command interactions.
 type InteractionCreate struct {
-	ID        string `json:"id"`
-	Token     string `json:"token"`
-	Type      int    `json:"type"`
-	ChannelID string `json:"channel_id"`
-	GuildID   string `json:"guild_id,omitempty"`
-	Data      struct {
-		CustomID      string   `json:"custom_id"`
-		ComponentType int      `json:"component_type"`
-		Values        []string `json:"values,omitempty"`
+	ID            string `json:"id"`
+	ApplicationID string `json:"application_id,omitempty"`
+	Token         string `json:"token"`
+	Type          int    `json:"type"`
+	ChannelID     string `json:"channel_id"`
+	GuildID       string `json:"guild_id,omitempty"`
+	Data          struct {
+		CustomID      string                     `json:"custom_id"`
+		ComponentType int                        `json:"component_type"`
+		Values        []string                   `json:"values,omitempty"`
+		Name          string                     `json:"name,omitempty"`
+		Options       []discordInteractionOption `json:"options,omitempty"`
 	} `json:"data"`
 	Member  *discordInteractionMember  `json:"member,omitempty"`
 	User    *discordInteractionUser    `json:"user,omitempty"`
