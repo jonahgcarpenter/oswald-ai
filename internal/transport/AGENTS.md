@@ -25,7 +25,7 @@ server normalizes chat GUID service prefixes (any/iMessage/SMS) on delivery.
 |---|---|---|---|
 | Commands | Leading `/` executes registered public commands; groups still require invocation | Same registered commands and group admission via leading `/` | None; a leading `/` is a pre-runtime `400` |
 | Invocation | DMs direct; groups require a leading native mention, bot reply, or self-invoking parent reply, unless `require_mention` is off | DMs direct; groups require an anchored mention, bot reply, or self-invoking parent reply, unless `require_mention` is off; coalesced parts may carry the invocation | Always direct and stateless |
-| Progress | Live status/thinking/content previews, 2,000-unit chunks, final reconciliation | Final-only response; approval and clarify asks arrive as explicit notices while blocked | SSE `reasoning_content`, `content`, and `oswald_tool_calls` when `stream: true`; non-stream returns the final message; status/pinned notices are suppressed |
+| Progress | Progress placeholder/status with delayed coarse answer previews for slow responses; 2,000-unit chunks, final reconciliation | Final-only response; approval and clarify asks arrive as explicit notices while blocked | SSE `reasoning_content`, `content`, and `oswald_tool_calls` when `stream: true`; non-stream returns the final message; status/pinned notices are suppressed |
 | Inputs | Shared image/document/media lanes plus Discord embeds/GIFV | Shared image/document/media lanes; multipart coalescing | Current user turn text plus image URLs (data/http); history is text-only; no documents or media attachments |
 | Generated output | Text plus separate `ATTACHMENT:` messages | Text first, then threaded `ATTACHMENT:` sends | Text/tool calls only; generated attachments fail as `unsupported_response` |
 | Errors and fallbacks | Shared chat fallback wording; unsupported input becomes a prompt note; command errors are message text | Same shared chat wording; approval/clarify notices are threaded replies | OpenAI-style JSON errors; generic `503` for runtime failures |
@@ -85,18 +85,21 @@ quoted reference, and caller-owned tool calls round-trip verbatim with
 
 ## Delivery
 
-Discord streams status and previews under its 2,000-unit limit while a final inventory reconciles
-streamed output. Chunk splitting counts UTF-16 units, prefers line/sentence/space boundaries, and
-keeps fenced code blocks balanced by closing at a chunk boundary and reopening with the original
+Discord shows one progress placeholder per active response segment (`Thinking...`) and edits it
+only for status or tool transitions, coalesced through the edit ticker: at most one changed
+lifecycle message per flush, unchanged displays skipped, and a rate-limited edit honors Retry-After
+with a cooldown instead of permanently disabling previews; other preview failures degrade to final
+delivery. Raw thinking and token-by-token content are not rendered. Fast responses go straight to
+the final answer with one edit; slow responses show a coarse fence-aware preview in the same
+progress message only after a delay (~4s) and at most every ~3s, with continuation messages created
+only by final delivery. Chunk splitting counts UTF-16 units, prefers line/sentence/space boundaries,
+and keeps fenced code blocks balanced by closing at a chunk boundary and reopening with the original
 fence/language on the next chunk; status and preview truncation keep an open fence balanced within
-the limit alongside the omission marker. Streaming edits coalesce through the edit ticker: at most
-one changed lifecycle message per flush, unchanged displays skipped, and a rate-limited preview
-honors Retry-After with a cooldown instead of permanently disabling previews; other preview
-failures degrade to final delivery. A consumed steer seals the current Discord lifecycle message as
-`Steering the current request` (deleting extra continuations), resets active response state, and
-starts the continuation in a fresh message below the follow-up; multiple steers seal each prior
-response message. Sealed
-steer statuses and pinned notices are never edited or deleted by later reconciliation, and
+the limit alongside the omission marker. A consumed steer seals the current Discord lifecycle
+message as `Steering the current request`; a pinned notice (approval or clarify ask) seals it as
+`Waiting for your reply` before sending the notice. Both boundaries reset active response state and
+start the continuation in a fresh message below the boundary, and multiple boundaries compose.
+Sealed statuses and pinned notices are never edited or deleted by later reconciliation, and
 cancellation removes only active partial output. Generated attachments are deferred to the final
 response and delivered before the final text edit; lifecycle reconciliation only edits or deletes
 tracked active text messages, never attachment or sealed status messages. The OpenAI stream
@@ -145,5 +148,6 @@ follow-ups use text-only tool history.
 
 Cover the admission/mention matrices per transport, the reply-predecessor selection (including the
 root case and corrupt/retracted rows), ownership isolation, streaming and outbound limits,
-fence-balanced chunking and truncation, preview rate-limit recovery, attachment denials,
-orientation handling, and expiry sweeps — with fake transports, never live credentials.
+fence-balanced chunking and truncation, delayed preview throttling, notice/steer boundary ordering,
+preview rate-limit recovery, attachment denials, orientation handling, and expiry sweeps — with
+fake transports, never live credentials.
