@@ -555,6 +555,20 @@ func TestUsageReportedWhenObserved(t *testing.T) {
 	}
 }
 
+func TestNonStreamingAttachmentContract(t *testing.T) {
+	g := testGateway(t)
+	g.execute = func(_ gatewayruntime.Request, _ gatewayruntime.Dependencies, responder gatewayruntime.Responder) gatewayruntime.Outcome {
+		if err := responder.SendAgentResponse(&agent.Response{Response: "answer", Attachments: []media.OutputAttachment{{Filename: "image.png", MIMEType: "image/png", Data: []byte("image")}}}); err != nil {
+			t.Error(err)
+		}
+		return gatewayruntime.Outcome{}
+	}
+	w := request(g, "POST", "/v1/chat/completions", `{"model":"oswald","messages":[{"role":"user","content":"hi"}]}`, "Bearer "+testAPIKey)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"code":"unsupported_response"`) || !strings.Contains(w.Body.String(), `"message":"Image attachments are not supported."`) {
+		t.Fatalf("non-stream attachment contract: code=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
 func TestModelsAndUnsupportedOutput(t *testing.T) {
 	g := testGateway(t)
 	w := request(g, "GET", "/v1/models", "")
