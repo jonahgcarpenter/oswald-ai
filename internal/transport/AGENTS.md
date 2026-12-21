@@ -119,9 +119,11 @@ single precautionary backup DELETE ~2.5s later (per chat, superseded by the next
 cancels and shutdown send deliberate DELETEs for in-flight chats instead. Steer and queue
 follow-ups only re assert typing and never stop it. There is no startup typing sweep.
 iMessage splits one user send into per-part webhooks (text, attachment, link preview), so rapid
-parts from one sender/chat coalesce into a single turn (2000ms quiet / 3000ms max hold, guid
-dedupe, creation-time ordering) before admission. Shutdown sends deliberate typing DELETEs
-for in-flight chats; nothing clears typing at startup.
+parts from one sender/chat coalesce into a single turn (2000ms quiet / 3000ms max hold measured
+from first-part arrival, guid dedupe, creation-time ordering) before admission. Final-only
+responses send visible text before threaded attachments, fall back to a plain send when private
+reply fields fail, and keep link-preview payloads out of prompt media. Shutdown sends deliberate
+typing DELETEs for in-flight chats; nothing clears typing at startup.
 
 ## Discord interactions
 
@@ -173,5 +175,6 @@ Cover the admission/mention matrices per transport, the reply-predecessor select
 root case and corrupt/retracted rows), ownership isolation, streaming and outbound limits,
 fence-balanced chunking and truncation, delayed preview throttling, notice/steer boundary ordering,
 Discord tool status wording/durations/redaction, interaction ownership/expiry/callbacks and
-free-text fallback, preview rate-limit recovery, attachment denials, orientation handling, and
-expiry sweeps — with fake transports, never live credentials.
+free-text fallback, iMessage coalesced-turn transcripts/typing/final-only ordering, preview
+rate-limit recovery, attachment denials, orientation handling, and expiry sweeps — with fake
+transports, never live credentials.

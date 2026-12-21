@@ -122,3 +122,20 @@ func TestReplyContextFromLinkPreviewDropsImages(t *testing.T) {
 		t.Fatalf("reply preview not filtered: %+v", ctx.Attachments)
 	}
 }
+
+func TestEnqueueUsesArrivalTimeForBatchMaxHold(t *testing.T) {
+	g := &Gateway{Log: config.NewLogger(config.LevelError), coalesceQuiet: 10 * time.Second, coalesceMaxHold: 20 * time.Second}
+	receivedAt := time.Now().Add(-time.Second)
+	msg := webhookMessage{GUID: "arrival", Text: "hello", Handle: messageHandle{Address: "+15551234567"}, Chats: []messageChat{{GUID: "chat", Style: chatStyleDirect}}}
+	g.enqueueCoalesced(msg, "req-arrival", receivedAt)
+	g.coalesceMu.Lock()
+	batch := g.coalesceBatches["chat\x00+15551234567"]
+	if batch == nil || !batch.firstAt.Equal(receivedAt) {
+		g.coalesceMu.Unlock()
+		t.Fatalf("batch firstAt did not preserve arrival time: %+v", batch)
+	}
+	if batch.timer != nil {
+		batch.timer.Stop()
+	}
+	g.coalesceMu.Unlock()
+}
