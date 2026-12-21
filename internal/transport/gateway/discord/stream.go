@@ -225,12 +225,10 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 		if chunk.Tool == nil || chunk.Tool.Name == "" {
 			return
 		}
-		if s.tool == nil || s.tool.name != chunk.Tool.Name {
-			status := discordToolStatusFor(chunk.Tool)
-			s.tool = &status
-		}
-		s.tool.done = true
-		s.tool.isError = chunk.Tool.IsError
+		status := discordToolStatusFor(chunk.Tool)
+		status.done = true
+		status.isError = chunk.Tool.IsError
+		s.tool = &status
 		s.showTool()
 	}
 }
@@ -456,20 +454,41 @@ func discordToolStatusFor(tool *agent.ToolStreamPayload) discordToolStatus {
 		if tool.WebSearch != nil && tool.WebSearch.IsDegraded {
 			completed += " with limited sources"
 		}
-		return actionToolStatus(tool.Name, "Searching the web for "+quoteToolDetail(query), completed, "Web search failed for "+quoteToolDetail(query))
+		return actionToolStatus(tool.Name, "Searching the web for "+quoteToolDetail(query), completed, "Web search failed for "+quoteToolDetail(query), tool.DurationMS)
 	default:
 		detail := formatMCPToolArguments(tool.Arguments)
-		return actionToolStatus(tool.Name, "Running `"+name+"`"+detail, "Completed `"+name+"`"+detail, "Failed `"+name+"`"+detail)
+		return actionToolStatus(tool.Name, "Running `"+name+"`"+detail, "Completed `"+name+"`"+detail, "Failed `"+name+"`"+detail, tool.DurationMS)
 	}
 }
 
-func actionToolStatus(name, running, completed, failed string) discordToolStatus {
+func actionToolStatus(name, running, completed, failed string, durationMS int64) discordToolStatus {
 	return discordToolStatus{
 		name:      name,
 		running:   truncateDiscordText(running+"...", discordToolStatusRenderLimit),
-		completed: truncateDiscordText(completed+".", discordToolStatusRenderLimit),
-		failed:    truncateDiscordText(failed+".", discordToolStatusRenderLimit),
+		completed: truncateDiscordText(appendToolDuration(completed, durationMS)+".", discordToolStatusRenderLimit),
+		failed:    truncateDiscordText(appendToolDuration(failed, durationMS)+".", discordToolStatusRenderLimit),
 	}
+}
+
+func appendToolDuration(status string, durationMS int64) string {
+	if duration := formatDiscordToolDuration(durationMS); duration != "" {
+		return status + " in " + duration
+	}
+	return status
+}
+
+func formatDiscordToolDuration(durationMS int64) string {
+	if durationMS <= 0 {
+		return ""
+	}
+	if durationMS < 1000 {
+		return fmt.Sprintf("%dms", durationMS)
+	}
+	seconds := float64(durationMS) / 1000
+	if seconds < 10 {
+		return fmt.Sprintf("%.1fs", seconds)
+	}
+	return fmt.Sprintf("%.0fs", seconds)
 }
 
 func toolStringArgument(args map[string]interface{}, key string) string {

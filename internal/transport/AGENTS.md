@@ -92,7 +92,11 @@ with a cooldown instead of permanently disabling previews; other preview failure
 delivery. Raw thinking and token-by-token content are not rendered. Fast responses go straight to
 the final answer with one edit; slow responses show a coarse fence-aware preview in the same
 progress message only after a delay (~4s) and at most every ~3s, with continuation messages created
-only by final delivery. Chunk splitting counts UTF-16 units, prefers line/sentence/space boundaries,
+only by final delivery. Tool status uses the same placeholder and shows the latest active/completed/
+failed tool, coalesced through the edit ticker; completed and failed statuses append a bounded
+duration when reported (`420ms`, `1.2s`, `12s`), while safe argument summaries are redacted and
+tool result text or raw errors never appear. Rapid sequential tools replace the placeholder status
+rather than emitting separate lifecycle messages. Chunk splitting counts UTF-16 units, prefers line/sentence/space boundaries,
 and keeps fenced code blocks balanced by closing at a chunk boundary and reopening with the original
 fence/language on the next chunk; status and preview truncation keep an open fence balanced within
 the limit alongside the omission marker. A consumed steer seals the current Discord lifecycle
@@ -168,6 +172,6 @@ follow-ups use text-only tool history.
 Cover the admission/mention matrices per transport, the reply-predecessor selection (including the
 root case and corrupt/retracted rows), ownership isolation, streaming and outbound limits,
 fence-balanced chunking and truncation, delayed preview throttling, notice/steer boundary ordering,
-Discord interaction ownership/expiry/callbacks and free-text fallback, preview rate-limit recovery,
-attachment denials, orientation handling, and expiry sweeps — with fake transports, never live
-credentials.
+Discord tool status wording/durations/redaction, interaction ownership/expiry/callbacks and
+free-text fallback, preview rate-limit recovery, attachment denials, orientation handling, and
+expiry sweeps — with fake transports, never live credentials.
