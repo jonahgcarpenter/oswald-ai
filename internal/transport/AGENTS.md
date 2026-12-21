@@ -79,9 +79,19 @@ instead of receiving unvalidated preview media.
 
 The OpenAI API is stateless and command-free (a leading `/` is a pre-runtime `400`), with no
 persistence. Current-turn user text may include image URLs; history is text-only, and generated
-output attachments are rejected as `unsupported_response`. Client history is lower-authority
+output attachments are rejected as `unsupported_response` (`422`). Client history is lower-authority
 quoted reference, and caller-owned tool calls round-trip verbatim with
 `finish_reason: tool_calls` for the external app to run.
+
+OpenAI client contract: `/v1/models`, `/v1/models/oswald`, and `/v1/chat/completions` preserve the
+existing JSON fields and error shape `{"error":{"message","type","param":null,"code"}}`. Validation
+failures return `400` with `type`/`code` `invalid_request_error`; missing or invalid bearer keys
+return `401` with `WWW-Authenticate: Bearer`; generated attachments return `422`
+`unsupported_response`; runtime failures return a generic `503` `server_error` without raw error
+text. Finish reasons are `stop`, `length`, `content_filter`, or `tool_calls`. Streaming SSE emits
+`reasoning_content`, `content`, and bounded `oswald_tool_calls` deltas followed by `[DONE]`;
+usage is included only when reported. Caller-owned tool calls round-trip through assistant
+`tool_calls` and tool-result turns, and stateless requests never persist or create chat commands.
 
 ## Delivery
 
