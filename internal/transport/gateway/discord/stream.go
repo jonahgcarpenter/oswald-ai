@@ -158,6 +158,7 @@ type discordStreamState struct {
 	thinkingTrimmed bool
 	frozenTrimmed   bool
 	previewDisabled bool
+	nextPreviewAt   time.Time
 	attachmentCount int
 	attachmentErr   error
 }
@@ -332,10 +333,13 @@ func (s *discordStreamState) flushAnswer() {
 		if i == len(chunks)-1 {
 			display = discordPreviewText(chunk)
 		}
-		s.showAt(i, display)
-		if s.previewDisabled {
-			return
+		if i < len(s.messages) && display == s.messages[i].lastDisplay {
+			continue
 		}
+		// Pace lifecycle updates: one changed message per flush tick so a long
+		// answer cannot burst several Discord edits at once.
+		s.showAt(i, display)
+		return
 	}
 }
 
@@ -345,6 +349,9 @@ func (s *discordStreamState) show(content string) {
 
 func (s *discordStreamState) showAt(index int, content string) {
 	if s.previewDisabled || content == "" || index < 0 || index > len(s.messages) {
+		return
+	}
+	if !s.nextPreviewAt.IsZero() && time.Now().Before(s.nextPreviewAt) {
 		return
 	}
 	if index < len(s.messages) && content == s.messages[index].lastDisplay {
@@ -365,10 +372,21 @@ func (s *discordStreamState) showAt(index int, content string) {
 		}
 	}
 	if err != nil {
+		var rateLimit discordRateLimitError
+		if errors.As(err, &rateLimit) {
+			delay := rateLimit.retryAfter
+			if delay <= 0 {
+				delay = time.Second
+			}
+			s.nextPreviewAt = time.Now().Add(delay)
+			s.stream.responder.gateway.log().Debug("gateway.stream.preview_rate_limited", "deferred discord lifecycle preview edit", config.F("request_id", s.stream.responder.requestID), config.F("status", "degraded"), config.F("retry_after_ms", delay.Milliseconds()))
+			return
+		}
 		s.previewDisabled = true
 		s.stream.responder.gateway.log().Debug("gateway.stream.preview_failed", "discord lifecycle preview degraded", config.F("request_id", s.stream.responder.requestID), config.F("status", "degraded"), config.ErrorField(err))
 		return
 	}
+	s.nextPreviewAt = time.Time{}
 	s.stream.responder.stopTypingIndicator()
 }
 
@@ -603,20 +621,24 @@ func truncateDiscordText(value string, limit int) string {
 	if limit <= 3 {
 		return ""
 	}
-	remaining := limit - 3
-	var result strings.Builder
-	for _, r := range value {
-		units := 1
-		if r > 0xffff {
-			units = 2
+	suffix := "..."
+	prefix := discordTruncateRunes(value, limit-discordContentLength(suffix))
+	state := scanDiscordFenceState(prefix, discordFenceState{})
+	if state.open {
+		fenceSuffix := "\n...\n```"
+		if discordContentLength(fenceSuffix) < limit {
+			candidate := discordTruncateRunes(value, limit-discordContentLength(fenceSuffix))
+			if scanDiscordFenceState(candidate, discordFenceState{}).open {
+				return candidate + fenceSuffix
+			}
 		}
-		if units > remaining {
-			break
+		closeSuffix := "\n```"
+		candidate := discordTruncateRunes(value, limit-discordContentLength(closeSuffix))
+		if scanDiscordFenceState(candidate, discordFenceState{}).open {
+			return candidate + closeSuffix
 		}
-		result.WriteRune(r)
-		remaining -= units
 	}
-	return result.String() + "..."
+	return prefix + suffix
 }
 
 func (s *discordStreamState) finish(response *agent.Response) (resultErr error) {
