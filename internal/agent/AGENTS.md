@@ -90,7 +90,9 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
   keeps its full `[Replying to ...]` block.
 - **Steers never create dead calls.** Drained follow-ups append as `user` messages before the
   next model call, so every extra iteration carries new input; empty steers are ignored and
-  unconsumed steers become the next turn instead of firing an unchanged-prompt call.
+  unconsumed steers become the next turn instead of firing an unchanged-prompt call. A consumed
+  steer batch emits `ChunkSteer` before that call so streaming gateways can split the response
+  lifecycle; empty or overflow-deferred steers emit nothing.
 - **Skills never dangle.** The index and record-it guidance join trusted context only when
   `skill_manage` survives catalog gating for the request (restricted toolsets omit both);
   the memory paragraph's skills closer names no tool, so it holds unconditionally.

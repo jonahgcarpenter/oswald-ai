@@ -25,6 +25,7 @@ const (
 	discordThinkingRetentionLimit = 8000
 	discordToolArgumentValueLimit = 120
 	discordToolStatusRenderLimit  = 2000
+	discordSteerStatus            = "Steering the current request"
 )
 
 type discordStreamEvent struct {
@@ -149,6 +150,7 @@ type discordStreamState struct {
 	thinking        string
 	frozenThinking  string
 	messages        []discordLifecycleMessage
+	sealedCount     int
 	tool            *discordToolStatus
 	replyUsed       bool
 	replyMessageID  string
@@ -167,6 +169,9 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 	switch chunk.Type {
 	case agent.ChunkNotice:
 		s.pin(chunk.Text)
+		return
+	case agent.ChunkSteer:
+		s.sealSteerBoundary()
 		return
 	case agent.ChunkStatus:
 		if s.answerStarted || strings.TrimSpace(chunk.Text) == "" {
@@ -258,6 +263,42 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 	}
 }
 
+func (s *discordStreamState) activeMessageCount() int {
+	if s.sealedCount >= len(s.messages) {
+		return 0
+	}
+	return len(s.messages) - s.sealedCount
+}
+
+func (s *discordStreamState) sealSteerBoundary() {
+	if s.activeMessageCount() > 0 {
+		s.showAt(0, discordSteerStatus)
+		if err := s.discardActiveAfterFirst(); err != nil {
+			s.previewDisabled = true
+			s.stream.responder.gateway.log().Debug("gateway.stream.preview_failed", "discord steer boundary cleanup degraded", config.F("request_id", s.stream.responder.requestID), config.F("status", "degraded"), config.ErrorField(err))
+		}
+		if s.sealedCount < len(s.messages) {
+			if message := &s.messages[s.sealedCount]; message.lastDisplay == discordSteerStatus {
+				s.remember(message.id, discordSteerStatus)
+			}
+			s.sealedCount++
+		}
+	}
+	s.resetActiveResponse()
+}
+
+func (s *discordStreamState) resetActiveResponse() {
+	s.active.Reset()
+	s.answerStarted = false
+	s.thinking = ""
+	s.frozenThinking = ""
+	s.thinkingStarted = false
+	s.thinkingDirty = false
+	s.thinkingTrimmed = false
+	s.frozenTrimmed = false
+	s.tool = nil
+}
+
 func (s *discordStreamState) appendThinking(text string) {
 	s.thinking += text
 	runes := []rune(s.thinking)
@@ -328,12 +369,13 @@ func (s *discordStreamState) flushAnswer() {
 		return
 	}
 	chunks := splitMessage(s.active.String(), 2000)
+	activeCount := s.activeMessageCount()
 	for i, chunk := range chunks {
 		display := chunk
 		if i == len(chunks)-1 {
 			display = discordPreviewText(chunk)
 		}
-		if i < len(s.messages) && display == s.messages[i].lastDisplay {
+		if i < activeCount && display == s.messages[s.sealedCount+i].lastDisplay {
 			continue
 		}
 		// Pace lifecycle updates: one changed message per flush tick so a long
@@ -348,27 +390,29 @@ func (s *discordStreamState) show(content string) {
 }
 
 func (s *discordStreamState) showAt(index int, content string) {
-	if s.previewDisabled || content == "" || index < 0 || index > len(s.messages) {
+	activeCount := s.activeMessageCount()
+	if s.previewDisabled || content == "" || index < 0 || index > activeCount {
 		return
 	}
 	if !s.nextPreviewAt.IsZero() && time.Now().Before(s.nextPreviewAt) {
 		return
 	}
-	if index < len(s.messages) && content == s.messages[index].lastDisplay {
+	absolute := s.sealedCount + index
+	if index < activeCount && content == s.messages[absolute].lastDisplay {
 		return
 	}
 
 	var err error
-	if index == len(s.messages) {
+	if index == activeCount {
 		messageID, sendErr := s.send(content)
 		err = sendErr
 		if err == nil {
 			s.messages = append(s.messages, discordLifecycleMessage{id: messageID, lastDisplay: content})
 		}
 	} else {
-		err = s.stream.responder.gateway.editMessage(s.stream.responder.channelID, s.messages[index].id, content)
+		err = s.stream.responder.gateway.editMessage(s.stream.responder.channelID, s.messages[absolute].id, content)
 		if err == nil {
-			s.messages[index].lastDisplay = content
+			s.messages[absolute].lastDisplay = content
 		}
 	}
 	if err != nil {
@@ -657,11 +701,16 @@ func (s *discordStreamState) finish(response *agent.Response) (resultErr error) 
 	log := s.stream.responder.gateway.log()
 	log.Debug("gateway.response.prepared", "prepared discord response", config.F("request_id", s.stream.responder.requestID), config.F("chunk_count", len(chunks)), config.F("response_chars", len(responseText)), config.F("model", response.Model))
 
+	sealed := s.sealedCount
+	if sealed > len(s.messages) {
+		sealed = len(s.messages)
+	}
 	for i, chunk := range chunks {
-		if i == len(s.messages) {
+		absolute := sealed + i
+		if absolute == len(s.messages) {
 			s.messages = append(s.messages, discordLifecycleMessage{})
 		}
-		message := &s.messages[i]
+		message := &s.messages[absolute]
 		if message.id != "" && message.lastDisplay != chunk {
 			err := s.restGateway().editMessage(s.stream.responder.channelID, message.id, chunk)
 			if errors.Is(err, discordHTTPError(404)) {
@@ -683,7 +732,7 @@ func (s *discordStreamState) finish(response *agent.Response) (resultErr error) 
 		message.lastDisplay = chunk
 		s.remember(message.id, chunk)
 	}
-	for i := len(s.messages) - 1; i >= len(chunks); i-- {
+	for i := len(s.messages) - 1; i >= sealed+len(chunks); i-- {
 		if err := s.delete(s.messages[i].id, true); err != nil {
 			return err
 		}
@@ -747,8 +796,11 @@ func (s *discordStreamState) fail(text string) error {
 }
 
 func (s *discordStreamState) discardLifecycleMessages() error {
-	messages := s.messages
-	s.messages = nil
+	if s.sealedCount > len(s.messages) {
+		s.sealedCount = len(s.messages)
+	}
+	messages := append([]discordLifecycleMessage(nil), s.messages[s.sealedCount:]...)
+	s.messages = s.messages[:s.sealedCount]
 	var deleteErr error
 	for i := len(messages) - 1; i >= 0; i-- {
 		if err := s.delete(messages[i].id, true); err != nil {
@@ -766,12 +818,17 @@ func (s *discordStreamState) discardLifecycleMessages() error {
 }
 
 func (s *discordStreamState) discardContinuationMessages() error {
-	if len(s.messages) <= 1 {
+	return s.discardActiveAfterFirst()
+}
+
+func (s *discordStreamState) discardActiveAfterFirst() error {
+	if s.activeMessageCount() <= 1 {
 		return nil
 	}
-	kept := s.messages[:1]
+	base := s.sealedCount
+	kept := append([]discordLifecycleMessage(nil), s.messages[:base+1]...)
 	var deleteErr error
-	for i, message := range s.messages[1:] {
+	for i, message := range s.messages[base+1:] {
 		if err := s.delete(message.id, false); err != nil {
 			deleteErr = errors.Join(deleteErr, fmt.Errorf("delete continuation lifecycle message %d: %w", i+2, err))
 			kept = append(kept, message)

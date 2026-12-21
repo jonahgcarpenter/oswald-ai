@@ -56,7 +56,12 @@ func TestSteerForcesSecondCallWhenModelDone(t *testing.T) {
 		}
 	}
 	a, _ := newTestAgent(t, chat, nil, nil)
-	resp, err := a.Process(context.Background(), Request{RequestID: "host", Principal: steerTestPrincipal(), SessionKey: "session", Prompt: "question", Steer: inbox})
+	steerChunks := 0
+	resp, err := a.Process(context.Background(), Request{RequestID: "host", Principal: steerTestPrincipal(), SessionKey: "session", Prompt: "question", Steer: inbox, StreamFunc: func(chunk StreamChunk) {
+		if chunk.Type == ChunkSteer {
+			steerChunks++
+		}
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +74,9 @@ func TestSteerForcesSecondCallWhenModelDone(t *testing.T) {
 	if !messagesContain(chat.requests[1].Messages, "wait, use blue instead") {
 		t.Fatalf("second call missing steer: %+v", chat.requests[1].Messages)
 	}
+	if steerChunks != 1 {
+		t.Fatalf("steer boundary chunks = %d, want 1", steerChunks)
+	}
 }
 
 func TestSteerEmptyDoesNotCreateDeadCall(t *testing.T) {
@@ -78,12 +86,20 @@ func TestSteerEmptyDoesNotCreateDeadCall(t *testing.T) {
 		{Model: "test-model", Message: llm.ChatMessage{Role: "assistant", Content: "final"}},
 	}}
 	a, _ := newTestAgent(t, chat, nil, nil)
-	resp, err := a.Process(context.Background(), Request{RequestID: "host", Principal: steerTestPrincipal(), SessionKey: "session", Prompt: "question", Steer: inbox})
+	steerChunks := 0
+	resp, err := a.Process(context.Background(), Request{RequestID: "host", Principal: steerTestPrincipal(), SessionKey: "session", Prompt: "question", Steer: inbox, StreamFunc: func(chunk StreamChunk) {
+		if chunk.Type == ChunkSteer {
+			steerChunks++
+		}
+	}})
 	if err != nil || resp == nil || resp.Response != "final" {
 		t.Fatalf("response=%+v err=%v", resp, err)
 	}
 	if got := len(chat.requests); got != 1 {
 		t.Fatalf("model calls = %d, want 1 (empty steer never fires a dead call)", got)
+	}
+	if steerChunks != 0 {
+		t.Fatalf("empty steer emitted %d boundary chunks", steerChunks)
 	}
 }
 
@@ -163,7 +179,12 @@ func TestSteerImagesOverflowDefersToNextTurn(t *testing.T) {
 		testInputImage(t, 8, 8),
 		testInputImage(t, 8, 8),
 	}
-	resp, err := a.Process(context.Background(), Request{RequestID: "host", Principal: steerTestPrincipal(), SessionKey: "session", Prompt: "question", Images: hostImages, Steer: inbox})
+	steerChunks := 0
+	resp, err := a.Process(context.Background(), Request{RequestID: "host", Principal: steerTestPrincipal(), SessionKey: "session", Prompt: "question", Images: hostImages, Steer: inbox, StreamFunc: func(chunk StreamChunk) {
+		if chunk.Type == ChunkSteer {
+			steerChunks++
+		}
+	}})
 	if err != nil || resp == nil || resp.Response != "first answer" {
 		t.Fatalf("response=%+v err=%v", resp, err)
 	}
@@ -172,5 +193,8 @@ func TestSteerImagesOverflowDefersToNextTurn(t *testing.T) {
 	}
 	if got := inbox.PendingCount(); got != 1 {
 		t.Fatalf("pending steers = %d, want 1 left for the next turn", got)
+	}
+	if steerChunks != 0 {
+		t.Fatalf("overflow-deferred steer emitted %d boundary chunks", steerChunks)
 	}
 }

@@ -92,11 +92,17 @@ fence/language on the next chunk; status and preview truncation keep an open fen
 the limit alongside the omission marker. Streaming edits coalesce through the edit ticker: at most
 one changed lifecycle message per flush, unchanged displays skipped, and a rate-limited preview
 honors Retry-After with a cooldown instead of permanently disabling previews; other preview
-failures degrade to final
-delivery. Generated attachments are deferred to the final response and delivered before the final
-text edit; lifecycle reconciliation only edits or deletes tracked text messages, never attachment
-messages. All final answers share one FIFO outbound worker (20 entries / 80 MiB, five-minute
-admission, 15s attempts, 1–30s exponential retry with numeric Retry-After able to exceed the cap).
+failures degrade to final delivery. A consumed steer seals the current Discord lifecycle message as
+`Steering the current request` (deleting extra continuations), resets active response state, and
+starts the continuation in a fresh message below the follow-up; multiple steers seal each prior
+response message. Sealed
+steer statuses and pinned notices are never edited or deleted by later reconciliation, and
+cancellation removes only active partial output. Generated attachments are deferred to the final
+response and delivered before the final text edit; lifecycle reconciliation only edits or deletes
+tracked active text messages, never attachment or sealed status messages. The OpenAI stream
+suppresses `ChunkSteer`. All final answers share one FIFO outbound worker (20 entries / 80 MiB,
+five-minute admission, 15s attempts, 1–30s exponential retry with numeric Retry-After able to
+exceed the cap).
 iMessage posts typing/read indicators on admission and sends a final-only response with
 plain-send fallback; the webhook route is operator-configurable and registration degrades to
 WARN, never a startup failure. Terminal sends assume the server auto-clears typing and arm a

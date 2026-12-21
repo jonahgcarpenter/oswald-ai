@@ -241,6 +241,139 @@ func TestDiscordCancellationRemovesPartialLifecycleOutput(t *testing.T) {
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "late content"})
 }
 
+func TestDiscordSteerBoundarySealsPreviewAndStartsNewMessage(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first draft"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "revised answer"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "revised answer"}); err != nil {
+		t.Fatal(err)
+	}
+
+	sent := rest.sentMessages()
+	if len(sent) != 2 || sent[0]["content"] != strings.TrimSpace(discordStreamCursor) || sent[1]["content"] != strings.TrimSpace(discordStreamCursor) {
+		t.Fatalf("unexpected sent messages: %+v", sent)
+	}
+	edited := rest.editedMessages()
+	ids := rest.editedMessageIDs()
+	if len(edited) != 2 || ids[0] != "sent-1" || edited[0]["content"] != discordSteerStatus || ids[1] != "sent-2" || edited[1]["content"] != "revised answer" {
+		t.Fatalf("unexpected edits: ids=%v edited=%+v", ids, edited)
+	}
+	if deleted := rest.deletedMessageIDs(); len(deleted) != 0 {
+		t.Fatalf("steer boundary deleted messages: %v", deleted)
+	}
+	if ctx, ok := dg.lookupReply("sent-1"); !ok || ctx.Text != discordSteerStatus {
+		t.Fatalf("sealed status reply context=%+v found=%t", ctx, ok)
+	}
+	if ctx, ok := dg.lookupReply("sent-2"); !ok || ctx.Text != "revised answer" {
+		t.Fatalf("final reply context=%+v found=%t", ctx, ok)
+	}
+}
+
+func TestDiscordSteerBoundaryHandlesMultipleSteers(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "second"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "third"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "third"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if sent := rest.sentMessages(); len(sent) != 3 {
+		t.Fatalf("sent messages=%d, want 3: %+v", len(sent), sent)
+	}
+	edited := rest.editedMessages()
+	ids := rest.editedMessageIDs()
+	if len(edited) != 3 ||
+		ids[0] != "sent-1" || edited[0]["content"] != discordSteerStatus ||
+		ids[1] != "sent-2" || edited[1]["content"] != discordSteerStatus ||
+		ids[2] != "sent-3" || edited[2]["content"] != "third" {
+		t.Fatalf("unexpected edits: ids=%v edited=%+v", ids, edited)
+	}
+}
+
+func TestDiscordSteerBoundaryDropsContinuationMessages(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = 5 * time.Millisecond
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: strings.Repeat("a", 2000) + "tail"})
+	waitForDiscordMessages(t, rest, 2)
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "final"}); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted := rest.deletedMessageIDs()
+	if len(deleted) != 1 || deleted[0] != "sent-2" {
+		t.Fatalf("deleted messages=%v, want [sent-2]", deleted)
+	}
+	sent := rest.sentMessages()
+	if len(sent) != 3 || sent[2]["content"] != "final" {
+		t.Fatalf("unexpected sent messages: %+v", sent)
+	}
+	if ctx, ok := dg.lookupReply("sent-1"); !ok || ctx.Text != discordSteerStatus {
+		t.Fatalf("sealed status reply context=%+v found=%t", ctx, ok)
+	}
+	if ctx, ok := dg.lookupReply("sent-3"); !ok || ctx.Text != "final" {
+		t.Fatalf("final reply context=%+v found=%t", ctx, ok)
+	}
+}
+
+func TestDiscordSteerBoundaryWithoutActiveMessage(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "answer"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "answer"}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := rest.sentMessages(); len(sent) != 1 || sent[0]["content"] != strings.TrimSpace(discordStreamCursor) {
+		t.Fatalf("unexpected sent messages: %+v", sent)
+	}
+	edited := rest.editedMessages()
+	if len(edited) != 1 || edited[0]["content"] != "answer" {
+		t.Fatalf("unexpected edits: %+v", edited)
+	}
+}
+
+func TestDiscordSteerBoundaryCancelKeepsSealedStatus(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "partial"})
+	if err := r.CancelAgentResponse(); err != nil {
+		t.Fatal(err)
+	}
+	deleted := rest.deletedMessageIDs()
+	if len(deleted) != 1 || deleted[0] != "sent-2" {
+		t.Fatalf("deleted messages=%v, want [sent-2]", deleted)
+	}
+	edited := rest.editedMessages()
+	if len(edited) != 1 || edited[0]["content"] != discordSteerStatus {
+		t.Fatalf("unexpected edits: %+v", edited)
+	}
+}
+
 func TestDiscordStreamFinalizesLongResponseAcrossMessages(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
