@@ -50,7 +50,7 @@ Command surface by gateway:
 
 | Surface | Commands |
 |---|---|
-| Discord / iMessage | Registered public commands via leading `/`; group admission still applies. `/help` renders `Service.Definitions()`, so optional `/compact` and `/model` appear only when wired. |
+| Discord / iMessage | Registered public commands via leading `/`; Discord also registers native slash commands mirroring the public command set. Group admission still applies to message commands; `/help` renders `Service.Definitions()`, so optional `/compact` and `/model` appear only when wired. |
 | OpenAI-compatible API | None; leading `/` is rejected before runtime. |
 
 ## Validation and reload (how edits take effect)

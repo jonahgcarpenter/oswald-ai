@@ -195,7 +195,12 @@ func discordAskComponents(token string, ask *agent.AskNotice) []map[string]any {
 
 func (dg *Gateway) handleReceivedInteraction(interaction InteractionCreate, requestID string, receivedAt time.Time) {
 	log := dg.log().With(config.F("request_id", requestID))
-	if interaction.Type != interactionTypeMessageComponent {
+	switch interaction.Type {
+	case interactionTypeApplicationCommand:
+		dg.handleSlashInteraction(interaction, requestID, receivedAt)
+		return
+	case interactionTypeMessageComponent:
+	default:
 		return
 	}
 	user := interaction.user()

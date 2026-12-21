@@ -187,6 +187,7 @@ func (dg *Gateway) listenLoop(conn *gorilla.Conn) error {
 						dg.setReadySession(ready.SessionID, ready.ResumeGatewayURL)
 						dg.setHeartbeatAcked(true)
 						dg.log().Info("gateway.connected", "discord gateway ready", config.F("gateway", "discord"), config.F("bot_id", ready.User.ID), config.F("bot_name", ready.User.Username))
+						go dg.registerSlashCommands()
 					} else {
 						dg.log().Debug("gateway.event.decode_failed", "invalid discord READY event", config.F("event_type", "READY"), config.F("status", "rejected"), config.ErrorField(err))
 					}
