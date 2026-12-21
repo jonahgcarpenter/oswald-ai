@@ -47,6 +47,52 @@ func TestDiscordWebSearchStatusReportsDegradation(t *testing.T) {
 	}
 }
 
+func TestDiscordToolStatusDurationAndFailureWording(t *testing.T) {
+	tests := []struct {
+		name string
+		tool *agent.ToolStreamPayload
+		want string
+	}{
+		{
+			name: "web search degraded duration",
+			tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 420, WebSearch: &agent.ToolStreamSearchPayload{Query: "synthetic query", IsDegraded: true}},
+			want: "Searched the web for \"synthetic query\" with limited sources in 420ms.",
+		},
+		{
+			name: "web search failed seconds",
+			tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 1200, WebSearch: &agent.ToolStreamSearchPayload{Query: "synthetic query"}},
+			want: "Web search failed for \"synthetic query\" in 1.2s.",
+		},
+		{
+			name: "generic completed",
+			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}, DurationMS: 25},
+			want: "Completed `read_file` with path=\"notes.txt\" in 25ms.",
+		},
+		{
+			name: "generic failed long duration",
+			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}, DurationMS: 12000},
+			want: "Failed `read_file` with path=\"notes.txt\" in 12s.",
+		},
+		{
+			name: "zero duration omitted",
+			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}},
+			want: "Completed `read_file` with path=\"notes.txt\".",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status := discordToolStatusFor(tc.tool)
+			got := status.completed
+			if strings.HasPrefix(tc.want, "Web search failed") || strings.HasPrefix(tc.want, "Failed") {
+				got = status.failed
+			}
+			if got != tc.want {
+				t.Fatalf("status = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestDiscordHandleDirectMessageSendsReply(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	dg, b, chat := newDiscordTestGateway(t, rest.server.URL)
@@ -117,8 +163,8 @@ func TestDiscordStreamShowsCompactToolProgress(t *testing.T) {
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "private reasoning"})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search", Arguments: map[string]interface{}{"query": "secret query", "authorization": "Bearer private-token"}}})
 	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"secret query\"...")
-	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", ResultText: "private result", DurationMS: 420}})
-	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for \"secret query\".")
+	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", Arguments: map[string]interface{}{"query": "secret query"}, ResultText: "private result", DurationMS: 420}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for \"secret query\" in 420ms.")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "post tool reasoning"})
 	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "The final streamed response is now arriving."})
@@ -706,7 +752,7 @@ func TestDiscordToolStatusReplacesPlaceholderThroughPhases(t *testing.T) {
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
 	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"the requested information\"...")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 25}})
-	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for \"the requested information\".")
+	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for \"the requested information\" in 25ms.")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "Second thinking paragraph."})
 	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "Authoritative content"})
