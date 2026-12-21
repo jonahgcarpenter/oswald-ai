@@ -546,7 +546,7 @@ func ensureEscalationNotify(ctx context.Context, streamCallback func(StreamChunk
 				text = workspace.EscalationExpiredDiscordText(notice.Reason)
 			}
 		}
-		streamCallback(StreamChunk{Type: ChunkNotice, Text: text})
+		streamCallback(StreamChunk{Type: ChunkNotice, Text: text, Ask: &AskNotice{Kind: AskApproval, Expired: notice.Expired}})
 	})
 }
 
@@ -566,7 +566,14 @@ func ensureClarifyAsk(ctx context.Context, streamCallback func(StreamChunk)) con
 		if notice.Expired {
 			text = toolclarify.RenderExpired()
 		}
-		streamCallback(StreamChunk{Type: ChunkNotice, Text: text})
+		streamCallback(StreamChunk{Type: ChunkNotice, Text: text, Ask: &AskNotice{
+			Kind:        AskClarify,
+			Question:    notice.Question.Question,
+			Choices:     append([]string(nil), notice.Question.Choices...),
+			MultiSelect: notice.Question.MultiSelect,
+			MinutesLeft: notice.MinutesLeft,
+			Expired:     notice.Expired,
+		}})
 		return nil
 	})
 }

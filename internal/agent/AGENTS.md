@@ -93,6 +93,9 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
   unconsumed steers become the next turn instead of firing an unchanged-prompt call. A consumed
   steer batch emits `ChunkSteer` before that call so streaming gateways can split the response
   lifecycle; empty or overflow-deferred steers emit nothing.
+- **Notices stay portable.** `ChunkNotice` keeps rendered `Text` as the fallback for every
+  transport; optional `Ask` metadata (approval/clarify kind, question, choices, multi-select,
+  minutes left, expiry) rides alongside it only so interactive gateways can render controls.
 - **Skills never dangle.** The index and record-it guidance join trusted context only when
   `skill_manage` survives catalog gating for the request (restricted toolsets omit both);
   the memory paragraph's skills closer names no tool, so it holds unconditionally.

@@ -16,6 +16,7 @@ type runtimeResponder struct {
 	replyToID  string
 	sessionKey string
 	authorID   string
+	profile    string
 	stream     *discordResponseStream
 	typingMu   sync.Mutex
 	stopTyping chan struct{}

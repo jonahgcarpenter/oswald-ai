@@ -182,6 +182,7 @@ func (dg *Gateway) handleReceivedMessage(msg MessageCreate, requestID string, re
 	rememberCronChannel(sessionKey, msg.ChannelID)
 
 	responder := newRuntimeResponder(dg, requestID, msg.ChannelID, replyToID, sessionKey, msg.Author.ID)
+	responder.profile = principal.CanonicalUserID
 	// The plain conversation name rides alongside the formatted chat label
 	// for the session origin record: peer name in DMs, channel name in groups.
 	chatDisplayName := msg.Author.Username

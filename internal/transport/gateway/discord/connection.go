@@ -207,6 +207,20 @@ func (dg *Gateway) listenLoop(conn *gorilla.Conn) error {
 					} else {
 						log.Debug("gateway.event.decode_failed", "invalid discord MESSAGE_CREATE event", config.F("event_type", "MESSAGE_CREATE"), config.F("status", "rejected"), config.ErrorField(err))
 					}
+				case "INTERACTION_CREATE":
+					receivedAt := time.Now()
+					requestID := config.NewRequestID()
+					log := dg.log().With(config.F("request_id", requestID))
+					var interaction InteractionCreate
+					if err := json.Unmarshal(p.D, &interaction); err == nil {
+						if interaction.ID == "" || interaction.Token == "" || interaction.ChannelID == "" || interaction.user().ID == "" {
+							log.Debug("gateway.event.decode_failed", "invalid discord INTERACTION_CREATE event", config.F("event_type", "INTERACTION_CREATE"), config.F("reason_code", "missing_required_fields"), config.F("status", "rejected"))
+							continue
+						}
+						go dg.handleReceivedInteraction(interaction, requestID, receivedAt)
+					} else {
+						log.Debug("gateway.event.decode_failed", "invalid discord INTERACTION_CREATE event", config.F("event_type", "INTERACTION_CREATE"), config.F("status", "rejected"), config.ErrorField(err))
+					}
 				}
 			}
 		case 7:

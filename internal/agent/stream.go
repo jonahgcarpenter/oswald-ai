@@ -68,12 +68,32 @@ type ToolStreamPayload struct {
 	WebSearch  *ToolStreamSearchPayload `json:"web.search,omitempty"`
 }
 
+// AskKind identifies a parked user ask carried by a ChunkNotice.
+type AskKind string
+
+const (
+	AskApproval AskKind = "approval"
+	AskClarify  AskKind = "clarify"
+)
+
+// AskNotice carries structured metadata for gateways that render interactive
+// controls on a pinned ask. Text on the StreamChunk remains the fallback.
+type AskNotice struct {
+	Kind        AskKind
+	Question    string
+	Choices     []string
+	MultiSelect bool
+	MinutesLeft int
+	Expired     bool
+}
+
 // StreamChunk is a single typed token event streamed to gateways during Process().
 // Gateways receive thinking tokens, content tokens, and agent status messages via this type.
 type StreamChunk struct {
 	Type        StreamChunkType          `json:"type"`
 	Text        string                   `json:"text,omitempty"`
 	Tool        *ToolStreamPayload       `json:"tool,omitempty"`
+	Ask         *AskNotice               `json:"-"`
 	Attachments []media.OutputAttachment `json:"-"`
 }
 
