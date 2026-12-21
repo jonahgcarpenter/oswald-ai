@@ -64,9 +64,9 @@ func (r *responseWriter) CancelAgentResponse() error {
 // reasoning_content, answer tokens as content, and server-side tool activity
 // as the oswald_tool_calls extension. Caller-owned tool_calls keep the
 // standard OpenAI field and are only sent with the terminal response.
-// ChunkStatus (compaction notices) stays suppressed.
+// ChunkStatus (compaction notices) and ChunkSteer stay suppressed.
 func (r *responseWriter) Stream(chunk agent.StreamChunk) {
-	if !r.stream || r.finished || r.streamErr != nil || chunk.Type == "" {
+	if !r.stream || r.finished || r.streamErr != nil || chunk.Type == "" || chunk.Type == agent.ChunkSteer {
 		return
 	}
 	if !r.sent {

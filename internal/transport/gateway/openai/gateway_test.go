@@ -342,6 +342,15 @@ func TestStreamIgnoresPinnedNotices(t *testing.T) {
 	}
 }
 
+func TestStreamSuppressesSteerBoundary(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := &responseWriter{w: w, ctx: context.Background(), stream: true}
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	if r.sent || w.Body.Len() != 0 {
+		t.Fatalf("steer boundary leaked into SSE: sent=%t body=%q", r.sent, w.Body.String())
+	}
+}
+
 func TestStreamRejectsAttachmentsAfterProgress(t *testing.T) {
 	g := testGateway(t)
 	g.execute = func(req gatewayruntime.Request, _ gatewayruntime.Dependencies, responder gatewayruntime.Responder) gatewayruntime.Outcome {

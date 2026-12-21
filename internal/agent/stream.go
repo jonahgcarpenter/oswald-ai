@@ -22,6 +22,11 @@ const (
 	// ChunkStatus carries status messages injected by the agent (e.g. "[Calling: web_search]").
 	ChunkStatus StreamChunkType = "status"
 
+	// ChunkSteer marks a boundary where the running turn consumed one or more
+	// steered follow-ups. Streaming gateways end the current response
+	// lifecycle and start the continuation below the follow-up.
+	ChunkSteer StreamChunkType = "steer"
+
 	// ChunkNotice carries a persistent standalone message (e.g. a parked
 	// approval ask). Unlike ChunkStatus previews, gateways must never edit
 	// or delete it when the turn moves on.

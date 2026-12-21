@@ -565,7 +565,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			steeredCount += added
 			reqLog.Debug("agent.steer.consumed", "consumed steered follow-ups", config.F("steer_count", added), config.F("steered_total_count", steeredCount))
 			if streamCallback != nil {
-				streamCallback(StreamChunk{Type: ChunkStatus, Text: "Incorporating follow-up..."})
+				streamCallback(StreamChunk{Type: ChunkSteer})
 			}
 		}
 		return added
