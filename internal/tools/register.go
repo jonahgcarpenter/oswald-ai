@@ -86,7 +86,7 @@ func registerHandlers(reg *registry.Registry, cfg *config.Config, fileStore *fil
 			NormalizeArgs: normalizeImageGenerateArgs,
 			History:       governance.HistoryPolicy{Mode: governance.HistoryFull, SearchResult: true},
 		}
-		if err := reg.RegisterHandler(imagegenerate.Name, policy, registry.Handler(imagegenerate.NewHandler(textWorkflow, imageWorkflow, client, cache, log))); err != nil {
+		if err := reg.RegisterHandler(imagegenerate.Name, policy, registry.Handler(imagegenerate.NewHandlerWithWorkspace(textWorkflow, imageWorkflow, client, cache, ws, log))); err != nil {
 			return fmt.Errorf("initialize %s tool: %w", imagegenerate.Name, err)
 		}
 		bootstrapLog.Debug("tool.bootstrap.configured", "configured image generation tool", config.F("tool_name", imagegenerate.Name))
