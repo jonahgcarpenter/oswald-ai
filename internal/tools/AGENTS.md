@@ -58,8 +58,10 @@ which gateways map to and the API intersects with caller `named`/`allowed_tools`
   model envelope with tracking-stripped destinations.
 - `vision_analyze` — question ≤2,000 runes, optional 4-int region, cached-or-URL sources.
 - `video_analyze` — question ≤2,000 runes; source is a managed media path, jailed absolute workspace video, or public HTTPS URL (no data URLs); `frames` 1–8 (default 4, evenly spaced) or `timestamps` 1–8 explicit seconds (wins over frames); N=1 attaches directly, N≥2 arrives as one labeled contact sheet with per-frame cache paths for `vision_analyze` drill-down. Result text lists sampled timestamps plus a motion/audio caveat.
-- `image_generate` — prompt ≤2,000 runes, fixed landscape/square/portrait ratios, HTTPS or
-  cached-cache sources only; previews are request-local, durable history keeps text.
+- `image_generate` — prompt ≤2,000 runes, fixed landscape/square/portrait ratios; source is a
+  public HTTPS URL or any absolute readable image path allowed by the profile workspace file
+  policy (including other profiles' non-protected images); previews are request-local, durable
+  history keeps text.
 - `browser_*` — six local-headless page tools plus six vault tools (`browser/` leaf package):
   `browser_navigate` opens a URL and returns the final URL/title, compact snapshot, bounded
   `text_excerpt`, pending dialogs, and `page_status=bot_challenge` classification when a site
