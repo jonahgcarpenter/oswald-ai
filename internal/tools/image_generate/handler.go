@@ -9,8 +9,11 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	"image/png"
+	"io"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
@@ -19,6 +22,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/imagecache"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
 	_ "golang.org/x/image/webp"
 )
 
@@ -28,15 +32,47 @@ type generator interface {
 
 type sourceCache interface {
 	ImportHTTPS(context.Context, string, string) (string, []byte, string, error)
-	Resolve(context.Context, string, string) ([]byte, string, error)
 }
 
-// NewHandler creates a handler that imports HTTPS images or reads only authenticated user-owned cached images.
+// NewHandler creates a handler that imports HTTPS images.
 func NewHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client *image_generate.Client, cache *imagecache.Cache, log *config.Logger) func(context.Context, map[string]interface{}) (governance.Result, error) {
-	return newHandler(textWorkflow, imageWorkflow, client, cache, log)
+	return newHandler(textWorkflow, imageWorkflow, client, cache, nil, log)
 }
 
-func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client generator, cache sourceCache, log *config.Logger) func(context.Context, map[string]interface{}) (governance.Result, error) {
+// NewHandlerWithWorkspace creates a handler that imports HTTPS images and
+// reads absolute image paths subject to the profile workspace file policy.
+func NewHandlerWithWorkspace(textWorkflow, imageWorkflow *image_generate.Workflow, client *image_generate.Client, cache *imagecache.Cache, ws *workspace.Workspace, log *config.Logger) func(context.Context, map[string]interface{}) (governance.Result, error) {
+	return newHandler(textWorkflow, imageWorkflow, client, cache, ws, log)
+}
+
+func loadWorkspaceSourceImage(source string, ws *workspace.Workspace) ([]byte, error) {
+	abs, _, err := ws.Resolve(source)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(abs, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errSourceURL
+	}
+	if info.Size() > media.MaxImageBytes {
+		return nil, errSourceInvalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, media.MaxImageBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 || len(data) > media.MaxImageBytes {
+		return nil, errSourceInvalid
+	}
+	return data, nil
+}
+
+func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client generator, cache sourceCache, ws *workspace.Workspace, log *config.Logger) func(context.Context, map[string]interface{}) (governance.Result, error) {
 	return func(ctx context.Context, args map[string]interface{}) (governance.Result, error) {
 		principal, ok := requestctx.PrincipalFromContext(ctx)
 		if !ok || !principal.Authenticated() {
@@ -70,9 +106,15 @@ func newHandler(textWorkflow, imageWorkflow *image_generate.Workflow, client gen
 			var err error
 			switch {
 			case strings.HasPrefix(source, "https://"):
+				if cache == nil {
+					return governance.Result{}, errImageURL
+				}
 				_, data, _, err = cache.ImportHTTPS(ctx, principal.CanonicalUserID, source)
 			case filepath.IsAbs(source):
-				data, _, err = cache.Resolve(ctx, principal.CanonicalUserID, source)
+				if ws == nil || ws.Root() == "" {
+					return governance.Result{}, errSourceURL
+				}
+				data, err = loadWorkspaceSourceImage(source, ws)
 			default:
 				return governance.Result{}, errImageURL
 			}

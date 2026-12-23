@@ -8,6 +8,7 @@ import (
 	"image"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -116,10 +117,11 @@ func TestImageGovernanceUsesExplicitCatalogSelector(t *testing.T) {
 				defer server.Close()
 				log := config.NewLogger(config.LevelError)
 				chat := &fakeChatter{}
-				a, _ := newTestAgent(t, chat, nil, nil)
+				a, fixture := newTestAgent(t, chat, nil, nil)
 				cache := a.imageCache
 				reg, err := tools.NewRegistryWithImageCache(&config.Config{
-					ComfyUIURL: server.URL, ComfyUIGenerationTimeout: time.Second,
+					ProfileRoot: filepath.Join(fixture.root, "user-1"),
+					ComfyUIURL:  server.URL, ComfyUIGenerationTimeout: time.Second,
 				}, nil, nil, cache, log)
 				if err != nil {
 					t.Fatal(err)
