@@ -104,8 +104,10 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
 
 Attached/replied images arrive with `[Image attached at: <private cache path>]` annotations in the
 same user message as text and bytes; new turns persist the annotations so follow-ups keep the paths
-without replaying bytes. Only the newest 4 loaded images and 4 generated previews stay attached
-after each tool batch. Retry
+without replaying bytes. Image tool stream events retain only compact safe metadata
+(prompt/question, region, frames/timestamps, aspect ratio, annotate, and a hostname/basename source
+label); image bytes, data URLs, raw local paths, and tool results never enter the payload. Only the
+newest 4 loaded images and 4 generated previews stay attached after each tool batch. Retry
 sequences shrink images (down to 0.75 scale, 1920px edge) across 5 attempts for recognized resource
 failures; Qwen parser failure retries the identical request once.
 

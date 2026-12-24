@@ -138,6 +138,7 @@ type modelOverrideYAML struct {
 
 type platformYAML struct {
 	Enabled          bool                         `yaml:"enabled"`
+	ToolDisplay      *string                      `yaml:"tool_display"`
 	Extra            platformExtraYAML            `yaml:"extra"`
 	ChannelOverrides map[string]modelOverrideYAML `yaml:"channel_overrides"`
 }

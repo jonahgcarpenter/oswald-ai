@@ -3,7 +3,8 @@
 // (gateway listeners). It owns platforms.<name>.enabled plus the extra
 // listener/admission leaves. All mutation goes through the mediated core
 // (staged validation before write, last-known-good, atomic replace).
-// This group is global-only.
+// Listener mutations are global-only; channel-overrides and tool-display are
+// profile-scoped subcommands with the shared --profile / OSWALD_HOME fence.
 package platforms
 
 import (
@@ -62,6 +63,9 @@ func Run(_ context.Context, root string, args []string, stdout, stderr io.Writer
 		case "channel-overrides":
 			fmt.Fprintln(stdout, channelOverridesUsage)
 			return exitOK
+		case "tool-display":
+			fmt.Fprintln(stdout, toolDisplayUsage)
+			return exitOK
 		}
 	}
 	switch args[0] {
@@ -101,6 +105,8 @@ func Run(_ context.Context, root string, args []string, stdout, stderr io.Writer
 		// scope fencing lives inside the subcommand, not the global
 		// default-scope gate above.
 		return channelOverridesCmd(context.Background(), root, args[1:], stdout, stderr)
+	case "tool-display":
+		return toolDisplayCmd(context.Background(), root, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		platformsUsage(stdout)
 		return exitOK
@@ -118,7 +124,7 @@ const (
 )
 
 func platformsUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: oswald platforms <show|enable|disable|set|channel-overrides> [options]")
+	fmt.Fprintln(w, "usage: oswald platforms <show|enable|disable|set|channel-overrides|tool-display> [options]")
 	fmt.Fprintln(w, "  show [name]                platforms section, secrets redacted")
 	fmt.Fprintln(w, "  enable <name>              enable a gateway platform (applies automatically)")
 	fmt.Fprintln(w, "  disable <name>             disable a gateway platform (applies automatically)")
@@ -126,6 +132,8 @@ func platformsUsage(w io.Writer) {
 	fmt.Fprintln(w, "    IDS are comma-separated or repeatable --allow/--ban flags")
 	fmt.Fprintln(w, "  channel-overrides <list|add|edit|remove|unset> [options]")
 	fmt.Fprintln(w, "    per-channel model routes (global baseline plus profile overlays via --profile)")
+	fmt.Fprintln(w, "  tool-display <show|set|unset> [minimal|full] [--profile NAME]")
+	fmt.Fprintln(w, "    Discord tool-progress detail level (profile override or global default)")
 }
 
 func setUsage(w io.Writer) {

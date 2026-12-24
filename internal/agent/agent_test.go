@@ -330,14 +330,22 @@ func TestPersistedMetadataToolCallOmitsArgumentsAndResult(t *testing.T) {
 	}
 }
 
-func TestComfyUIToolStreamPayloadOmitsPromptsAndResults(t *testing.T) {
-	payload := toolStreamPayload(imagegenerate.Name, map[string]interface{}{"prompt": "private prompt", "image_url": "private ID"}, `{"status":"generated"}`, time.Millisecond, false)
+func TestImageToolStreamPayloadKeepsOnlySafeMetadata(t *testing.T) {
+	payload := toolStreamPayload(imagegenerate.Name, map[string]interface{}{
+		"prompt": "synthetic prompt", "aspect_ratio": "landscape", "image_url": "data:image/png;base64,private-bytes",
+	}, `{"status":"generated"}`, time.Millisecond, false)
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if payload.Arguments != nil || payload.ResultText != "" || strings.Contains(string(encoded), "private") || strings.Contains(string(encoded), "generated") {
-		t.Fatalf("ComfyUI stream exposed private data: %s", encoded)
+	if payload.Arguments["prompt"] != "synthetic prompt" || payload.Arguments["aspect_ratio"] != "landscape" || payload.Arguments["source_label"] != nil || payload.ResultText != "" || strings.Contains(string(encoded), "private-bytes") || strings.Contains(string(encoded), "generated") {
+		t.Fatalf("image stream exposed unsafe data: %s", encoded)
+	}
+	vision := toolStreamPayload("vision_analyze", map[string]interface{}{
+		"image_url": "/private/profile/cache/photo.png", "question": "What colour?",
+	}, "private result", time.Millisecond, false)
+	if vision.Arguments["source_label"] != "photo.png" || vision.Arguments["question"] != "What colour?" || vision.ResultText != "" || strings.Contains(fmt.Sprint(vision.Arguments), "/private/profile") {
+		t.Fatalf("vision metadata not reduced to a safe source label: %+v", vision)
 	}
 }
 

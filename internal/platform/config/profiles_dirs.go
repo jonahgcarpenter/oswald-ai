@@ -80,7 +80,7 @@ func privateDirectory(path, source, profile string) error {
 // knownPlatforms bounds configured platform names before any validation.
 var knownPlatforms = map[string]bool{"discord": true, "bluebubbles": true, "api": true}
 
-var platformTopKeys = map[string]bool{"enabled": true, "extra": true, "channel_overrides": true}
+var platformTopKeys = map[string]bool{"enabled": true, "tool_display": true, "extra": true, "channel_overrides": true}
 
 var platformExtraKeys = map[string]bool{
 	"token": true, "allowed_users": true, "banned_users": true,

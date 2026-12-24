@@ -1,10 +1,15 @@
 package agent
 
 import (
+	"net/url"
+	pathpkg "path"
 	"strings"
 	"time"
 
+	toolbrowser "github.com/jonahgcarpenter/oswald-ai/internal/tools/browser"
 	imagegenerate "github.com/jonahgcarpenter/oswald-ai/internal/tools/image_generate"
+	videonalyze "github.com/jonahgcarpenter/oswald-ai/internal/tools/video_analyze"
+	visionanalyze "github.com/jonahgcarpenter/oswald-ai/internal/tools/vision_analyze"
 	websearch "github.com/jonahgcarpenter/oswald-ai/internal/tools/web_search"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 )
@@ -106,7 +111,7 @@ func toolStreamPayload(toolName string, args map[string]interface{}, result stri
 		IsError:    isError,
 	}
 	if toolName == imagegenerate.Name || isImageInputTool(toolName) {
-		payload.Arguments = nil
+		payload.Arguments = imageToolStreamArguments(toolName, args)
 		payload.ResultText = ""
 		return payload
 	}
@@ -139,4 +144,65 @@ func toolStreamPayload(toolName string, args map[string]interface{}, result stri
 	}
 	payload.WebSearch = searchPayload
 	return payload
+}
+
+// imageToolStreamArguments retains only compact, non-binary metadata for
+// stream UIs. Image bytes, raw local paths, data URLs, and tool results never
+// enter the event; sources are reduced to a hostname/path or basename label.
+func imageToolStreamArguments(toolName string, args map[string]interface{}) map[string]interface{} {
+	var keys []string
+	sourceKey := ""
+	switch toolName {
+	case imagegenerate.Name:
+		keys = []string{"prompt", "aspect_ratio"}
+		sourceKey = "image_url"
+	case visionanalyze.Name:
+		keys = []string{"question", "region"}
+		sourceKey = "image_url"
+	case videonalyze.Name:
+		keys = []string{"question", "frames", "timestamps"}
+		sourceKey = "source"
+	case toolbrowser.VisionName:
+		keys = []string{"question", "annotate"}
+	default:
+		return nil
+	}
+	safe := make(map[string]interface{}, len(keys)+1)
+	for _, key := range keys {
+		if value, ok := args[key]; ok {
+			safe[key] = value
+		}
+	}
+	if sourceKey != "" {
+		if source, ok := args[sourceKey].(string); ok {
+			if label := imageSourceLabel(source); label != "" {
+				safe["source_label"] = label
+			}
+		}
+	}
+	if len(safe) == 0 {
+		return nil
+	}
+	return safe
+}
+
+func imageSourceLabel(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.HasPrefix(strings.ToLower(value), "data:") {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err == nil && parsed.Host != "" {
+		label := parsed.Host + strings.TrimRight(parsed.Path, "/")
+		if label == "" {
+			label = parsed.Host
+		}
+		return label
+	}
+	cleaned := strings.TrimRight(value, "/\\")
+	base := pathpkg.Base(cleaned)
+	if base == "." || base == "/" || base == "\\" {
+		return ""
+	}
+	return base
 }

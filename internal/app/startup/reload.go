@@ -17,10 +17,11 @@ import (
 )
 
 // Hot-apply covers the shared log level, gateway admission policy (allow/ban
-// lists, group mention rules), and live model routing: the default model,
+// lists, group mention rules), live model routing: the default model,
 // provider, endpoint, and key plus the selected routing overrides of profiles
-// present both before and after, and the channel-override maps (global
-// baseline plus each profile's own overlay).
+// present both before and after, the channel-override maps (global baseline
+// plus each profile's own overlay), and Discord tool display (global default
+// plus each profile's override).
 // The log level and admission policy swap on the next watcher tick; model
 // routing is rotated into the running router views, summarizers, and delegate
 // configs by the attached applier, while a channel-override-only diff swaps

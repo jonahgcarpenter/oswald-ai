@@ -71,37 +71,47 @@ func (dg *Gateway) runtimeDependencies() gatewayruntime.Dependencies {
 
 // Gateway runs the Discord gateway connection loop.
 type Gateway struct {
-	Token          string
-	BotID          string
-	Broker         *broker.Broker
-	Links          identity.Resolver
-	Runtime        gatewayruntime.Dependencies
-	Log            *config.Logger
-	APIBaseURL     string
-	HTTPClient     *http.Client
-	DocCache       *docache.Cache
-	MediaCache     *docache.Cache
-	replyMu        sync.RWMutex
-	replyIndex     map[string]replyContext
-	labelMu        sync.RWMutex
-	labelNames     map[string]labelNameCacheEntry
-	sessionMu      sync.RWMutex
-	sessionID      string
-	resumeURL      string
-	lastSeq        *int
-	hbAcked        bool
-	outboundMu     sync.Mutex
-	outbound       []*outboundEntry
-	outboundActive *outboundEntry
-	outboundBytes  int
-	outboundClosed bool
-	outboundCancel context.CancelFunc
-	outboundDone   chan struct{}
-	askMu          sync.Mutex
-	askTokens      map[string]discordAskToken
-	activeAsks     map[string]string
+	Token                 string
+	BotID                 string
+	Broker                *broker.Broker
+	Links                 identity.Resolver
+	Runtime               gatewayruntime.Dependencies
+	ToolDisplayForProfile func(string) config.DiscordToolDisplay
+	Log                   *config.Logger
+	APIBaseURL            string
+	HTTPClient            *http.Client
+	DocCache              *docache.Cache
+	MediaCache            *docache.Cache
+	replyMu               sync.RWMutex
+	replyIndex            map[string]replyContext
+	labelMu               sync.RWMutex
+	labelNames            map[string]labelNameCacheEntry
+	sessionMu             sync.RWMutex
+	sessionID             string
+	resumeURL             string
+	lastSeq               *int
+	hbAcked               bool
+	outboundMu            sync.Mutex
+	outbound              []*outboundEntry
+	outboundActive        *outboundEntry
+	outboundBytes         int
+	outboundClosed        bool
+	outboundCancel        context.CancelFunc
+	outboundDone          chan struct{}
+	askMu                 sync.Mutex
+	askTokens             map[string]discordAskToken
+	activeAsks            map[string]string
 	// deliveryContext is set only on a request-local REST client.
 	deliveryContext context.Context
+}
+
+func (dg *Gateway) toolDisplayFor(profile string) config.DiscordToolDisplay {
+	if dg != nil && dg.ToolDisplayForProfile != nil {
+		if mode := dg.ToolDisplayForProfile(profile); mode != "" {
+			return mode
+		}
+	}
+	return config.DefaultDiscordToolDisplay
 }
 
 func (dg *Gateway) log(scoped ...*config.Logger) *config.Logger {

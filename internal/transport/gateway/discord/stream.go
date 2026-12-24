@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +12,6 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
-	websearch "github.com/jonahgcarpenter/oswald-ai/internal/tools/web_search"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 )
 
@@ -36,15 +33,6 @@ type discordStreamEvent struct {
 	errorText string
 	result    chan error
 	abort     bool
-}
-
-type discordToolStatus struct {
-	name      string
-	running   string
-	completed string
-	failed    string
-	done      bool
-	isError   bool
 }
 
 type discordLifecycleMessage struct {
@@ -121,7 +109,7 @@ func (s *discordResponseStream) run() {
 	ticker := time.NewTicker(s.editInterval)
 	defer ticker.Stop()
 
-	state := discordStreamState{stream: s}
+	state := discordStreamState{stream: s, toolDisplay: s.responder.gateway.toolDisplayFor(s.responder.profile)}
 	for {
 		select {
 		case event := <-s.events:
@@ -158,6 +146,7 @@ type discordStreamState struct {
 	messages         []discordLifecycleMessage
 	sealedCount      int
 	tool             *discordToolStatus
+	toolDisplay      config.DiscordToolDisplay
 	replyUsed        bool
 	replyMessageID   string
 	answerStarted    bool
@@ -213,7 +202,7 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 		s.lastPreviewAt = time.Time{}
 		continuationCleanupErr := s.discardContinuationMessages()
 		if chunk.Tool != nil && chunk.Tool.Name != "" {
-			status := discordToolStatusFor(chunk.Tool)
+			status := discordToolStatusFor(chunk.Tool, s.toolDisplay)
 			s.tool = &status
 		}
 		s.showTool()
@@ -225,7 +214,7 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 		if chunk.Tool == nil || chunk.Tool.Name == "" {
 			return
 		}
-		status := discordToolStatusFor(chunk.Tool)
+		status := discordToolStatusFor(chunk.Tool, s.toolDisplay)
 		status.done = true
 		status.isError = chunk.Tool.IsError
 		s.tool = &status
@@ -352,13 +341,7 @@ func (s *discordStreamState) showTool() {
 	if s.answerStarted || s.tool == nil {
 		return
 	}
-	status := s.tool.running
-	if s.tool.done && s.tool.isError {
-		status = s.tool.failed
-	} else if s.tool.done {
-		status = s.tool.completed
-	}
-	s.setProgress(truncateDiscordText(status, discordToolStatusRenderLimit))
+	s.setProgress(s.tool.render())
 }
 
 func (s *discordStreamState) flushPreview() {
@@ -439,143 +422,6 @@ func discordPreviewText(text string) string {
 		preview += "\n```"
 	}
 	return preview + discordStreamCursor
-}
-
-func discordToolStatusFor(tool *agent.ToolStreamPayload) discordToolStatus {
-	name := sanitizeDiscordInline(tool.Name)
-	query := toolStringArgument(tool.Arguments, "query")
-	if tool.WebSearch != nil && tool.WebSearch.Query != "" {
-		query = tool.WebSearch.Query
-	}
-
-	switch tool.Name {
-	case websearch.Name:
-		completed := "Searched the web for " + quoteToolDetail(query)
-		if tool.WebSearch != nil && tool.WebSearch.IsDegraded {
-			completed += " with limited sources"
-		}
-		return actionToolStatus(tool.Name, "Searching the web for "+quoteToolDetail(query), completed, "Web search failed for "+quoteToolDetail(query), tool.DurationMS)
-	default:
-		detail := formatMCPToolArguments(tool.Arguments)
-		return actionToolStatus(tool.Name, "Running `"+name+"`"+detail, "Completed `"+name+"`"+detail, "Failed `"+name+"`"+detail, tool.DurationMS)
-	}
-}
-
-func actionToolStatus(name, running, completed, failed string, durationMS int64) discordToolStatus {
-	return discordToolStatus{
-		name:      name,
-		running:   truncateDiscordText(running+"...", discordToolStatusRenderLimit),
-		completed: truncateDiscordText(appendToolDuration(completed, durationMS)+".", discordToolStatusRenderLimit),
-		failed:    truncateDiscordText(appendToolDuration(failed, durationMS)+".", discordToolStatusRenderLimit),
-	}
-}
-
-func appendToolDuration(status string, durationMS int64) string {
-	if duration := formatDiscordToolDuration(durationMS); duration != "" {
-		return status + " in " + duration
-	}
-	return status
-}
-
-func formatDiscordToolDuration(durationMS int64) string {
-	if durationMS <= 0 {
-		return ""
-	}
-	if durationMS < 1000 {
-		return fmt.Sprintf("%dms", durationMS)
-	}
-	seconds := float64(durationMS) / 1000
-	if seconds < 10 {
-		return fmt.Sprintf("%.1fs", seconds)
-	}
-	return fmt.Sprintf("%.0fs", seconds)
-}
-
-func toolStringArgument(args map[string]interface{}, key string) string {
-	value, _ := args[key].(string)
-	return strings.TrimSpace(value)
-}
-
-func quoteToolDetail(value string) string {
-	value = sanitizeDiscordDisplayText(value, false)
-	if value == "" {
-		value = "the requested information"
-	}
-	return strconv.Quote(truncateDiscordText(value, discordToolArgumentValueLimit))
-}
-
-func formatMCPToolArguments(args map[string]interface{}) string {
-	keys := make([]string, 0, len(args))
-	for key := range args {
-		if !isSensitiveToolArgument(key) {
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, key := range keys {
-		value, ok := formatToolArgumentValue(args[key])
-		if !ok {
-			continue
-		}
-		parts = append(parts, sanitizeDiscordInline(key)+"="+value)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " with " + strings.Join(parts, ", ")
-}
-
-func formatToolArgumentValue(value interface{}) (string, bool) {
-	switch typed := value.(type) {
-	case string:
-		return quoteToolDetail(typed), true
-	case bool:
-		return strconv.FormatBool(typed), true
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64), true
-	case float32:
-		return strconv.FormatFloat(float64(typed), 'f', -1, 32), true
-	case int:
-		return strconv.Itoa(typed), true
-	case int64:
-		return strconv.FormatInt(typed, 10), true
-	case []string:
-		values := make([]string, 0, min(len(typed), 4))
-		for i, item := range typed {
-			if i == 4 {
-				break
-			}
-			values = append(values, quoteToolDetail(item))
-		}
-		return "[" + strings.Join(values, ", ") + "]", true
-	case []interface{}:
-		values := make([]string, 0, min(len(typed), 4))
-		for i, item := range typed {
-			if i == 4 {
-				break
-			}
-			formatted, ok := formatToolArgumentValue(item)
-			if !ok {
-				return "", false
-			}
-			values = append(values, formatted)
-		}
-		return "[" + strings.Join(values, ", ") + "]", true
-	default:
-		return "", false
-	}
-}
-
-func isSensitiveToolArgument(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	normalized = strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(normalized)
-	for _, fragment := range []string{"auth", "bearer", "credential", "password", "passwd", "passphrase", "secret", "token", "cookie", "header", "key", "jwt", "session"} {
-		if strings.Contains(normalized, fragment) {
-			return true
-		}
-	}
-	return false
 }
 
 func sanitizeDiscordInline(value string) string {

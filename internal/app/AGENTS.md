@@ -33,8 +33,10 @@ surface. `profile create` scaffolds one private subtree (`.env`, minimal `config
 copy) and `profile delete` refuses `default` over an explicit `y`/`yes`. `mcp auth` is the only
 interactive OAuth path. `platforms <name> <enable|disable>` flips only the global
 `platforms.<name>.enabled` flag (`discord|bluebubbles|api`, exact match, no aliases) through the
-mediated write path (staged validation, last-known-good, atomic replace); `gateway` owns only
-`gateway.multiplex_profiles + profile_routes`. `config` is read-only (`show|get|validate`).
+mediated write path (staged validation, last-known-good, atomic replace); `platforms tool-display
+<show|set|unset> [minimal|full] [--profile NAME]` edits `platforms.discord.tool_display` through the
+profile scope fence and hot-applies (default `full`); `platforms channel-overrides` owns per-channel
+model routes; `gateway` owns only `gateway.multiplex_profiles + profile_routes`. `config` is read-only (`show|get|validate`).
 Scoped groups mirror the top-level `config.yaml` keys one-to-one: `providers` → `providers.*`,
 `model` → `model.*`, `api` → `api.key`, `gateway` → `gateway.*`, `platforms` → `platforms.*`,
 `tools` → `tools.*`, `runtime` → `runtime.*`, `retention` → `session_retention.*`,

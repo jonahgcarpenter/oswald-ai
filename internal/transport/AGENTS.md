@@ -104,8 +104,17 @@ the final answer with one edit; slow responses show a coarse fence-aware preview
 progress message only after a delay (~4s) and at most every ~3s, with continuation messages created
 only by final delivery. Tool status uses the same placeholder and shows the latest active/completed/
 failed tool, coalesced through the edit ticker; completed and failed statuses append a bounded
-duration when reported (`420ms`, `1.2s`, `12s`), while safe argument summaries are redacted and
-tool result text or raw errors never appear. Rapid sequential tools replace the placeholder status
+duration when reported (`420ms`, `1.2s`, `12s`), while raw result text or errors never appear.
+`platforms.discord.tool_display` selects `minimal` (tool name/status/duration only) or `full` (the
+default, with safe arguments and Markdown detail), globally and per profile; profile values resolve
+from the invoking profile and hot-apply through the live directory. Full uses fenced blocks for
+`terminal`, `execute_code`, `patch`, and a bounded 24-line/1,200-unit `write_file` preview,
+blockquotes for image/video generation prompts and delegate/cron goals, inline-code metadata for
+browser/file/search tools, and full memory content under bold operation labels. `browser_console`
+stays on its original inline format; vault tools and `clarify` stay status-only. Block payloads
+reserve space for status and closing fence, truncate with an explicit marker, and widen the fence
+when the payload contains backticks. Other tools keep compact safe inline summaries. Image stream
+metadata excludes bytes, data URLs, and raw local paths. Rapid sequential tools replace the placeholder status
 rather than emitting separate lifecycle messages. Chunk splitting counts UTF-16 units, prefers line/sentence/space boundaries,
 and keeps fenced code blocks balanced by closing at a chunk boundary and reopening with the original
 fence/language on the next chunk; status and preview truncation keep an open fence balanced within
