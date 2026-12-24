@@ -100,6 +100,9 @@ type StreamChunk struct {
 	Tool        *ToolStreamPayload       `json:"tool,omitempty"`
 	Ask         *AskNotice               `json:"-"`
 	Attachments []media.OutputAttachment `json:"-"`
+	// PlatformMessageID identifies the last steer message consumed into this
+	// turn (ChunkSteer only). Transport-local; never serialized.
+	PlatformMessageID string `json:"-"`
 }
 
 func toolStreamPayload(toolName string, args map[string]interface{}, result string, duration time.Duration, isError bool) *ToolStreamPayload {

@@ -16,8 +16,9 @@ profiles inherit the default `.env` and override per key, and can only add provi
 MCP servers, and `api` — never shared listeners or routes. `platforms.discord` and
 `platforms.bluebubbles` also accept `channel_overrides` mapping a channel or chat id to
 `{provider, model}`; the global map is a baseline that named profiles may overlay with their own
-`platforms.<name>.channel_overrides` entries only plus `platforms.discord.tool_display`
-(profile-scoped listeners, credentials, admission, enable flags, and `platforms.api` stay rejected). Global entries validate against the
+`platforms.<name>.channel_overrides` entries only plus `platforms.discord.tool_display` and
+`platforms.discord.reaction_on_complete` (profile-scoped listeners, credentials, admission, enable
+flags, and `platforms.api` stay rejected). Global entries validate against the
 global providers map, profile overlays against that profile's merged providers, a profile entry
 wins on an id collision without deleting a global one, and the effective map is consulted between
 a conversation's pin and the profile default.

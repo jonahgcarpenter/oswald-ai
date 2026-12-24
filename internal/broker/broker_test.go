@@ -1062,10 +1062,11 @@ func TestTransportCancellationAbortsActiveWork(t *testing.T) {
 }
 
 type steerDrainProcessor struct {
-	hostStarted chan struct{}
-	release     chan struct{}
-	calls       *atomic.Int32
-	drained     *atomic.Int32
+	hostStarted           chan struct{}
+	release               chan struct{}
+	calls                 *atomic.Int32
+	drained               *atomic.Int32
+	lastPlatformMessageID *atomic.Value
 }
 
 func (p *steerDrainProcessor) Process(ctx context.Context, req agent.Request) (*agent.Response, error) {
@@ -1077,7 +1078,11 @@ func (p *steerDrainProcessor) Process(ctx context.Context, req agent.Request) (*
 			return nil, ctx.Err()
 		}
 		if req.Steer != nil {
-			p.drained.Add(int32(len(req.Steer.Drain())))
+			steers := req.Steer.Drain()
+			p.drained.Add(int32(len(steers)))
+			if p.lastPlatformMessageID != nil && len(steers) > 0 {
+				p.lastPlatformMessageID.Store(steers[len(steers)-1].PlatformMessageID)
+			}
 		}
 	}
 	return &agent.Response{Response: "host-ok"}, nil
@@ -1085,9 +1090,10 @@ func (p *steerDrainProcessor) Process(ctx context.Context, req agent.Request) (*
 
 func TestBrokerSteerConsumedFansOutWithoutExtraCall(t *testing.T) {
 	var calls, drained atomic.Int32
+	var lastMessage atomic.Value
 	hostStarted := make(chan struct{})
 	release := make(chan struct{})
-	processor := &steerDrainProcessor{hostStarted: hostStarted, release: release, calls: &calls, drained: &drained}
+	processor := &steerDrainProcessor{hostStarted: hostStarted, release: release, calls: &calls, drained: &drained, lastPlatformMessageID: &lastMessage}
 	b := NewBroker(processor, 2, config.NewLogger(config.LevelError))
 	b.Start()
 	defer b.Shutdown()
@@ -1102,7 +1108,7 @@ func TestBrokerSteerConsumedFansOutWithoutExtraCall(t *testing.T) {
 		t.Fatal("host never started")
 	}
 	steerCh := make(chan Result, 1)
-	if err := b.Submit(&Request{RequestID: "steer-1", Principal: principal, SessionKey: "lane-a", Prompt: "correction", ResponseChan: steerCh}); err != nil {
+	if err := b.Submit(&Request{RequestID: "steer-1", Principal: principal, SessionKey: "lane-a", Prompt: "correction", PlatformMessageID: "discord-message-2", ResponseChan: steerCh}); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
@@ -1127,6 +1133,9 @@ func TestBrokerSteerConsumedFansOutWithoutExtraCall(t *testing.T) {
 	}
 	if got := drained.Load(); got != 1 {
 		t.Fatalf("drained steers = %d, want 1", got)
+	}
+	if got, _ := lastMessage.Load().(string); got != "discord-message-2" {
+		t.Fatalf("steered platform message = %q, want discord-message-2", got)
 	}
 }
 

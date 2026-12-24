@@ -92,7 +92,8 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
   next model call, so every extra iteration carries new input; empty steers are ignored and
   unconsumed steers become the next turn instead of firing an unchanged-prompt call. A consumed
   steer batch emits `ChunkSteer` before that call so streaming gateways can split the response
-  lifecycle; empty or overflow-deferred steers emit nothing.
+  lifecycle; it carries the last accepted steer's transport message ID for completion
+  acknowledgements, while empty or overflow-deferred steers emit nothing.
 - **Notices stay portable.** `ChunkNotice` keeps rendered `Text` as the fallback for every
   transport; optional `Ask` metadata (approval/clarify kind, question, choices, multi-select,
   minutes left, expiry) rides alongside it only so interactive gateways can render controls.

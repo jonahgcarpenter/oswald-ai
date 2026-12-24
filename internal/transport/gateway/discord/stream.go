@@ -28,11 +28,12 @@ const (
 )
 
 type discordStreamEvent struct {
-	chunk     *agent.StreamChunk
-	response  *agent.Response
-	errorText string
-	result    chan error
-	abort     bool
+	chunk       *agent.StreamChunk
+	response    *agent.Response
+	errorText   string
+	acknowledge bool
+	result      chan error
+	abort       bool
 }
 
 type discordLifecycleMessage struct {
@@ -83,6 +84,10 @@ func (s *discordResponseStream) Finish(response *agent.Response) error {
 	return s.terminalEvent(discordStreamEvent{response: response})
 }
 
+func (s *discordResponseStream) FinishAgent(response *agent.Response) error {
+	return s.terminalEvent(discordStreamEvent{response: response, acknowledge: true})
+}
+
 func (s *discordResponseStream) Fail(text string) error {
 	return s.terminalEvent(discordStreamEvent{errorText: text})
 }
@@ -109,7 +114,11 @@ func (s *discordResponseStream) run() {
 	ticker := time.NewTicker(s.editInterval)
 	defer ticker.Stop()
 
-	state := discordStreamState{stream: s, toolDisplay: s.responder.gateway.toolDisplayFor(s.responder.profile)}
+	state := discordStreamState{
+		stream:                  s,
+		toolDisplay:             s.responder.gateway.toolDisplayFor(s.responder.profile),
+		reactionTargetMessageID: s.responder.sourceMessageID,
+	}
 	for {
 		select {
 		case event := <-s.events:
@@ -118,6 +127,7 @@ func (s *discordResponseStream) run() {
 				continue
 			}
 			if event.response != nil {
+				state.acknowledge = event.acknowledge
 				event.result <- s.responder.gateway.deliverFinal(&state, event.response)
 				return
 			}
@@ -136,26 +146,29 @@ func (s *discordResponseStream) run() {
 }
 
 type discordStreamState struct {
-	rest             *Gateway
-	sendNonce        string
-	attachmentNonce  string
-	stream           *discordResponseStream
-	active           strings.Builder
-	progressText     string
-	progressDirty    bool
-	messages         []discordLifecycleMessage
-	sealedCount      int
-	tool             *discordToolStatus
-	toolDisplay      config.DiscordToolDisplay
-	replyUsed        bool
-	replyMessageID   string
-	answerStarted    bool
-	previewStartedAt time.Time
-	lastPreviewAt    time.Time
-	previewDisabled  bool
-	nextPreviewAt    time.Time
-	attachmentCount  int
-	attachmentErr    error
+	rest                    *Gateway
+	sendNonce               string
+	attachmentNonce         string
+	stream                  *discordResponseStream
+	active                  strings.Builder
+	progressText            string
+	progressDirty           bool
+	messages                []discordLifecycleMessage
+	sealedCount             int
+	tool                    *discordToolStatus
+	toolDisplay             config.DiscordToolDisplay
+	replyUsed               bool
+	replyMessageID          string
+	answerStarted           bool
+	previewStartedAt        time.Time
+	lastPreviewAt           time.Time
+	previewDisabled         bool
+	nextPreviewAt           time.Time
+	attachmentCount         int
+	attachmentErr           error
+	acknowledge             bool
+	reactionTargetMessageID string
+	reactionSent            bool
 }
 
 func (s *discordStreamState) consume(chunk agent.StreamChunk) {
@@ -165,6 +178,9 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 		s.pin(chunk.Text, chunk.Ask)
 		return
 	case agent.ChunkSteer:
+		if chunk.PlatformMessageID != "" {
+			s.reactionTargetMessageID = chunk.PlatformMessageID
+		}
 		s.sealBoundary(discordSteerStatus)
 		return
 	case agent.ChunkStatus:
@@ -531,6 +547,10 @@ func (s *discordStreamState) finish(response *agent.Response) (resultErr error) 
 		status = "degraded"
 	}
 	log.Debug("gateway.response.sent", "sent discord response", config.F("request_id", s.stream.responder.requestID), config.F("chunk_count", len(chunks)), config.F("status", status))
+	if attachmentErr == nil && s.acknowledge && !s.reactionSent {
+		s.reactionSent = true
+		s.stream.responder.addCompletionReaction(s.reactionTargetMessageID)
+	}
 	return nil
 }
 
