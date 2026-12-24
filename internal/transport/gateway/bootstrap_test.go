@@ -44,6 +44,20 @@ func TestNewServicesFromConfigEnablesConfiguredGateways(t *testing.T) {
 	}
 }
 
+func TestDiscordToolDisplayResolverUsesProfileEffectiveValue(t *testing.T) {
+	cfg := &config.Config{
+		DiscordToken:       "token",
+		DiscordToolDisplay: config.DiscordToolDisplayMinimal,
+		Profiles: map[string]*config.Config{
+			"alice": {DiscordToolDisplay: config.DiscordToolDisplayFull},
+		},
+	}
+	resolve := discordToolDisplayResolver(cfg, nil)
+	if resolve("default") != config.DiscordToolDisplayMinimal || resolve("alice") != config.DiscordToolDisplayFull || resolve("unknown") != config.DiscordToolDisplayMinimal {
+		t.Fatalf("resolved default=%q alice=%q unknown=%q", resolve("default"), resolve("alice"), resolve("unknown"))
+	}
+}
+
 func TestNewServicesFromConfigValidatesBlueBubblesConfiguration(t *testing.T) {
 	log := config.NewLogger(config.LevelError)
 	links := testProfileDirectory(t, log)

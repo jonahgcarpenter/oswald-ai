@@ -81,6 +81,13 @@ func validatePlatformKeys(name string, node *yaml.Node) error {
 					return configErr("config_key_unknown", path+".extra."+field)
 				}
 			}
+		case "tool_display":
+			if name != "discord" {
+				return configErr("config_key_unknown", path+".tool_display")
+			}
+			if err := validateDiscordToolDisplayNode(path+".tool_display", node.Content[i+1]); err != nil {
+				return err
+			}
 		case "channel_overrides":
 			if err := validateChannelOverrideKeys(path+".channel_overrides", node.Content[i+1]); err != nil {
 				return err
@@ -90,17 +97,28 @@ func validatePlatformKeys(name string, node *yaml.Node) error {
 	return nil
 }
 
+func validateDiscordToolDisplayNode(path string, node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
+		return configErr("config_value_invalid", path)
+	}
+	if _, ok := ParseDiscordToolDisplay(node.Value); !ok {
+		return configErr("config_value_invalid", path)
+	}
+	return nil
+}
+
 // profilePlatformKeys is the complete allow-list for a named profile's
 // platforms subtree: per-channel model routes for the two transport-backed
-// gateways and nothing else. Listener, credential, admission, and enabled
-// configuration stays in the global block, so profile platforms entries are
-// narrowed by rejection rather than silently dropped.
+// gateways plus Discord's tool_display presentation override. Listener,
+// credential, admission, and enabled configuration stays in the global block,
+// so profile platforms entries are narrowed by rejection rather than silently
+// dropped.
 var profilePlatformKeys = map[string]bool{"discord": true, "bluebubbles": true}
 
 // validateProfilePlatforms enforces the profile allow-list and checks the
-// channel-override key shape without resolving values. It runs while the
-// profile document is merged, independently of whether the global platform
-// block is enabled, so a typo never hides behind a disabled listener.
+// channel-override and tool-display shapes without resolving values. It runs
+// while the profile document is merged, independently of whether the global
+// platform block is enabled, so a typo never hides behind a disabled listener.
 
 func validateProfilePlatforms(node *yaml.Node) error {
 	if node.Kind != yaml.MappingNode {
@@ -119,20 +137,29 @@ func validateProfilePlatforms(node *yaml.Node) error {
 		if entry.Kind != yaml.MappingNode {
 			return configErr("config_profile_override_invalid", path)
 		}
-		hasOverrides := false
+		hasSetting := false
 		for j := 0; j+1 < len(entry.Content); j += 2 {
 			key := entry.Content[j].Value
-			if key != "channel_overrides" {
+			switch key {
+			case "channel_overrides":
+				if err := validateChannelOverrideKeys(path+".channel_overrides", entry.Content[j+1]); err != nil {
+					return err
+				}
+			case "tool_display":
+				if platform != "discord" {
+					return configErr("config_profile_override_invalid", path+"."+key)
+				}
+				if err := validateDiscordToolDisplayNode(path+".tool_display", entry.Content[j+1]); err != nil {
+					return configErr("config_profile_override_invalid", path+"."+key)
+				}
+			default:
 				return configErr("config_profile_override_invalid", path+"."+key)
 			}
-			hasOverrides = true
-			if err := validateChannelOverrideKeys(path+".channel_overrides", entry.Content[j+1]); err != nil {
-				return err
-			}
+			hasSetting = true
 		}
-		if !hasOverrides {
-			// An empty platform entry is not one of the two supported
-			// channel-override maps; keep the profile surface exact.
+		if !hasSetting {
+			// An empty platform entry is not one of the supported profile
+			// platform settings; keep the profile surface exact.
 			return configErr("config_profile_override_invalid", path)
 		}
 	}
@@ -618,7 +645,7 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &Config{ProfileRoot: root, ProfileName: "default", Profiles: map[string]*Config{}, LogLevel: LevelInfo, ComfyUIGenerationTimeout: 2 * time.Minute, BrowserCommandTimeout: 30 * time.Second, BrowserPersistProfile: true, BrowserSnapshotThreshold: 15000, BrowserInactivityTimeout: 2 * time.Minute, DiscordGroupRequireMention: true, BlueBubblesGroupRequireMention: true, SessionInactivity: DefaultSessionInactivity, SessionPruneAfter: DefaultSessionPruneAfter}
+	cfg := &Config{ProfileRoot: root, ProfileName: "default", Profiles: map[string]*Config{}, LogLevel: LevelInfo, ComfyUIGenerationTimeout: 2 * time.Minute, BrowserCommandTimeout: 30 * time.Second, BrowserPersistProfile: true, BrowserSnapshotThreshold: 15000, BrowserInactivityTimeout: 2 * time.Minute, DiscordGroupRequireMention: true, DiscordToolDisplay: DefaultDiscordToolDisplay, BlueBubblesGroupRequireMention: true, SessionInactivity: DefaultSessionInactivity, SessionPruneAfter: DefaultSessionPruneAfter}
 	providers := map[string]providerYAML{}
 	selected := ""
 	if err := applyDocument(cfg, doc, providers, &selected); err != nil {
@@ -690,6 +717,13 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 			}
 			if x.RequireMention != nil {
 				cfg.DiscordGroupRequireMention = *x.RequireMention
+			}
+			if settings.ToolDisplay != nil {
+				mode, ok := ParseDiscordToolDisplay(*settings.ToolDisplay)
+				if !ok {
+					return nil, configErr("config_value_invalid", "platforms.discord.tool_display")
+				}
+				cfg.DiscordToolDisplay = mode
 			}
 			if err := applyChannelOverrides(cfg, "discord", "discord", settings.ChannelOverrides, providers); err != nil {
 				return nil, err
@@ -797,6 +831,9 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 		// The profile starts from the global resolved map (struct copy) and
 		// overlays its own routes, validated against its merged providers.
 		if err := applyProfileChannelOverrides(&profile, profileDoc.Platforms, profileProviders); err != nil {
+			return nil, err
+		}
+		if err := applyProfileToolDisplay(&profile, profileDoc.Platforms); err != nil {
 			return nil, err
 		}
 		cfg.Profiles[name] = &profile

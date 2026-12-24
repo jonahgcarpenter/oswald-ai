@@ -4,9 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,12 +12,6 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
-	toolbrowser "github.com/jonahgcarpenter/oswald-ai/internal/tools/browser"
-	execcode "github.com/jonahgcarpenter/oswald-ai/internal/tools/execute_code"
-	toolpatch "github.com/jonahgcarpenter/oswald-ai/internal/tools/patch"
-	toolterminal "github.com/jonahgcarpenter/oswald-ai/internal/tools/terminal"
-	websearch "github.com/jonahgcarpenter/oswald-ai/internal/tools/web_search"
-	writefile "github.com/jonahgcarpenter/oswald-ai/internal/tools/write_file"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 )
 
@@ -42,18 +33,6 @@ type discordStreamEvent struct {
 	errorText string
 	result    chan error
 	abort     bool
-}
-
-type discordToolStatus struct {
-	name          string
-	running       string
-	completed     string
-	failed        string
-	blockPrefix   string
-	blockLanguage string
-	blockContent  string
-	done          bool
-	isError       bool
 }
 
 type discordLifecycleMessage struct {
@@ -130,7 +109,7 @@ func (s *discordResponseStream) run() {
 	ticker := time.NewTicker(s.editInterval)
 	defer ticker.Stop()
 
-	state := discordStreamState{stream: s}
+	state := discordStreamState{stream: s, toolDisplay: s.responder.gateway.toolDisplayFor(s.responder.profile)}
 	for {
 		select {
 		case event := <-s.events:
@@ -167,6 +146,7 @@ type discordStreamState struct {
 	messages         []discordLifecycleMessage
 	sealedCount      int
 	tool             *discordToolStatus
+	toolDisplay      config.DiscordToolDisplay
 	replyUsed        bool
 	replyMessageID   string
 	answerStarted    bool
@@ -222,7 +202,7 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 		s.lastPreviewAt = time.Time{}
 		continuationCleanupErr := s.discardContinuationMessages()
 		if chunk.Tool != nil && chunk.Tool.Name != "" {
-			status := discordToolStatusFor(chunk.Tool)
+			status := discordToolStatusFor(chunk.Tool, s.toolDisplay)
 			s.tool = &status
 		}
 		s.showTool()
@@ -234,7 +214,7 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 		if chunk.Tool == nil || chunk.Tool.Name == "" {
 			return
 		}
-		status := discordToolStatusFor(chunk.Tool)
+		status := discordToolStatusFor(chunk.Tool, s.toolDisplay)
 		status.done = true
 		status.isError = chunk.Tool.IsError
 		s.tool = &status
@@ -442,378 +422,6 @@ func discordPreviewText(text string) string {
 		preview += "\n```"
 	}
 	return preview + discordStreamCursor
-}
-
-func (s discordToolStatus) render() string {
-	status := s.running
-	if s.done && s.isError {
-		status = s.failed
-	} else if s.done {
-		status = s.completed
-	}
-	if s.blockContent == "" {
-		return truncateDiscordText(status, discordToolStatusRenderLimit)
-	}
-	return renderDiscordToolBlock(status, s.blockPrefix, s.blockLanguage, s.blockContent, discordToolStatusRenderLimit)
-}
-
-func discordToolStatusFor(tool *agent.ToolStreamPayload) discordToolStatus {
-	name := sanitizeDiscordInline(tool.Name)
-	query := toolStringArgument(tool.Arguments, "query")
-	if tool.WebSearch != nil && tool.WebSearch.Query != "" {
-		query = tool.WebSearch.Query
-	}
-
-	switch tool.Name {
-	case websearch.Name:
-		completed := "Searched the web for " + quoteToolDetail(query)
-		if tool.WebSearch != nil && tool.WebSearch.IsDegraded {
-			completed += " with limited sources"
-		}
-		return actionToolStatus(tool.Name, "Searching the web for "+quoteToolDetail(query), completed, "Web search failed for "+quoteToolDetail(query), tool.DurationMS)
-	case toolterminal.Name:
-		if command, ok := rawToolStringArgument(tool.Arguments, "command"); ok && strings.TrimSpace(command) != "" {
-			return blockToolStatus(tool, name, "bash", "", command)
-		}
-	case execcode.Name:
-		if code, ok := rawToolStringArgument(tool.Arguments, "code"); ok && strings.TrimSpace(code) != "" {
-			return blockToolStatus(tool, name, "python", "", code)
-		}
-	case toolpatch.Name:
-		if prefix, diff, ok := patchToolDiff(tool.Arguments); ok {
-			return blockToolStatus(tool, name, "diff", prefix, diff)
-		}
-	case toolbrowser.ConsoleName:
-		if expression, ok := rawToolStringArgument(tool.Arguments, "expression"); ok && strings.TrimSpace(expression) != "" {
-			return blockToolStatus(tool, name, "js", "", expression)
-		}
-	case writefile.Name:
-		path, _ := rawToolStringArgument(tool.Arguments, "path")
-		if content, ok := rawToolStringArgument(tool.Arguments, "content"); ok && strings.TrimSpace(content) != "" {
-			return blockToolStatus(tool, name, discordLanguageForPath(path), discordPathPrefix(path), previewWriteContent(content))
-		}
-	}
-	detail := formatMCPToolArguments(tool.Arguments)
-	return actionToolStatus(tool.Name, "Running `"+name+"`"+detail, "Completed `"+name+"`"+detail, "Failed `"+name+"`"+detail, tool.DurationMS)
-}
-
-func blockToolStatus(tool *agent.ToolStreamPayload, name, language, prefix, content string) discordToolStatus {
-	status := actionToolStatus(tool.Name, "Running `"+name+"`", "Completed `"+name+"`", "Failed `"+name+"`", tool.DurationMS)
-	status.blockPrefix = prefix
-	status.blockLanguage = language
-	status.blockContent = content
-	return status
-}
-
-func rawToolStringArgument(args map[string]interface{}, key string) (string, bool) {
-	value, ok := args[key].(string)
-	return value, ok
-}
-
-func patchToolDiff(args map[string]interface{}) (string, string, bool) {
-	oldText, _ := rawToolStringArgument(args, "old_string")
-	newText, _ := rawToolStringArgument(args, "new_string")
-	if oldText == "" && newText == "" {
-		return "", "", false
-	}
-	lines := make([]string, 0, 8)
-	for _, line := range toolDiffLines(oldText) {
-		lines = append(lines, "-"+line)
-	}
-	for _, line := range toolDiffLines(newText) {
-		lines = append(lines, "+"+line)
-	}
-	if len(lines) == 0 {
-		return "", "", false
-	}
-	path, _ := rawToolStringArgument(args, "path")
-	return discordPathPrefix(path), strings.Join(lines, "\n"), true
-}
-
-func toolDiffLines(value string) []string {
-	value = normalizeDiscordCode(value)
-	value = strings.TrimSuffix(value, "\n")
-	if value == "" {
-		return nil
-	}
-	return strings.Split(value, "\n")
-}
-
-func discordPathPrefix(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	return "Path: `" + truncateDiscordText(sanitizeDiscordInline(value), 160) + "`"
-}
-
-func previewWriteContent(value string) string {
-	const (
-		maxLines = 12
-		maxUnits = 600
-	)
-	value = normalizeDiscordCode(value)
-	lines := strings.Split(value, "\n")
-	truncated := false
-	if len(lines) > maxLines {
-		lines = lines[:maxLines]
-		truncated = true
-	}
-	preview := strings.Join(lines, "\n")
-	if discordContentLength(preview) > maxUnits {
-		preview = discordTruncateRunes(preview, maxUnits)
-		truncated = true
-	}
-	if truncated {
-		preview = strings.TrimRight(preview, "\n") + "\n… [truncated]"
-	}
-	return preview
-}
-
-func normalizeDiscordCode(value string) string {
-	value = strings.ReplaceAll(value, "\r\n", "\n")
-	value = strings.ReplaceAll(value, "\r", "\n")
-	return strings.TrimRight(value, "\n")
-}
-
-func sanitizeDiscordCodeBlock(value string) string {
-	value = normalizeDiscordCode(value)
-	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
-			return r
-		}
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, value)
-}
-
-func renderDiscordToolBlock(status, prefix, language, content string, limit int) string {
-	content = sanitizeDiscordCodeBlock(content)
-	if strings.TrimSpace(content) == "" {
-		return truncateDiscordText(status, limit)
-	}
-	header := truncateDiscordText(status, limit)
-	if prefix != "" {
-		remainingPrefix := limit - discordContentLength(header) - 2
-		if remainingPrefix < 40 {
-			return header
-		}
-		prefix = truncateDiscordText(prefix, min(remainingPrefix, 240))
-		header += "\n\n" + prefix
-	}
-	remaining := limit - discordContentLength(header) - 2
-	if remaining < 20 {
-		return header
-	}
-	block := renderDiscordCodeBlock(language, content, remaining)
-	if block == "" {
-		return header
-	}
-	return header + "\n\n" + block
-}
-
-func renderDiscordCodeBlock(language, content string, limit int) string {
-	content = sanitizeDiscordCodeBlock(content)
-	if strings.TrimSpace(content) == "" {
-		return ""
-	}
-	fence := discordCodeFence(content)
-	opening := fence + strings.TrimSpace(sanitizeDiscordInline(language)) + "\n"
-	closing := "\n" + fence
-	overhead := discordContentLength(opening) + discordContentLength(closing)
-	if overhead+1 > limit {
-		return ""
-	}
-	available := limit - overhead
-	if discordContentLength(content) > available {
-		marker := "\n… [truncated]"
-		if available <= discordContentLength(marker)+1 {
-			return ""
-		}
-		content = discordTruncateRunes(content, available-discordContentLength(marker)) + marker
-	}
-	return opening + content + closing
-}
-
-func discordCodeFence(content string) string {
-	longest, run := 0, 0
-	for _, r := range content {
-		if r != '`' {
-			run = 0
-			continue
-		}
-		run++
-		if run > longest {
-			longest = run
-		}
-	}
-	length := 3
-	if longest >= length {
-		length = longest + 1
-	}
-	return strings.Repeat("`", length)
-}
-
-func discordLanguageForPath(value string) string {
-	switch strings.ToLower(path.Ext(strings.TrimSpace(value))) {
-	case ".go":
-		return "go"
-	case ".py":
-		return "python"
-	case ".js", ".mjs", ".cjs":
-		return "javascript"
-	case ".ts", ".tsx":
-		return "typescript"
-	case ".json":
-		return "json"
-	case ".md":
-		return "markdown"
-	case ".yaml", ".yml":
-		return "yaml"
-	case ".toml":
-		return "toml"
-	case ".sh":
-		return "bash"
-	case ".sql":
-		return "sql"
-	case ".html", ".htm":
-		return "html"
-	case ".css":
-		return "css"
-	case ".xml":
-		return "xml"
-	case ".rs":
-		return "rust"
-	case ".java":
-		return "java"
-	case ".c", ".h":
-		return "c"
-	case ".cpp", ".cc", ".hpp":
-		return "cpp"
-	case ".rb":
-		return "ruby"
-	default:
-		return "text"
-	}
-}
-
-func actionToolStatus(name, running, completed, failed string, durationMS int64) discordToolStatus {
-	return discordToolStatus{
-		name:      name,
-		running:   truncateDiscordText(running+"...", discordToolStatusRenderLimit),
-		completed: truncateDiscordText(appendToolDuration(completed, durationMS)+".", discordToolStatusRenderLimit),
-		failed:    truncateDiscordText(appendToolDuration(failed, durationMS)+".", discordToolStatusRenderLimit),
-	}
-}
-
-func appendToolDuration(status string, durationMS int64) string {
-	if duration := formatDiscordToolDuration(durationMS); duration != "" {
-		return status + " in " + duration
-	}
-	return status
-}
-
-func formatDiscordToolDuration(durationMS int64) string {
-	if durationMS <= 0 {
-		return ""
-	}
-	if durationMS < 1000 {
-		return fmt.Sprintf("%dms", durationMS)
-	}
-	seconds := float64(durationMS) / 1000
-	if seconds < 10 {
-		return fmt.Sprintf("%.1fs", seconds)
-	}
-	return fmt.Sprintf("%.0fs", seconds)
-}
-
-func toolStringArgument(args map[string]interface{}, key string) string {
-	value, _ := args[key].(string)
-	return strings.TrimSpace(value)
-}
-
-func quoteToolDetail(value string) string {
-	value = sanitizeDiscordDisplayText(value, false)
-	if value == "" {
-		value = "the requested information"
-	}
-	return strconv.Quote(truncateDiscordText(value, discordToolArgumentValueLimit))
-}
-
-func formatMCPToolArguments(args map[string]interface{}) string {
-	keys := make([]string, 0, len(args))
-	for key := range args {
-		if !isSensitiveToolArgument(key) {
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, key := range keys {
-		value, ok := formatToolArgumentValue(args[key])
-		if !ok {
-			continue
-		}
-		parts = append(parts, sanitizeDiscordInline(key)+"="+value)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " with " + strings.Join(parts, ", ")
-}
-
-func formatToolArgumentValue(value interface{}) (string, bool) {
-	switch typed := value.(type) {
-	case string:
-		return quoteToolDetail(typed), true
-	case bool:
-		return strconv.FormatBool(typed), true
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64), true
-	case float32:
-		return strconv.FormatFloat(float64(typed), 'f', -1, 32), true
-	case int:
-		return strconv.Itoa(typed), true
-	case int64:
-		return strconv.FormatInt(typed, 10), true
-	case []string:
-		values := make([]string, 0, min(len(typed), 4))
-		for i, item := range typed {
-			if i == 4 {
-				break
-			}
-			values = append(values, quoteToolDetail(item))
-		}
-		return "[" + strings.Join(values, ", ") + "]", true
-	case []interface{}:
-		values := make([]string, 0, min(len(typed), 4))
-		for i, item := range typed {
-			if i == 4 {
-				break
-			}
-			formatted, ok := formatToolArgumentValue(item)
-			if !ok {
-				return "", false
-			}
-			values = append(values, formatted)
-		}
-		return "[" + strings.Join(values, ", ") + "]", true
-	default:
-		return "", false
-	}
-}
-
-func isSensitiveToolArgument(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	normalized = strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(normalized)
-	for _, fragment := range []string{"auth", "bearer", "credential", "password", "passwd", "passphrase", "secret", "token", "cookie", "header", "key", "jwt", "session"} {
-		if strings.Contains(normalized, fragment) {
-			return true
-		}
-	}
-	return false
 }
 
 func sanitizeDiscordInline(value string) string {

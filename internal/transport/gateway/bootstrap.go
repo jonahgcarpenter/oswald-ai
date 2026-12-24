@@ -14,6 +14,35 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/docache"
 )
 
+type profileConfigLookup interface {
+	Config(string) (*config.Config, bool)
+}
+
+func discordToolDisplayResolver(cfg *config.Config, links identity.Resolver) func(string) config.DiscordToolDisplay {
+	lookup, _ := links.(profileConfigLookup)
+	return func(profile string) config.DiscordToolDisplay {
+		if profile == "" {
+			profile = "default"
+		}
+		if lookup != nil {
+			if live, ok := lookup.Config(profile); ok && live != nil && live.DiscordToolDisplay != "" {
+				return live.DiscordToolDisplay
+			}
+		}
+		if cfg != nil {
+			if profile != "default" {
+				if live := cfg.Profiles[profile]; live != nil && live.DiscordToolDisplay != "" {
+					return live.DiscordToolDisplay
+				}
+			}
+			if cfg.DiscordToolDisplay != "" {
+				return cfg.DiscordToolDisplay
+			}
+		}
+		return config.DefaultDiscordToolDisplay
+	}
+}
+
 // NewServicesFromConfig creates all enabled gateway services for the current runtime config.
 func NewServicesFromConfig(cfg *config.Config, links identity.Resolver, runtimeDeps gatewayruntime.Dependencies, log *config.Logger) ([]Service, error) {
 	gatewayLog := log.Server("gateway.bootstrap")
@@ -33,10 +62,11 @@ func NewServicesFromConfig(cfg *config.Config, links identity.Resolver, runtimeD
 	discordToken := strings.TrimSpace(cfg.DiscordToken)
 	if discordToken != "" {
 		discordGateway := &discord.Gateway{
-			Token:   discordToken,
-			Links:   links,
-			Runtime: runtimeDeps,
-			Log:     log,
+			Token:                 discordToken,
+			Links:                 links,
+			Runtime:               runtimeDeps,
+			ToolDisplayForProfile: discordToolDisplayResolver(cfg, links),
+			Log:                   log,
 		}
 		if strings.TrimSpace(cfg.ProfileRoot) != "" {
 			discordGateway.DocCache = docache.New(cfg.ProfileRoot)

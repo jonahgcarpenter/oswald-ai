@@ -15,6 +15,7 @@ type Config struct {
 	DiscordPolicy                  AdmissionPolicy
 	BlueBubblesPolicy              AdmissionPolicy
 	DiscordGroupRequireMention     bool
+	DiscordToolDisplay             DiscordToolDisplay
 	BlueBubblesGroupRequireMention bool
 	BlueBubblesListenPort          string
 	BlueBubblesURL                 string

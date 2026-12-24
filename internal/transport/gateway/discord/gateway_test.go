@@ -39,10 +39,14 @@ import (
 
 func TestDiscordWebSearchStatusReportsDegradation(t *testing.T) {
 	status := discordToolStatusFor(&agent.ToolStreamPayload{
-		Name:      "web_search",
-		WebSearch: &agent.ToolStreamSearchPayload{Query: "current pricing", IsDegraded: true},
+		Name: "web_search",
+		WebSearch: &agent.ToolStreamSearchPayload{
+			Query: "current pricing", IsDegraded: true,
+			Results:             make([]agent.ToolStreamSearchResult, 5),
+			UnresponsiveEngines: []string{"example-engine"},
+		},
 	})
-	if status.completed != "Searched the web for \"current pricing\" with limited sources." {
+	if status.completed != "Searched the web for `current pricing` (5 results, 1 unresponsive engine, limited sources)." {
 		t.Fatalf("completed status = %q", status.completed)
 	}
 }
@@ -56,27 +60,27 @@ func TestDiscordToolStatusDurationAndFailureWording(t *testing.T) {
 		{
 			name: "web search degraded duration",
 			tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 420, WebSearch: &agent.ToolStreamSearchPayload{Query: "synthetic query", IsDegraded: true}},
-			want: "Searched the web for \"synthetic query\" with limited sources in 420ms.",
+			want: "Searched the web for `synthetic query` (0 results, limited sources) in 420ms.",
 		},
 		{
 			name: "web search failed seconds",
 			tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 1200, WebSearch: &agent.ToolStreamSearchPayload{Query: "synthetic query"}},
-			want: "Web search failed for \"synthetic query\" in 1.2s.",
+			want: "Web search failed for `synthetic query` in 1.2s.",
 		},
 		{
 			name: "generic completed",
 			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}, DurationMS: 25},
-			want: "Completed `read_file` with path=\"notes.txt\" in 25ms.",
+			want: "Completed `read_file` in 25ms · `notes.txt`.",
 		},
 		{
 			name: "generic failed long duration",
 			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}, DurationMS: 12000},
-			want: "Failed `read_file` with path=\"notes.txt\" in 12s.",
+			want: "Failed `read_file` in 12s · `notes.txt`.",
 		},
 		{
 			name: "zero duration omitted",
 			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}},
-			want: "Completed `read_file` with path=\"notes.txt\".",
+			want: "Completed `read_file` · `notes.txt`.",
 		},
 	}
 	for _, tc := range tests {
@@ -114,19 +118,28 @@ func TestDiscordToolCodeBlockFormats(t *testing.T) {
 			tool: &agent.ToolStreamPayload{Name: "patch", Arguments: map[string]interface{}{
 				"path": "notes/example.txt", "old_string": "old line", "new_string": "new line",
 			}},
-			want: "Running `patch`...\n\nPath: `notes/example.txt`\n\n```diff\n-old line\n+new line\n```",
-		},
-		{
-			name: "browser console",
-			tool: &agent.ToolStreamPayload{Name: "browser_console", Arguments: map[string]interface{}{"expression": "document.title"}},
-			want: "Running `browser_console`...\n\n```js\ndocument.title\n```",
+			want: "Running `patch` · `notes/example.txt`...\n\n```diff\n-old line\n+new line\n```",
 		},
 		{
 			name: "write file preview",
 			tool: &agent.ToolStreamPayload{Name: "write_file", Arguments: map[string]interface{}{
 				"path": "notes/example.md", "content": "# Example\n\nBody",
 			}},
-			want: "Running `write_file`...\n\nPath: `notes/example.md`\n\n```markdown\n# Example\n\nBody\n```",
+			want: "Running `write_file` · `notes/example.md` · 3 lines · 15 bytes...\n\n```markdown\n# Example\n\nBody\n```",
+		},
+		{
+			name: "vision question quote",
+			tool: &agent.ToolStreamPayload{Name: "vision_analyze", Arguments: map[string]interface{}{
+				"question": "What colour is the car?", "source_label": "example.com/photo.jpg",
+			}},
+			want: "Running `vision_analyze` · `example.com/photo.jpg`...\n\n> What colour is the car?",
+		},
+		{
+			name: "image prompt quote",
+			tool: &agent.ToolStreamPayload{Name: "image_generate", Arguments: map[string]interface{}{
+				"prompt": "A watercolor lighthouse at dawn", "aspect_ratio": "landscape", "source_label": "example.com/input.jpg",
+			}},
+			want: "Running `image_generate` · landscape · source `example.com/input.jpg`...\n\n> A watercolor lighthouse at dawn",
 		},
 	}
 	for _, tc := range tests {
@@ -136,7 +149,11 @@ func TestDiscordToolCodeBlockFormats(t *testing.T) {
 				t.Fatalf("render = %q, want %q", got, tc.want)
 			}
 			status.done = true
-			if got := status.render(); !strings.Contains(got, "\n\n```") || !strings.Contains(got, "Completed `") {
+			got := status.render()
+			if !strings.Contains(got, "\n\n```") && !strings.Contains(got, "\n\n> ") {
+				t.Fatalf("completed render lost body: %q", got)
+			}
+			if !strings.Contains(got, "Completed `") {
 				t.Fatalf("completed render = %q", got)
 			}
 		})
@@ -161,14 +178,81 @@ func TestDiscordToolCodeBlockLimitsAndFences(t *testing.T) {
 	}
 	preview := discordToolStatusFor(&agent.ToolStreamPayload{
 		Name:      "write_file",
-		Arguments: map[string]interface{}{"path": "notes/example.go", "content": strings.Repeat("line\n", 20)},
+		Arguments: map[string]interface{}{"path": "notes/example.go", "content": strings.Repeat("line\n", 30)},
 	}).render()
-	if !strings.Contains(preview, "\n```go\n") || !strings.Contains(preview, "… [truncated]") || strings.Count(preview, "\nline") > 12 {
+	if !strings.Contains(preview, "\n```go\n") || !strings.Contains(preview, "… [truncated]") || strings.Count(preview, "\nline") > 24 {
 		t.Fatalf("write_file preview not bounded: %q", preview)
 	}
 	inline := discordToolStatusFor(&agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}}).render()
-	if strings.Contains(inline, "```") || inline != "Running `read_file` with path=\"notes.txt\"..." {
+	if strings.Contains(inline, "```") || inline != "Running `read_file` · `notes.txt`..." {
 		t.Fatalf("non-block tool changed format: %q", inline)
+	}
+	console := discordToolStatusFor(&agent.ToolStreamPayload{Name: "browser_console", Arguments: map[string]interface{}{"expression": "document.title"}}).render()
+	if console != "Running `browser_console` with expression=\"document.title\"..." {
+		t.Fatalf("browser_console lost inline format: %q", console)
+	}
+}
+
+func TestDiscordToolDisplayModesAndMarkdown(t *testing.T) {
+	terminal := &agent.ToolStreamPayload{Name: "terminal", Arguments: map[string]interface{}{"command": "git status --short"}}
+	minimal := discordToolStatusFor(terminal, config.DiscordToolDisplayMinimal).render()
+	if minimal != "Running `terminal`..." {
+		t.Fatalf("minimal terminal = %q", minimal)
+	}
+	minimalSearch := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name: "web_search", DurationMS: 420, WebSearch: &agent.ToolStreamSearchPayload{Query: "synthetic", IsDegraded: true},
+	}, config.DiscordToolDisplayMinimal)
+	if minimalSearch.completed != "Completed `web_search` with limited sources in 420ms." {
+		t.Fatalf("minimal web search = %q", minimalSearch.completed)
+	}
+	full := discordToolStatusFor(terminal, config.DiscordToolDisplayFull).render()
+	if full != "Running `terminal`...\n\n```bash\ngit status --short\n```" {
+		t.Fatalf("full terminal = %q", full)
+	}
+	longContent := strings.Repeat("A full memory sentence. ", 12)
+	status := discordToolStatusFor(&agent.ToolStreamPayload{Name: "memory", Arguments: map[string]interface{}{
+		"action": "add", "target": "user", "content": longContent,
+	}})
+	rendered := status.render()
+	if !strings.Contains(rendered, "Running `memory` · target `user`...") || !strings.Contains(rendered, "**Add**\n"+strings.TrimSpace(longContent)) {
+		t.Fatalf("memory content not shown in full: %q", rendered)
+	}
+	vault := discordToolStatusFor(&agent.ToolStreamPayload{Name: "browser_vault_save_login", Arguments: map[string]interface{}{"identifier": "alice@example.com"}})
+	if vault.render() != "Running `browser_vault_save_login`..." {
+		t.Fatalf("vault exposed arguments: %q", vault.render())
+	}
+	nested := discordToolStatusFor(&agent.ToolStreamPayload{Name: "mcp__example__create", Arguments: map[string]interface{}{
+		"owner": "acme", "title": "Crash on login", "options": map[string]interface{}{"assignee": "alice"},
+	}}).render()
+	if nested != "Running `mcp__example__create` · options.assignee `alice` · owner `acme` · title \"Crash on login\"..." {
+		t.Fatalf("nested MCP metadata = %q", nested)
+	}
+}
+
+func TestDiscordStreamHonorsMinimalProfileDisplay(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{
+		Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError),
+		replyIndex: make(map[string]replyContext),
+		ToolDisplayForProfile: func(profile string) config.DiscordToolDisplay {
+			if profile == "alice" {
+				return config.DiscordToolDisplayMinimal
+			}
+			return config.DiscordToolDisplayFull
+		},
+	}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.profile = "alice"
+	r.stream.editInterval = 5 * time.Millisecond
+	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "processing"})
+	waitForDiscordMessages(t, rest, 1)
+	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "terminal", Arguments: map[string]interface{}{"command": "git status --short"}}})
+	waitForDiscordEdit(t, rest, "sent-1", "Running `terminal`...")
+	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "terminal", Arguments: map[string]interface{}{"command": "git status --short"}, DurationMS: 25}})
+	waitForDiscordEdit(t, rest, "sent-1", "Completed `terminal` in 25ms.")
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "Done."}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -253,9 +337,9 @@ func TestDiscordStreamShowsCompactToolProgress(t *testing.T) {
 
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "private reasoning"})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search", Arguments: map[string]interface{}{"query": "secret query", "authorization": "Bearer private-token"}}})
-	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"secret query\"...")
+	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for `secret query`...")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", Arguments: map[string]interface{}{"query": "secret query"}, ResultText: "private result", DurationMS: 420}})
-	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for \"secret query\" in 420ms.")
+	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for `secret query` in 420ms.")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "post tool reasoning"})
 	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "The final streamed response is now arriving."})
@@ -638,7 +722,7 @@ func TestDiscordToolCallResetsDelayedPreview(t *testing.T) {
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "partial answer"})
 	waitForDiscordEdit(t, rest, "sent-1", "partial answer"+discordStreamCursor)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
-	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"the requested information\"...")
+	waitForDiscordEdit(t, rest, "sent-1", "Searching the web...")
 
 	const finalText = "Final answer after the tool call."
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
@@ -841,9 +925,9 @@ func TestDiscordToolStatusReplacesPlaceholderThroughPhases(t *testing.T) {
 
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "First thinking paragraph."})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
-	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"the requested information\"...")
+	waitForDiscordEdit(t, rest, "sent-1", "Searching the web...")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 25}})
-	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for \"the requested information\" in 25ms.")
+	waitForDiscordEdit(t, rest, "sent-1", "Searched the web in 25ms.")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "Second thinking paragraph."})
 	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "Authoritative content"})
@@ -1406,10 +1490,10 @@ func TestDiscordMCPToolStatusFormatsSafePrimitiveArguments(t *testing.T) {
 			"nested":        map[string]interface{}{"hidden": true},
 		},
 	})
-	if status.running != "Running `github.list_issues` with owner=\"acme\", repo=\"api\", state=\"open\"..." {
+	if status.running != "Running `github.list_issues` · nested.hidden true · owner `acme` · repo `api` · state `open`..." {
 		t.Fatalf("unexpected MCP status %q", status.running)
 	}
-	if strings.Contains(status.running, "private-") || strings.Contains(status.running, "nested") || strings.Contains(status.completed, " ms") {
+	if strings.Contains(status.running, "private-") || strings.Contains(status.completed, " ms") {
 		t.Fatalf("unsafe MCP status: %+v", status)
 	}
 }

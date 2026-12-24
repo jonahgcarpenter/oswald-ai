@@ -119,8 +119,8 @@ commands:
                          manage profile MCP servers
   gateway show|set-multiplex|routes
                          manage profile routing
-  platforms show|enable|disable|set
-                         manage gateway platforms
+  platforms show|enable|disable|set|channel-overrides|tool-display
+                         manage gateway platforms and Discord tool display
   runtime show|set         read and safely modify runtime configuration
   retention show|set|unset manage session inactivity and prune retention
   providers list|show|add|edit|unset|remove
