@@ -43,6 +43,29 @@ func discordToolDisplayResolver(cfg *config.Config, links identity.Resolver) fun
 	}
 }
 
+func discordReactionOnCompleteResolver(cfg *config.Config, links identity.Resolver) func(string) bool {
+	lookup, _ := links.(profileConfigLookup)
+	return func(profile string) bool {
+		if profile == "" {
+			profile = "default"
+		}
+		if lookup != nil {
+			if live, ok := lookup.Config(profile); ok && live != nil {
+				return live.DiscordReactionOnComplete
+			}
+		}
+		if cfg != nil {
+			if profile != "default" {
+				if live := cfg.Profiles[profile]; live != nil {
+					return live.DiscordReactionOnComplete
+				}
+			}
+			return cfg.DiscordReactionOnComplete
+		}
+		return false
+	}
+}
+
 // NewServicesFromConfig creates all enabled gateway services for the current runtime config.
 func NewServicesFromConfig(cfg *config.Config, links identity.Resolver, runtimeDeps gatewayruntime.Dependencies, log *config.Logger) ([]Service, error) {
 	gatewayLog := log.Server("gateway.bootstrap")
@@ -62,11 +85,12 @@ func NewServicesFromConfig(cfg *config.Config, links identity.Resolver, runtimeD
 	discordToken := strings.TrimSpace(cfg.DiscordToken)
 	if discordToken != "" {
 		discordGateway := &discord.Gateway{
-			Token:                 discordToken,
-			Links:                 links,
-			Runtime:               runtimeDeps,
-			ToolDisplayForProfile: discordToolDisplayResolver(cfg, links),
-			Log:                   log,
+			Token:                        discordToken,
+			Links:                        links,
+			Runtime:                      runtimeDeps,
+			ToolDisplayForProfile:        discordToolDisplayResolver(cfg, links),
+			ReactionOnCompleteForProfile: discordReactionOnCompleteResolver(cfg, links),
+			Log:                          log,
 		}
 		if strings.TrimSpace(cfg.ProfileRoot) != "" {
 			discordGateway.DocCache = docache.New(cfg.ProfileRoot)

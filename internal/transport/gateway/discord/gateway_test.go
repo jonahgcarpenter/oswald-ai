@@ -268,6 +268,120 @@ func TestDiscordToolCodeBlockFailureStatus(t *testing.T) {
 	}
 }
 
+func TestDiscordCompletionReactionDefaultsOffAndTargetsSourceMessage(t *testing.T) {
+	newResponder := func(t *testing.T, rest *fakeDiscordREST, enabled bool, sourceMessageID string) *runtimeResponder {
+		t.Helper()
+		dg := &Gateway{
+			Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError),
+			replyIndex: map[string]replyContext{},
+			ReactionOnCompleteForProfile: func(profile string) bool {
+				return enabled && profile == "alice"
+			},
+		}
+		r := newRuntimeResponder(dg, "req-react", "channel-1", "", "discord:dm:123", "123")
+		r.profile = "alice"
+		r.sourceMessageID = sourceMessageID
+		return r
+	}
+
+	t.Run("disabled", func(t *testing.T) {
+		rest := newFakeDiscordREST(t)
+		defer rest.server.Close()
+		r := newResponder(t, rest, false, "user-message-1")
+		if err := r.SendAgentResponse(&agent.Response{Response: "Done."}); err != nil {
+			t.Fatal(err)
+		}
+		if got := rest.reactionPaths(); len(got) != 0 {
+			t.Fatalf("disabled reaction sent: %v", got)
+		}
+	})
+	t.Run("enabled", func(t *testing.T) {
+		rest := newFakeDiscordREST(t)
+		defer rest.server.Close()
+		r := newResponder(t, rest, true, "user-message-1")
+		r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "working"})
+		if err := r.SendAgentResponse(&agent.Response{Response: "Done."}); err != nil {
+			t.Fatal(err)
+		}
+		want := "/channels/channel-1/messages/user-message-1/reactions/%E2%9C%85/@me"
+		if got := rest.reactionPaths(); len(got) != 1 || got[0] != want {
+			t.Fatalf("reactions = %v, want %q", got, want)
+		}
+	})
+	t.Run("last steer target", func(t *testing.T) {
+		rest := newFakeDiscordREST(t)
+		defer rest.server.Close()
+		r := newResponder(t, rest, true, "user-message-1")
+		r.Stream(agent.StreamChunk{Type: agent.ChunkSteer, PlatformMessageID: "steer-message-2"})
+		if err := r.SendAgentResponse(&agent.Response{Response: "Revised."}); err != nil {
+			t.Fatal(err)
+		}
+		want := "/channels/channel-1/messages/steer-message-2/reactions/%E2%9C%85/@me"
+		if got := rest.reactionPaths(); len(got) != 1 || got[0] != want {
+			t.Fatalf("reactions = %v, want %q", got, want)
+		}
+	})
+	t.Run("no reaction on failure or command", func(t *testing.T) {
+		rest := newFakeDiscordREST(t)
+		defer rest.server.Close()
+		errorResponder := newResponder(t, rest, true, "user-message-1")
+		if err := errorResponder.SendAgentError("Failed."); err != nil {
+			t.Fatal(err)
+		}
+		cancelResponder := newResponder(t, rest, true, "user-message-2")
+		if err := cancelResponder.CancelAgentResponse(); err != nil {
+			t.Fatal(err)
+		}
+		commandResponder := newResponder(t, rest, true, "user-message-3")
+		if err := commandResponder.SendCommandResponse(commands.Result{Text: "Command done."}); err != nil {
+			t.Fatal(err)
+		}
+		agentErrorResponder := newResponder(t, rest, true, "user-message-4")
+		if err := agentErrorResponder.SendAgentResponse(&agent.Response{Response: "Failed.", Error: "safe error"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := rest.reactionPaths(); len(got) != 0 {
+			t.Fatalf("unexpected reactions: %v", got)
+		}
+	})
+}
+
+func TestDiscordCompletionReactionFailureDoesNotFailDelivery(t *testing.T) {
+	var messages, reactions int
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/reactions/"):
+			reactions++
+			w.WriteHeader(http.StatusForbidden)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/messages"):
+			messages++
+			_, _ = w.Write([]byte(`{"id":"sent-1"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	dg := &Gateway{
+		Token: "token", APIBaseURL: server.URL, Log: config.NewLogger(config.LevelError),
+		replyIndex:                   map[string]replyContext{},
+		ReactionOnCompleteForProfile: func(string) bool { return true },
+	}
+	r := newRuntimeResponder(dg, "req-react-fail", "channel-1", "", "discord:dm:123", "123")
+	r.profile = "alice"
+	r.sourceMessageID = "user-message-1"
+	if err := r.SendAgentResponse(&agent.Response{Response: "Delivered."}); err != nil {
+		t.Fatalf("reaction failure broke delivery: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if messages != 1 || reactions != 1 {
+		t.Fatalf("messages=%d reactions=%d, want 1 and 1", messages, reactions)
+	}
+}
+
 func TestDiscordHandleDirectMessageSendsReply(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	dg, b, chat := newDiscordTestGateway(t, rest.server.URL)
@@ -1731,13 +1845,14 @@ func primaryDiscordRequests(requests []llm.ChatRequest) []llm.ChatRequest {
 }
 
 type fakeDiscordREST struct {
-	server  *httptest.Server
-	mu      sync.Mutex
-	sent    []map[string]interface{}
-	edited  []map[string]interface{}
-	editIDs []string
-	deleted []string
-	nextID  int
+	server    *httptest.Server
+	mu        sync.Mutex
+	sent      []map[string]interface{}
+	edited    []map[string]interface{}
+	editIDs   []string
+	deleted   []string
+	reactions []string
+	nextID    int
 }
 
 func newFakeDiscordREST(t *testing.T) *fakeDiscordREST {
@@ -1773,6 +1888,13 @@ func newFakeDiscordREST(t *testing.T) *fakeDiscordREST {
 			rest.editIDs = append(rest.editIDs, id)
 			rest.mu.Unlock()
 			_, _ = fmt.Fprintf(w, `{"id":%q}`, id)
+			return
+		}
+		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/reactions/") {
+			rest.mu.Lock()
+			rest.reactions = append(rest.reactions, r.URL.EscapedPath())
+			rest.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/messages/") {
@@ -1814,6 +1936,12 @@ func (r *fakeDiscordREST) deletedMessageIDs() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.deleted...)
+}
+
+func (r *fakeDiscordREST) reactionPaths() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.reactions...)
 }
 
 func waitForDiscordMessages(t *testing.T, rest *fakeDiscordREST, count int) {

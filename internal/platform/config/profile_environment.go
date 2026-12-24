@@ -304,7 +304,7 @@ func resolveDocument(node *yaml.Node, env profileEnvironment) (documentYAML, err
 					}
 					n.Tag = "!!int"
 					n.Style = 0
-				case "enabled", "require_mention":
+				case "enabled", "require_mention", "reaction_on_complete":
 					if value != "true" && value != "false" {
 						return configErr("config_value_invalid", path)
 					}

@@ -58,6 +58,20 @@ func TestDiscordToolDisplayResolverUsesProfileEffectiveValue(t *testing.T) {
 	}
 }
 
+func TestDiscordReactionOnCompleteResolverUsesProfileEffectiveValue(t *testing.T) {
+	cfg := &config.Config{
+		DiscordToken:              "token",
+		DiscordReactionOnComplete: false,
+		Profiles: map[string]*config.Config{
+			"alice": {DiscordReactionOnComplete: true},
+		},
+	}
+	resolve := discordReactionOnCompleteResolver(cfg, nil)
+	if resolve("default") || !resolve("alice") || resolve("unknown") {
+		t.Fatalf("resolved default=%t alice=%t unknown=%t", resolve("default"), resolve("alice"), resolve("unknown"))
+	}
+}
+
 func TestNewServicesFromConfigValidatesBlueBubblesConfiguration(t *testing.T) {
 	log := config.NewLogger(config.LevelError)
 	links := testProfileDirectory(t, log)

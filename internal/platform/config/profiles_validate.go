@@ -88,6 +88,13 @@ func validatePlatformKeys(name string, node *yaml.Node) error {
 			if err := validateDiscordToolDisplayNode(path+".tool_display", node.Content[i+1]); err != nil {
 				return err
 			}
+		case "reaction_on_complete":
+			if name != "discord" {
+				return configErr("config_key_unknown", path+".reaction_on_complete")
+			}
+			if node.Content[i+1].Kind != yaml.ScalarNode {
+				return configErr("config_value_invalid", path+".reaction_on_complete")
+			}
 		case "channel_overrides":
 			if err := validateChannelOverrideKeys(path+".channel_overrides", node.Content[i+1]); err != nil {
 				return err
@@ -109,7 +116,8 @@ func validateDiscordToolDisplayNode(path string, node *yaml.Node) error {
 
 // profilePlatformKeys is the complete allow-list for a named profile's
 // platforms subtree: per-channel model routes for the two transport-backed
-// gateways plus Discord's tool_display presentation override. Listener,
+// gateways plus Discord's tool_display and reaction_on_complete presentation
+// overrides. Listener,
 // credential, admission, and enabled configuration stays in the global block,
 // so profile platforms entries are narrowed by rejection rather than silently
 // dropped.
@@ -150,6 +158,10 @@ func validateProfilePlatforms(node *yaml.Node) error {
 					return configErr("config_profile_override_invalid", path+"."+key)
 				}
 				if err := validateDiscordToolDisplayNode(path+".tool_display", entry.Content[j+1]); err != nil {
+					return configErr("config_profile_override_invalid", path+"."+key)
+				}
+			case "reaction_on_complete":
+				if platform != "discord" || entry.Content[j+1].Kind != yaml.ScalarNode {
 					return configErr("config_profile_override_invalid", path+"."+key)
 				}
 			default:
@@ -725,6 +737,9 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 				}
 				cfg.DiscordToolDisplay = mode
 			}
+			if settings.ReactionOnComplete != nil {
+				cfg.DiscordReactionOnComplete = *settings.ReactionOnComplete
+			}
 			if err := applyChannelOverrides(cfg, "discord", "discord", settings.ChannelOverrides, providers); err != nil {
 				return nil, err
 			}
@@ -836,6 +851,7 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 		if err := applyProfileToolDisplay(&profile, profileDoc.Platforms); err != nil {
 			return nil, err
 		}
+		applyProfileReactionOnComplete(&profile, profileDoc.Platforms)
 		cfg.Profiles[name] = &profile
 	}
 	return cfg, nil

@@ -79,6 +79,23 @@ func TestSteerForcesSecondCallWhenModelDone(t *testing.T) {
 	}
 }
 
+func TestSteerChunkCarriesLastConsumedMessageID(t *testing.T) {
+	inbox := NewSteerInbox()
+	inbox.AddWithSource("first correction", "steer-1", "message-1", nil)
+	inbox.AddWithSource("last correction", "steer-2", "message-2", nil)
+	chat := &fakeChatter{responses: []*llm.ChatResponse{{Message: llm.ChatMessage{Role: "assistant", Content: "done"}}}}
+	a, _ := newTestAgent(t, chat, nil, nil)
+	var got string
+	_, err := a.Process(context.Background(), Request{RequestID: "host", Principal: steerTestPrincipal(), SessionKey: "session", Prompt: "start", Steer: inbox, StreamFunc: func(chunk StreamChunk) {
+		if chunk.Type == ChunkSteer {
+			got = chunk.PlatformMessageID
+		}
+	}})
+	if err != nil || got != "message-2" {
+		t.Fatalf("steer message ID = %q err=%v", got, err)
+	}
+}
+
 func TestSteerEmptyDoesNotCreateDeadCall(t *testing.T) {
 	inbox := NewSteerInbox()
 	inbox.Add("   ", "steer-empty", nil)

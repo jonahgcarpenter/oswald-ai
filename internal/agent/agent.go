@@ -542,6 +542,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			return 0
 		}
 		added := 0
+		lastPlatformMessageID := ""
 		for _, st := range steers {
 			text := strings.TrimSpace(st.Text)
 			steerCtxImages := a.cacheSteerImages(ctx, senderID, reqLog, st.Images)
@@ -559,13 +560,16 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 			} else if memContent != "" {
 				userMemoryContent = userMemoryContent + "\n\n" + memContent
 			}
+			if st.PlatformMessageID != "" {
+				lastPlatformMessageID = st.PlatformMessageID
+			}
 			added++
 		}
 		if added > 0 {
 			steeredCount += added
 			reqLog.Debug("agent.steer.consumed", "consumed steered follow-ups", config.F("steer_count", added), config.F("steered_total_count", steeredCount))
 			if streamCallback != nil {
-				streamCallback(StreamChunk{Type: ChunkSteer})
+				streamCallback(StreamChunk{Type: ChunkSteer, PlatformMessageID: lastPlatformMessageID})
 			}
 		}
 		return added

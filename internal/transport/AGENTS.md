@@ -111,7 +111,12 @@ from the invoking profile and hot-apply through the live directory. Full uses fe
 `terminal`, `execute_code`, `patch`, and a bounded 24-line/1,200-unit `write_file` preview,
 blockquotes for image/video generation prompts and delegate/cron goals, inline-code metadata for
 browser/file/search tools, and full memory content under bold operation labels. `browser_console`
-stays on its original inline format; vault tools and `clarify` stay status-only. Block payloads
+stays on its original inline format; vault tools and `clarify` stay status-only. With
+`platforms.discord.reaction_on_complete` enabled (default false), a successful final agent
+response adds a best-effort `✅` reaction to the triggering user message; when steered follow-ups
+are consumed into the turn, the single reaction targets the last consumed steer message. Failed,
+canceled, error, command, slash, and fallback responses are not reacted to; reaction failures
+never fail the answer. Block payloads
 reserve space for status and closing fence, truncate with an explicit marker, and widen the fence
 when the payload contains backticks. Other tools keep compact safe inline summaries. Image stream
 metadata excludes bytes, data URLs, and raw local paths. Rapid sequential tools replace the placeholder status
