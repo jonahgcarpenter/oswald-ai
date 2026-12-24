@@ -138,7 +138,7 @@ typing DELETEs for in-flight chats; nothing clears typing at startup.
 ## Discord slash commands
 
 On READY, Discord registers native application commands with `PUT /applications/{bot_id}/commands`:
-`/help [command]`, `/new`, `/stop`, `/approve`, `/deny`, `/compact`, `/queue <prompt>`, and
+`/help [command]`, `/new`, `/stop`, `/approve`, `/deny`, `/compact`, `/export`, `/queue <prompt>`, and
 `/model [selection] [global]`. Slash interactions reuse the gateway websocket
 `INTERACTION_CREATE` path (no HTTP interactions endpoint): the gateway defers with an ephemeral
 response within the ack window, maps typed options to the same `/command` raw text, and executes
