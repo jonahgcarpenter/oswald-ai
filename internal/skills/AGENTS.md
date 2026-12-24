@@ -16,13 +16,21 @@ verbatim), `scan.go` walks it (dot-dirs skipped, directory symlinks unfollowed, 
 bodies, `store.go` binds roots and owns create/update. `hub.go` owns the install
 surface: URL parsing (git shorthand/URLs, local paths), quarantine staging with
 manifest validation, atomic publish, and the per-skill
-`skills/<name>/.install-metadata.json` provenance sidecar. The model-facing tool
-adapter lives in `internal/tools/skill_manage/`; this package never imports it.
-`library/skills/<name>/` is a static holding area for Oswald-native skill
-sources (one installable bundle per directory; foreign skills arrive via the
-`library/skills/skill-convert` skill, never by hand-copying). Nothing
-auto-installs or seeds; the operator tells the agent to run
-`oswald skills install library/skills/<name>` explicitly.
+`.install-metadata.json` provenance sidecar (source, URL, ref, revision,
+subdir, optional group, pinned, installed_at). Optional `--group` places a
+skill under `skills/<group>/<name>/`. `oswald skills update [name] [--group G]
+[--ref SHA]` refreshes managed git installs by comparing the recorded commit
+SHA with `git ls-remote <url> HEAD` before cloning; no target updates every
+managed git skill in the profile, group updates one category, and local,
+unmanaged, and pinned installs are skipped with per-item reporting. Single
+selection accepts `name` or `group/name`; pinned installs need explicit
+`--ref`; `remove` accepts the same selectors and `--full` also removes backups.
+The model-facing skill tool lives in `internal/tools/skill_manage/`; this
+package never imports it. `library/skills/<name>/` is a static holding area for
+Oswald-native skill sources (one installable bundle per directory; foreign
+skills arrive via the `library/skills/skill-convert` skill, never by
+hand-copying). Nothing auto-installs or seeds; the operator tells the agent to
+run `oswald skills install <absolute-path>/library/skills/<name>` explicitly.
 
 ## Catalog contract
 
@@ -63,4 +71,5 @@ Synthetic temp dirs only, never live profiles. Cover frontmatter fallbacks (dir-
 name, first-body-line description) and foreign-key tolerance, scan skips, precedence/relpath/platform/category
 resolution, index bounds and coaching presence, view matching/ambiguity/confinement,
 create/update validation, file-scoped create/update/remove (bounds, plugin-root
-refusal, `SKILL.md`-remove refusal) — not rendered-prompt snapshots.
+refusal, `SKILL.md`-remove refusal), grouped installs and selectors, and
+git-only update preflight/all/group/skip reporting — not rendered-prompt snapshots.

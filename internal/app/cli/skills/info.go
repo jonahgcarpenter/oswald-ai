@@ -30,6 +30,9 @@ func infoCmd(root, flagProfile, raw string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	fmt.Fprintf(stdout, "name: %s\nload_name: %s\ncategory: %s\n", result.Name, result.LoadName, result.Category)
+	if meta, err := skillpkg.ReadInstallMetadataAt(result.Dir); err == nil && meta.Group != "" {
+		fmt.Fprintf(stdout, "group: %s\n", meta.Group)
+	}
 	version := result.Version
 	if version == "" {
 		version = "-"
@@ -40,7 +43,7 @@ func infoCmd(root, flagProfile, raw string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintln(stdout, "requires_env: none")
 	}
-	entries, err := skillpkg.ReadInstallMetadata(profileRoot, result.Name)
+	entries, err := skillpkg.ReadInstallMetadataAt(result.Dir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			fmt.Fprintln(stdout, "installed_from: unmanaged")

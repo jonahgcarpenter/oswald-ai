@@ -14,7 +14,7 @@ import (
 // prints the same text to stdout and exits 0 without resolving scope.
 const (
 	installUsage = "usage: oswald plugins install <source> [--ref SHA] [--subdir PATH] [--node-package PKG --node-version VER] [--no-deps] [--force] [--profile NAME]"
-	updateUsage  = "usage: oswald plugins update <name> [--ref SHA] [--profile NAME]"
+	updateUsage  = "usage: oswald plugins update [name] [--ref SHA] [--profile NAME]"
 	removeUsage  = "usage: oswald plugins remove <name> [--full] [--profile NAME]"
 )
 
@@ -122,52 +122,6 @@ func runnableBinName(profileRoot, key string) string {
 		return key
 	}
 	return ""
-}
-
-// updateCmd refreshes one profile install in place. Pinned installs need an
-// explicit --ref; unpinned installs follow the remote HEAD.
-func updateCmd(ctx context.Context, root, flagProfile string, rest []string, stdout, stderr io.Writer) int {
-	var name, ref string
-	for i := 0; i < len(rest); i++ {
-		token := rest[i]
-		switch {
-		case token == "--ref" && i+1 < len(rest):
-			i++
-			ref = rest[i]
-		case strings.HasPrefix(token, "--ref="):
-			ref = strings.TrimPrefix(token, "--ref=")
-		case strings.HasPrefix(token, "-"):
-			fmt.Fprintln(stderr, updateUsage)
-			return exitUsage
-		default:
-			if name != "" {
-				fmt.Fprintln(stderr, updateUsage)
-				return exitUsage
-			}
-			name = token
-		}
-	}
-	key := strings.ToLower(strings.TrimSpace(name))
-	if !plugins.ValidPluginKey(key) {
-		fmt.Fprintf(stderr, "oswald: invalid plugin name %q\n", name)
-		return exitUsage
-	}
-	_, _, profileRoot, err := resolveScope(root, flagProfile, true)
-	if err != nil {
-		reportPluginsError(stderr, err)
-		return exitError
-	}
-	result, err := plugins.UpdateFromURL(ctx, profileRoot, key, ref, nil)
-	if err != nil {
-		fmt.Fprintf(stderr, "oswald: %v\n", err)
-		return exitError
-	}
-	pin := "unpinned"
-	if result.Pinned {
-		pin = "pinned@" + shortSHA(result.Revision)
-	}
-	fmt.Fprintf(stdout, "updated %s (%s, restart required - run `oswald restart` to apply)\n", key, pin)
-	return exitOK
 }
 
 // removeCmd drops one profile plugin. By default only code/ is removed so

@@ -121,7 +121,7 @@ func TestInstallSkillLocal(t *testing.T) {
 	root := t.TempDir()
 	src := filepath.Join(t.TempDir(), "src-skill")
 	hubFixture(t, src, "shipped", "")
-	result, err := InstallSkill(t.Context(), root, src, "", "", false)
+	result, err := InstallSkill(t.Context(), root, src, "", "", "", false)
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -137,32 +137,32 @@ func TestInstallSkillLocal(t *testing.T) {
 	if got := scanRoots(filepath.Join(root, "skills")); len(got) != 1 || got[0].Name != "shipped" {
 		t.Fatalf("scan with metadata = %+v", got)
 	}
-	again, err := InstallSkill(t.Context(), root, src, "", "", false)
+	again, err := InstallSkill(t.Context(), root, src, "", "", "", false)
 	if err != nil || !again.AlreadyInstalled {
 		t.Fatalf("idempotent = %+v %v", again, err)
 	}
 	other := filepath.Join(t.TempDir(), "other-src")
 	hubFixture(t, other, "shipped", "")
-	if _, err := InstallSkill(t.Context(), root, other, "", "", false); err == nil {
+	if _, err := InstallSkill(t.Context(), root, other, "", "", "", false); err == nil {
 		t.Fatal("conflicting source accepted")
 	} else if !strings.Contains(err.Error(), "different source") {
 		t.Fatalf("wrong conflict: %v", err)
 	}
-	if _, err := InstallSkill(t.Context(), root, other, "", "", true); err != nil {
+	if _, err := InstallSkill(t.Context(), root, other, "", "", "", true); err != nil {
 		t.Fatalf("force reinstall: %v", err)
 	}
-	if _, err := InstallSkill(t.Context(), root, src, "0123456789abcdef0123456789abcdef01234567", "", false); err == nil {
+	if _, err := InstallSkill(t.Context(), root, src, "0123456789abcdef0123456789abcdef01234567", "", "", false); err == nil {
 		t.Fatal("local ref accepted")
 	}
 }
 
 func TestInstallSkillRejects(t *testing.T) {
 	root := t.TempDir()
-	if _, err := InstallSkill(t.Context(), root, "notaurl with spaces", "", "", false); err == nil {
+	if _, err := InstallSkill(t.Context(), root, "notaurl with spaces", "", "", "", false); err == nil {
 		t.Fatal("bad source accepted")
 	}
 	empty := t.TempDir()
-	if _, err := InstallSkill(t.Context(), root, empty, "", "", false); err == nil {
+	if _, err := InstallSkill(t.Context(), root, empty, "", "", "", false); err == nil {
 		t.Fatal("empty bundle accepted")
 	}
 }
@@ -173,6 +173,10 @@ func gitAvailable() bool {
 }
 
 func gitRepo(t *testing.T, name, extra string) (repo, sha string) {
+	return gitRepoSkill(t, name, "gitskill", extra)
+}
+
+func gitRepoSkill(t *testing.T, name, skillName, extra string) (repo, sha string) {
 	t.Helper()
 	if !gitAvailable() {
 		t.Skip("git unavailable")
@@ -181,8 +185,8 @@ func gitRepo(t *testing.T, name, extra string) (repo, sha string) {
 	if err := os.MkdirAll(repo, 0755); err != nil {
 		t.Fatal(err)
 	}
-	hubFixture(t, repo, "gitskill", extra)
-	run := func(args ...string) string {
+	hubFixture(t, repo, skillName, extra)
+	runGit := func(args ...string) string {
 		t.Helper()
 		cmd := exec.Command("git", args...)
 		cmd.Dir = repo
@@ -193,16 +197,42 @@ func gitRepo(t *testing.T, name, extra string) (repo, sha string) {
 		}
 		return strings.TrimSpace(string(output))
 	}
-	run("init", "-q", "-b", "main")
-	run("add", "SKILL.md")
-	run("commit", "-qm", "synthetic")
-	return repo, run("rev-parse", "HEAD")
+	runGit("init", "-q", "-b", "main")
+	runGit("add", "SKILL.md")
+	runGit("commit", "-qm", "synthetic")
+	return repo, runGit("rev-parse", "HEAD")
+}
+
+func commitSkillUpdate(t *testing.T, repo, skillName, suffix string) string {
+	t.Helper()
+	file := filepath.Join(repo, "SKILL.md")
+	body, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(body, []byte("\n"+suffix+"\n")...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=synth", "GIT_AUTHOR_EMAIL=synth@example.com", "GIT_COMMITTER_NAME=synth", "GIT_COMMITTER_EMAIL=synth@example.com")
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+		return strings.TrimSpace(string(output))
+	}
+	runGit("add", "SKILL.md")
+	runGit("commit", "-qm", "synthetic update: "+skillName)
+	return runGit("rev-parse", "HEAD")
 }
 
 func TestUpdateSkillLocalGit(t *testing.T) {
 	repo, first := gitRepo(t, "repo", "")
 	root := t.TempDir()
-	result, err := InstallSkill(t.Context(), root, repo, "", "", false)
+	result, err := InstallSkill(t.Context(), root, repo, "", "", "", false)
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -241,12 +271,16 @@ func TestUpdateSkillLocalGit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if updated.Revision != second || updated.AlreadyInstalled {
+	if updated.Revision != second || updated.AlreadyInstalled || updated.UpToDate {
 		t.Fatalf("updated = %+v want %s", updated, second)
 	}
+	again, err := UpdateSkill(t.Context(), root, "gitskill", "", false)
+	if err != nil || !again.UpToDate || again.Revision != second {
+		t.Fatalf("up-to-date preflight = %+v %v", again, err)
+	}
 	// Pinned without explicit --ref refuses.
-	if _, err := UpdateSkill(t.Context(), root, "gitskill", second, false); err != nil {
-		t.Fatalf("pin: %v", err)
+	if pinned, err := UpdateSkill(t.Context(), root, "gitskill", second, false); err != nil || !pinned.Pinned {
+		t.Fatalf("pin = %+v %v", pinned, err)
 	}
 	if _, err := UpdateSkill(t.Context(), root, "gitskill", "", false); err == nil {
 		t.Fatal("pinned update without ref accepted")
@@ -304,7 +338,7 @@ func TestUpdateSkillOverwritesSupportingFileEdit(t *testing.T) {
 	run("add", "-A")
 	run("commit", "-qm", "synthetic")
 	root := t.TempDir()
-	if _, err := InstallSkill(t.Context(), root, repo, "", "", false); err != nil {
+	if _, err := InstallSkill(t.Context(), root, repo, "", "", "", false); err != nil {
 		t.Fatalf("install: %v", err)
 	}
 	installed := filepath.Join(root, "skills", "gitskill", "references", "api.md")
@@ -315,6 +349,24 @@ func TestUpdateSkillOverwritesSupportingFileEdit(t *testing.T) {
 	if err := os.WriteFile(installed, append(data, "operator edit\n"...), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Same remote revision is a no-op: no clone and no replacement.
+	if upToDate, err := UpdateSkill(t.Context(), root, "gitskill", "", false); err != nil || !upToDate.UpToDate {
+		t.Fatalf("same revision update = %+v %v", upToDate, err)
+	}
+	if kept, err := os.ReadFile(installed); err != nil || !strings.Contains(string(kept), "operator edit") {
+		t.Fatalf("same revision replaced the installed tree: %v", err)
+	}
+	// A moved remote revision replaces the tree, including local edits.
+	remoteFile := filepath.Join(repo, "references", "api.md")
+	remoteBody, err := os.ReadFile(remoteFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(remoteFile, append(remoteBody, "\nremote update\n"...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "-A")
+	run("commit", "-qm", "synthetic remote update")
 	if _, err := UpdateSkill(t.Context(), root, "gitskill", "", false); err != nil {
 		t.Fatalf("update over edit: %v", err)
 	}
@@ -324,5 +376,102 @@ func TestUpdateSkillOverwritesSupportingFileEdit(t *testing.T) {
 	}
 	if strings.Contains(string(refreshed), "operator edit") {
 		t.Fatal("update kept the operator edit")
+	}
+}
+
+func TestInstallGroupAndManagedUpdates(t *testing.T) {
+	repoA, _ := gitRepoSkill(t, "repoA", "alpha", "")
+	repoB, _ := gitRepoSkill(t, "repoB", "beta", "")
+	repoC, _ := gitRepoSkill(t, "repoC", "outside", "")
+	root := t.TempDir()
+	if _, err := InstallSkill(t.Context(), root, repoA, "", "", "oswald", false); err != nil {
+		t.Fatalf("install alpha: %v", err)
+	}
+	if _, err := InstallSkill(t.Context(), root, repoB, "", "", "oswald", false); err != nil {
+		t.Fatalf("install beta: %v", err)
+	}
+	if _, err := InstallSkill(t.Context(), root, repoC, "", "", "", false); err != nil {
+		t.Fatalf("install outside: %v", err)
+	}
+	// Manual (unmanaged) and local installs are reported skipped in batch mode.
+	manual := filepath.Join(root, "skills", "oswald", "manual")
+	hubFixture(t, manual, "manual", "")
+	localSrc := filepath.Join(t.TempDir(), "local-skill")
+	hubFixture(t, localSrc, "local-skill", "")
+	if _, err := InstallSkill(t.Context(), root, localSrc, "", "", "oswald", false); err != nil {
+		t.Fatalf("install local: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "skills", "oswald", "alpha", "SKILL.md")); err != nil {
+		t.Fatalf("grouped skill missing: %v", err)
+	}
+	meta, err := ReadInstallMetadata(root, "alpha")
+	if err != nil || meta.Group != "oswald" {
+		t.Fatalf("group metadata = %+v %v", meta, err)
+	}
+	if _, err := InstallSkill(t.Context(), root, repoA, "", "", "oswald", false); err != nil {
+		t.Fatalf("grouped idempotent reinstall: %v", err)
+	}
+	newA := commitSkillUpdate(t, repoA, "alpha", "alpha update")
+	newB := commitSkillUpdate(t, repoB, "beta", "beta update")
+	// Group update touches only oswald managed git installs; local/manual skip.
+	groupOutcomes := UpdateManagedSkills(t.Context(), root, "oswald", false)
+	statuses := map[string]UpdateOutcome{}
+	for _, outcome := range groupOutcomes {
+		statuses[outcome.Group+"/"+outcome.Name] = outcome
+	}
+	if got := statuses["oswald/alpha"]; got.Status != UpdateStatusUpdated || got.Revision != newA {
+		t.Fatalf("alpha outcome = %+v", got)
+	}
+	if got := statuses["oswald/beta"]; got.Status != UpdateStatusUpdated || got.Revision != newB {
+		t.Fatalf("beta outcome = %+v", got)
+	}
+	if got := statuses["oswald/manual"]; got.Status != UpdateStatusSkipped || got.Reason != "unmanaged" {
+		t.Fatalf("manual outcome = %+v", got)
+	}
+	if got := statuses["oswald/local-skill"]; got.Status != UpdateStatusSkipped || got.Reason != "local install" {
+		t.Fatalf("local outcome = %+v", got)
+	}
+	if _, ok := statuses["/outside"]; ok {
+		t.Fatalf("group update touched outside skill: %+v", groupOutcomes)
+	}
+	// All update also seals grouped single selector and remove behavior.
+	updated, err := UpdateSkill(t.Context(), root, "oswald/alpha", "", false)
+	if err != nil || !updated.UpToDate {
+		t.Fatalf("group/name up-to-date = %+v %v", updated, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "skills", "oswald", "alpha", ".install-metadata.json")); err != nil {
+		t.Fatalf("grouped update moved metadata: %v", err)
+	}
+	if err := RemoveSkill(root, "oswald/beta", false); err != nil {
+		t.Fatalf("grouped remove: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "skills", "oswald", "beta")); !os.IsNotExist(err) {
+		t.Fatal("grouped remove kept skill")
+	}
+	if err := RemoveSkill(root, "alpha", false); err != nil {
+		t.Fatalf("unique grouped remove: %v", err)
+	}
+}
+
+func TestUpdateManagedSkillsAllAndPinnedSkip(t *testing.T) {
+	repoA, _ := gitRepoSkill(t, "repoA", "alpha", "")
+	repoB, firstB := gitRepoSkill(t, "repoB", "beta", "")
+	root := t.TempDir()
+	if _, err := InstallSkill(t.Context(), root, repoA, "", "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InstallSkill(t.Context(), root, repoB, firstB, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	newA := commitSkillUpdate(t, repoA, "alpha", "alpha update")
+	outcomes := UpdateManagedSkills(t.Context(), root, "", false)
+	if len(outcomes) != 2 {
+		t.Fatalf("outcomes = %+v", outcomes)
+	}
+	if outcomes[0].Status != UpdateStatusUpdated || outcomes[0].Revision != newA || outcomes[0].Name != "alpha" {
+		t.Fatalf("alpha outcome = %+v", outcomes[0])
+	}
+	if outcomes[1].Status != UpdateStatusSkipped || outcomes[1].Reason != "pinned" || outcomes[1].Name != "beta" {
+		t.Fatalf("beta outcome = %+v", outcomes[1])
 	}
 }

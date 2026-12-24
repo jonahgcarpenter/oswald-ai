@@ -104,8 +104,8 @@ or `oswald <group> <command> --help` for a specific command.
 | `oswald delegation`  | Manage subagent model routing.                                                            |
 | `oswald api`         | Manage the per-profile OpenAI gateway credential (never printed).                        |
 | `oswald tools`       | Manage `web-search`, `image`, `browser`, and `terminal` backends.                         |
-| `oswald plugins`     | Manage per-profile plugins; installed CLIs run by bare name in `terminal`.                |
-| `oswald skills`      | Manage per-profile skills.                                                                |
+| `oswald plugins`     | Manage per-profile plugins (install, update all/single, remove); installed CLIs run by bare name in `terminal`. |
+| `oswald skills`      | Manage per-profile skills (install with optional group, update all/group/single, remove). |
 | `oswald runtime`     | Inspect and set runtime options (applies live).                                           |
 | `oswald retention`   | Inspect and set session inactivity and prune retention.                                   |
 | `oswald config`      | Inspect effective configuration and validate files; never writes.                         |

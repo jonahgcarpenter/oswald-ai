@@ -11,6 +11,7 @@ var (
 	errStoreDown       = config.NewCodedError("skills_store", "skill storage is unavailable")
 	errNameShape       = config.NewCodedError("skills_name", "skill name must be 1-64 lowercase letters, digits, - or _, starting with a letter or digit")
 	errCategoryShape   = config.NewCodedError("skills_category", "skill category must be 1-64 lowercase letters, digits, - or _, starting with a letter or digit")
+	errGroupShape      = config.NewCodedError("skills_group", "skill group must be 1-64 lowercase letters, digits, - or _, starting with a letter or digit")
 	errDescRequired    = config.NewCodedError("skills_desc_required", "skill description is required")
 	errDescLimit       = config.NewCodedError("skills_desc_limit", "skill description exceeds the limit")
 	errBodyRequired    = config.NewCodedError("skills_body_required", "skill body is required")

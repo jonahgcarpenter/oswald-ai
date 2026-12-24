@@ -39,6 +39,10 @@ global listener/admission leaves; `platforms tool-display <show|set|unset> [mini
 edits `platforms.discord.tool_display` through the profile scope fence and hot-applies (default
 `full`); `platforms channel-overrides` owns global-baseline and per-profile channel model routes;
 `gateway` owns only `gateway.multiplex_profiles + profile_routes`. `config` is read-only (`show|get|validate`).
+`skills` and `plugins` `update` with no name refreshes every managed git install in the profile;
+`skills update` also accepts `--group GROUP` and `group/name`, while plugins stay flat. Batch
+updates skip local, unmanaged, and pinned installs with per-item reporting; pinned updates need
+explicit `--ref` and single selection.
 Config mutation groups map to their top-level sections: `providers` → `providers.*`,
 `model` → `model.*`, `api` → `api.key`, `gateway` → `gateway.*`, `platforms` → `platforms.*`,
 `tools` → `tools.*`, `runtime` → `runtime.*`, `retention` → `session_retention.*`,
