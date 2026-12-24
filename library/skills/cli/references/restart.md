@@ -32,8 +32,9 @@ get a retry notice while in-flight turns run to a bounded grace.
 
 No `--profile`: restart is process-wide. Requires the server to be running
 (`oswald: server is not running`, exit 1, otherwise). Discovery uses
-`/proc` (`exe` basename, falling back to `comm`) — nearest
-`oswald-server` ancestor, else PID 1 when the CLI runs inside the server.
+`/proc` (`exe` basename, falling back to `comm`) — nearest `oswald-server`
+ancestor, else PID 1 when it is the server, else a direct `oswald-server`
+child of PID 1 under a container init such as `tini`.
 
 ## Examples
 

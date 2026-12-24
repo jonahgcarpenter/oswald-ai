@@ -16,9 +16,13 @@ Reads and writes never cross profiles.
 
 - Names are bounded lowercase ASCII; `default` is reserved and can never be
   deleted (delete prompts, and empty input aborts).
-- A fresh profile inherits every global provider, model, tool, and MCP
-  default — its override document starts as `{}`. It can only add providers,
-  model, tools, MCP servers, and `api`, never shared listeners or routes.
+- A fresh profile inherits every global provider, model, tool, MCP, plugin,
+  delegation, retention, and API default — its override document starts as
+  `{}`. A named profile can override `providers`, `model`, `tools`,
+  `mcp_servers`, `api`, `plugins`, `delegation`, and `session_retention`, plus
+  `platforms.discord`/`platforms.bluebubbles` `channel_overrides`, Discord
+  `tool_display`, and Discord `reaction_on_complete`. Shared listeners,
+  credentials, admission, and enable flags remain global.
 - Profile lifecycle requires the default scope.
 - An empty named-profile `config.yaml` (`{}`) is valid, not an error.
 

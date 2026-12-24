@@ -17,7 +17,9 @@ Out-of-band: it runs even while the turn is parked on the approval.
 
 Single-flight and single-use: one pending approval per conversation, consumed
 by the first `/approve` or `/deny`. A fresh risky command parks a fresh
-approval.
+approval. In Discord the pending ask may also render interactive
+`Approve`/`Deny` buttons; they drive the same approval path as the typed
+commands.
 
 ## Interactions
 

@@ -16,8 +16,8 @@ Inspect configuration and validate files. **Read-only**: `show`, `get`,
 - `validate` is the same gate every mutating command stages through — run it
   after any suspicious state before editing further.
 - Interpolation is compose-style (`${VAR}`, `${VAR:-default}`,
-  `${VAR:?err}`, `$$`); a bare missing variable fails closed naming only
-  the path and variable. Process env wins over the profile `.env`.
+  `${VAR-default}`, `${VAR:?err}`, `$$`); a bare missing variable fails closed
+  naming only the path and variable. Process env wins over the profile `.env`.
 - Files are bounded (256 KiB, no symlinks/aliases/duplicate/unknown keys,
   depth ≤32); dotenv files must be private regular files.
 

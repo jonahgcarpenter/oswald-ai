@@ -16,10 +16,10 @@ fresh. Past sessions stay searchable.
 
 ## Lifespan
 
-The pin, steers, and queue belong to the old conversation and do not carry
-over — except a `/model` pin, which *does* survive `/new` (it is bound to
-the conversation identity the user keeps). State set by `/model --global`
-lives in config, not the session, so it persists trivially.
+Steers and the queue belong to the old session and do not carry over. A
+`/model` pin survives `/new` because it is bound to the conversation identity
+the user keeps. State set by `/model --global` lives in config, not the
+session, so it persists across `/new` as well.
 
 ## Interactions
 
