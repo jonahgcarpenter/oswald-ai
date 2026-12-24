@@ -62,7 +62,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	switch rest[0] {
 	case "setup":
-		return setup.Run(ctx, root, rest[1:], stdout, stderr)
+		return setup.Run(ctx, root, rest[1:], stdin, stdout, stderr)
 	case "restart":
 		return restart.Run(ctx, root, rest[1:], stdout, stderr)
 	case "profile":
@@ -109,7 +109,8 @@ func usage(w io.Writer) {
 	fmt.Fprint(w, `usage: oswald [--root DIR] <command> [arguments]
 
 commands:
-  setup                  seed a first-install configuration root
+  setup [--interactive|--from-env]
+                         seed or guided-configure a first-install root
   restart                restart the running oswald-server (same pod)
   profile create <name>  create a private operator profile
   profile delete <name>  delete an operator profile and its data
@@ -118,8 +119,8 @@ commands:
                          manage profile MCP servers
   gateway show|set-multiplex|routes
                          manage profile routing
-  platforms show|enable|disable|set
-                         manage gateway platforms
+  platforms show|enable|disable|set|channel-overrides|tool-display
+                         manage gateway platforms and Discord tool display
   runtime show|set         read and safely modify runtime configuration
   retention show|set|unset manage session inactivity and prune retention
   providers list|show|add|edit|unset|remove

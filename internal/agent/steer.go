@@ -9,9 +9,10 @@ import (
 // Steer is one follow-up steered into a running turn. Images ride the next
 // model call as bytes; documents already ride inside the prompt text note.
 type Steer struct {
-	Text      string
-	RequestID string
-	Images    []llm.InputImage
+	Text              string
+	RequestID         string
+	PlatformMessageID string
+	Images            []llm.InputImage
 }
 
 // SteerInbox holds follow-ups steered into a running turn. The broker adds
@@ -27,13 +28,19 @@ type SteerInbox struct {
 // NewSteerInbox creates an empty steer inbox for one running turn.
 func NewSteerInbox() *SteerInbox { return &SteerInbox{} }
 
-// Add appends one follow-up to the pending set.
+// Add appends one follow-up to the pending set without a transport message ID.
 func (s *SteerInbox) Add(text, requestID string, images []llm.InputImage) {
+	s.AddWithSource(text, requestID, "", images)
+}
+
+// AddWithSource appends one follow-up and retains the transport message that
+// produced it so streaming gateways can acknowledge the last consumed steer.
+func (s *SteerInbox) AddWithSource(text, requestID, platformMessageID string, images []llm.InputImage) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	s.pending = append(s.pending, Steer{Text: text, RequestID: requestID, Images: images})
+	s.pending = append(s.pending, Steer{Text: text, RequestID: requestID, PlatformMessageID: platformMessageID, Images: images})
 	s.mu.Unlock()
 }
 

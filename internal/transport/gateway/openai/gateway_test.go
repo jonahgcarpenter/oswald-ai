@@ -122,6 +122,22 @@ func TestValidation(t *testing.T) {
 	}
 }
 
+func TestLeadingSlashCommandRejectedBeforeRuntime(t *testing.T) {
+	g := testGateway(t)
+	called := false
+	g.execute = func(gatewayruntime.Request, gatewayruntime.Dependencies, gatewayruntime.Responder) gatewayruntime.Outcome {
+		called = true
+		return gatewayruntime.Outcome{}
+	}
+	w := request(g, "POST", "/v1/chat/completions", `{"model":"oswald","messages":[{"role":"user","content":"/help"}]}`, "Bearer "+testAPIKey)
+	if w.Code != http.StatusBadRequest || called {
+		t.Fatalf("leading command: code=%d runtime_called=%t body=%s", w.Code, called, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"message":"A nonempty, non-command user message is required."`) {
+		t.Fatalf("unexpected error body: %s", w.Body.String())
+	}
+}
+
 func TestOpenCodeChatRequest(t *testing.T) {
 	g := testGateway(t)
 	called := 0
@@ -326,6 +342,15 @@ func TestStreamIgnoresPinnedNotices(t *testing.T) {
 	}
 }
 
+func TestStreamSuppressesSteerBoundary(t *testing.T) {
+	w := httptest.NewRecorder()
+	r := &responseWriter{w: w, ctx: context.Background(), stream: true}
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	if r.sent || w.Body.Len() != 0 {
+		t.Fatalf("steer boundary leaked into SSE: sent=%t body=%q", r.sent, w.Body.String())
+	}
+}
+
 func TestStreamRejectsAttachmentsAfterProgress(t *testing.T) {
 	g := testGateway(t)
 	g.execute = func(req gatewayruntime.Request, _ gatewayruntime.Dependencies, responder gatewayruntime.Responder) gatewayruntime.Outcome {
@@ -527,6 +552,20 @@ func TestUsageReportedWhenObserved(t *testing.T) {
 	w := request(g, "POST", "/v1/chat/completions", `{"model":"oswald","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hi"}]}`, "Bearer "+testAPIKey)
 	if w.Code != 200 || strings.Contains(w.Body.String(), "prompt_tokens") {
 		t.Fatalf("unreported usage must be omitted: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestNonStreamingAttachmentContract(t *testing.T) {
+	g := testGateway(t)
+	g.execute = func(_ gatewayruntime.Request, _ gatewayruntime.Dependencies, responder gatewayruntime.Responder) gatewayruntime.Outcome {
+		if err := responder.SendAgentResponse(&agent.Response{Response: "answer", Attachments: []media.OutputAttachment{{Filename: "image.png", MIMEType: "image/png", Data: []byte("image")}}}); err != nil {
+			t.Error(err)
+		}
+		return gatewayruntime.Outcome{}
+	}
+	w := request(g, "POST", "/v1/chat/completions", `{"model":"oswald","messages":[{"role":"user","content":"hi"}]}`, "Bearer "+testAPIKey)
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"code":"unsupported_response"`) || !strings.Contains(w.Body.String(), `"message":"Image attachments are not supported."`) {
+		t.Fatalf("non-stream attachment contract: code=%d body=%s", w.Code, w.Body.String())
 	}
 }
 

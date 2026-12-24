@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -191,6 +192,7 @@ func (h *handler) show(ctx context.Context, req commands.Request) commands.Resul
 	}
 	if h.favs != nil {
 		if favorites, err := h.favs.ModelFavorites(ctx, owner); err == nil && len(favorites) > 0 {
+			favorites = sortedFavoritesByID(favorites)
 			text.WriteString("Favorites:\n")
 			for _, fav := range favorites {
 				fmt.Fprintf(&text, "  %d. %s (%s)\n", fav.ID, fav.Model, fav.Provider)
@@ -242,8 +244,9 @@ func (h *handler) list(ctx context.Context, provider string) commands.Result {
 	return commands.Result{Text: modelListText(models), Outcome: commands.Outcome{Status: "ok", Operation: "model.list"}}
 }
 
-// setNumber pins the favorite with the given stable ID (as shown by show/fav
-// list). IDs never shift when favorites are added or removed.
+// setNumber pins the favorite with the given ID (as shown by show/fav list).
+// Existing IDs never shift when favorites are added or removed; removed IDs
+// may be reused by later additions.
 func (h *handler) setNumber(ctx context.Context, req commands.Request, n int) commands.Result {
 	favorites, err := h.favs.ModelFavorites(ctx, req.Principal.CanonicalUserID)
 	if err != nil {
@@ -300,12 +303,19 @@ func (h *handler) favList(ctx context.Context, req commands.Request) commands.Re
 	if len(favorites) == 0 {
 		return commands.Result{Text: "(no favorites)", Outcome: commands.Outcome{Status: "ok", Operation: "model.fav_list"}}
 	}
+	favorites = sortedFavoritesByID(favorites)
 	var text strings.Builder
 	text.WriteString("Favorites:\n")
 	for _, fav := range favorites {
 		fmt.Fprintf(&text, "  %d. %s (%s)\n", fav.ID, fav.Model, fav.Provider)
 	}
 	return commands.Result{Text: strings.TrimRight(text.String(), "\n"), Outcome: commands.Outcome{Status: "ok", Operation: "model.fav_list"}}
+}
+
+func sortedFavoritesByID(favorites []memory.ModelFavorite) []memory.ModelFavorite {
+	sorted := append([]memory.ModelFavorite(nil), favorites...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
+	return sorted
 }
 
 // favAdd validates and saves one favorite (max 5).
@@ -356,7 +366,7 @@ func (h *handler) favAdd(ctx context.Context, req commands.Request, selector str
 	}
 }
 
-// favRemove deletes one favorite by provider/model or by stable ID.
+// favRemove deletes one favorite by provider/model or by current ID.
 func (h *handler) favRemove(ctx context.Context, req commands.Request, selector string) commands.Result {
 	selector = strings.TrimSpace(selector)
 	if n, err := strconv.Atoi(selector); err == nil {

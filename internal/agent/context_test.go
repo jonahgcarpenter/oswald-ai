@@ -10,6 +10,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	tokenbudget "github.com/jonahgcarpenter/oswald-ai/internal/session/compaction/budget"
 	"github.com/jonahgcarpenter/oswald-ai/internal/session/memory"
+	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
 )
 
@@ -428,13 +429,30 @@ func TestEnsureEscalationNotifyDiscordFencesCommand(t *testing.T) {
 	var got []StreamChunk
 	ctx := ensureEscalationNotify(context.Background(), func(chunk StreamChunk) { got = append(got, chunk) }, "discord")
 	workspace.EscalationNotifyFromContext(ctx)(workspace.EscalationNotice{Reason: "decode-pipe to shell", Command: "cat cache/scratch/payload.b64 | base64 -d | sh"})
-	if len(got) != 1 || got[0].Type != ChunkNotice || !strings.Contains(got[0].Text, "```bash\ncat cache/scratch/payload.b64 | base64 -d | sh\n```") {
+	if len(got) != 1 || got[0].Type != ChunkNotice || !strings.Contains(got[0].Text, "```bash\ncat cache/scratch/payload.b64 | base64 -d | sh\n```") || got[0].Ask == nil || got[0].Ask.Kind != AskApproval || got[0].Ask.Expired {
 		t.Fatalf("discord status chunk wrong: %+v", got)
 	}
 	got = nil
 	workspace.EscalationNotifyFromContext(ctx)(workspace.EscalationNotice{Reason: "x", Expired: true})
-	if len(got) != 1 || !strings.Contains(got[0].Text, "expired") {
+	if len(got) != 1 || !strings.Contains(got[0].Text, "expired") || got[0].Ask == nil || !got[0].Ask.Expired {
 		t.Fatalf("discord expiry chunk wrong: %+v", got)
+	}
+}
+
+func TestEnsureClarifyAskCarriesStructuredMetadata(t *testing.T) {
+	var got []StreamChunk
+	ctx := ensureClarifyAsk(context.Background(), func(chunk StreamChunk) { got = append(got, chunk) })
+	notify := toolclarify.NotifierFromContext(ctx)
+	if notify == nil {
+		t.Fatal("no clarify notifier installed")
+	}
+	if err := notify(toolclarify.Notice{Question: toolclarify.Question{Question: "Color?", Choices: []string{"red", "blue"}, MultiSelect: true}, MinutesLeft: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Type != ChunkNotice || got[0].Ask == nil ||
+		got[0].Ask.Kind != AskClarify || got[0].Ask.Question != "Color?" || len(got[0].Ask.Choices) != 2 ||
+		!got[0].Ask.MultiSelect || got[0].Ask.MinutesLeft != 4 || got[0].Ask.Expired {
+		t.Fatalf("clarify ask metadata wrong: %+v", got)
 	}
 }
 

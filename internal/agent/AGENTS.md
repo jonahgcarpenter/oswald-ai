@@ -90,7 +90,13 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
   keeps its full `[Replying to ...]` block.
 - **Steers never create dead calls.** Drained follow-ups append as `user` messages before the
   next model call, so every extra iteration carries new input; empty steers are ignored and
-  unconsumed steers become the next turn instead of firing an unchanged-prompt call.
+  unconsumed steers become the next turn instead of firing an unchanged-prompt call. A consumed
+  steer batch emits `ChunkSteer` before that call so streaming gateways can split the response
+  lifecycle; it carries the last accepted steer's transport message ID for completion
+  acknowledgements, while empty or overflow-deferred steers emit nothing.
+- **Notices stay portable.** `ChunkNotice` keeps rendered `Text` as the fallback for every
+  transport; optional `Ask` metadata (approval/clarify kind, question, choices, multi-select,
+  minutes left, expiry) rides alongside it only so interactive gateways can render controls.
 - **Skills never dangle.** The index and record-it guidance join trusted context only when
   `skill_manage` survives catalog gating for the request (restricted toolsets omit both);
   the memory paragraph's skills closer names no tool, so it holds unconditionally.
@@ -99,8 +105,10 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
 
 Attached/replied images arrive with `[Image attached at: <private cache path>]` annotations in the
 same user message as text and bytes; new turns persist the annotations so follow-ups keep the paths
-without replaying bytes. Only the newest 4 loaded images and 4 generated previews stay attached
-after each tool batch. Retry
+without replaying bytes. Image tool stream events retain only compact safe metadata
+(prompt/question, region, frames/timestamps, aspect ratio, annotate, and a hostname/basename source
+label); image bytes, data URLs, raw local paths, and tool results never enter the payload. Only the
+newest 4 loaded images and 4 generated previews stay attached after each tool batch. Retry
 sequences shrink images (down to 0.75 scale, 1920px edge) across 5 attempts for recognized resource
 failures; Qwen parser failure retries the identical request once.
 

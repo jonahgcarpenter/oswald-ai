@@ -60,7 +60,11 @@ func (g *Gateway) enqueueCoalesced(msg webhookMessage, requestID string, receive
 	}
 	batch := g.coalesceBatches[key]
 	if batch == nil {
-		batch = &coalesceBatch{seen: make(map[string]struct{}), firstAt: time.Now()}
+		firstAt := receivedAt
+		if firstAt.IsZero() {
+			firstAt = time.Now()
+		}
+		batch = &coalesceBatch{seen: make(map[string]struct{}), firstAt: firstAt}
 		g.coalesceBatches[key] = batch
 	}
 	if strings.TrimSpace(msg.GUID) != "" {

@@ -7,7 +7,9 @@ import "reflect"
 // logging and CLI effect reporting. Hot classes are runtime (log level),
 // admission (allow/ban/mention rules), providers (the default profile's
 // selected transport), model (the default model plus named-profile routing
-// overrides: model, provider, URL, or key), and channel_overrides (the global
+// overrides: model, provider, URL, or key), tool_display (global Discord tool
+// detail mode plus per-profile overrides), reaction_on_complete (global and
+// per-profile Discord completion reactions), and channel_overrides (the global
 // platform channel routing map plus per-profile overlays). Every other class
 // forces a restart: model_window (context windows), session_retention (session
 // inactivity and prune windows), profiles (any other named-profile change,
@@ -32,12 +34,14 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 		reflect.DeepEqual(old.LLMGatewayAPIKey, next.LLMGatewayAPIKey) &&
 		old.LLMGatewayProvider == next.LLMGatewayProvider &&
 		reflect.DeepEqual(old.ProviderEndpoints, next.ProviderEndpoints))
-	routingChanged, windowChanged, retentionChanged, overridesChanged, otherChanged := profileRoutingDiff(old.Profiles, next.Profiles)
+	routingChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged := profileRoutingDiff(old.Profiles, next.Profiles)
 	add("model", old.LLMGatewayModel == next.LLMGatewayModel && !routingChanged)
 	add("model_window", old.ModelContextWindow == next.ModelContextWindow && !windowChanged)
 	add("session_retention", old.SessionInactivity == next.SessionInactivity && old.SessionPruneAfter == next.SessionPruneAfter && !retentionChanged)
 	add("api", old.OpenAIAPIKey == next.OpenAIAPIKey && old.OpenAIListenHost == next.OpenAIListenHost && old.OpenAIListenPort == next.OpenAIListenPort)
 	add("gateway", reflect.DeepEqual(old.ProfileRoutes, next.ProfileRoutes))
+	add("tool_display", old.DiscordToolDisplay == next.DiscordToolDisplay && !toolDisplayChanged)
+	add("reaction_on_complete", old.DiscordReactionOnComplete == next.DiscordReactionOnComplete && !reactionChanged)
 	add("platforms", old.DiscordToken == next.DiscordToken &&
 		old.BlueBubblesURL == next.BlueBubblesURL && old.BlueBubblesPassword == next.BlueBubblesPassword &&
 		old.BlueBubblesListenPort == next.BlueBubblesListenPort && old.BlueBubblesWebhookPath == next.BlueBubblesWebhookPath &&
@@ -66,7 +70,7 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 	}
 	for _, class := range classes {
 		switch class {
-		case "runtime", "admission", "providers", "model", "channel_overrides":
+		case "runtime", "admission", "providers", "model", "tool_display", "reaction_on_complete", "channel_overrides":
 		default:
 			return false, classes
 		}
@@ -79,8 +83,9 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 // running router to hot-apply to, so additions and removals never classify
 // hot. Routing fields bill to model, context windows to model_window, session
 // retention to session_retention, per-profile channel overrides to
-// channel_overrides, and any remaining field to profiles.
-func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowChanged, retentionChanged, overridesChanged, otherChanged bool) {
+// channel_overrides, per-profile Discord presentation settings to tool_display
+// or reaction_on_complete, and any remaining field to profiles.
+func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged bool) {
 	for name, oldProfile := range old {
 		nextProfile, ok := next[name]
 		if !ok || oldProfile == nil || nextProfile == nil {
@@ -105,6 +110,12 @@ func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowCha
 		if !reflect.DeepEqual(oldProfile.ChannelOverrides, nextProfile.ChannelOverrides) {
 			overridesChanged = true
 		}
+		if oldProfile.DiscordToolDisplay != nextProfile.DiscordToolDisplay {
+			toolDisplayChanged = true
+		}
+		if oldProfile.DiscordReactionOnComplete != nextProfile.DiscordReactionOnComplete {
+			reactionChanged = true
+		}
 		if !reflect.DeepEqual(withoutModelRouting(oldProfile), withoutModelRouting(nextProfile)) {
 			otherChanged = true
 		}
@@ -114,14 +125,14 @@ func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowCha
 			otherChanged = true
 		}
 	}
-	return routingChanged, windowChanged, retentionChanged, overridesChanged, otherChanged
+	return routingChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged
 }
 
 // withoutModelRouting copies cfg with the hot-applied routing and window
-// fields blanked, plus the channel-override map (billed separately as
-// channel_overrides, global and per-profile alike). The struct copy aliases
-// shared maps and slices, which is fine for the equality check in
-// profileRoutingDiff.
+// fields blanked, plus the channel-override map and Discord presentation
+// settings (billed separately as channel_overrides, tool_display, and
+// reaction_on_complete). The struct copy aliases shared maps and slices, which
+// is fine for the equality check in profileRoutingDiff.
 func withoutModelRouting(cfg *Config) *Config {
 	snapshot := *cfg
 	snapshot.LLMGatewayModel = ""
@@ -135,6 +146,8 @@ func withoutModelRouting(cfg *Config) *Config {
 	snapshot.SessionInactivity = 0
 	snapshot.SessionPruneAfter = 0
 	snapshot.ChannelOverrides = nil
+	snapshot.DiscordToolDisplay = ""
+	snapshot.DiscordReactionOnComplete = false
 	return &snapshot
 }
 

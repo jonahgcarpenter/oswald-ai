@@ -187,6 +187,7 @@ func (dg *Gateway) listenLoop(conn *gorilla.Conn) error {
 						dg.setReadySession(ready.SessionID, ready.ResumeGatewayURL)
 						dg.setHeartbeatAcked(true)
 						dg.log().Info("gateway.connected", "discord gateway ready", config.F("gateway", "discord"), config.F("bot_id", ready.User.ID), config.F("bot_name", ready.User.Username))
+						go dg.registerSlashCommands()
 					} else {
 						dg.log().Debug("gateway.event.decode_failed", "invalid discord READY event", config.F("event_type", "READY"), config.F("status", "rejected"), config.ErrorField(err))
 					}
@@ -206,6 +207,20 @@ func (dg *Gateway) listenLoop(conn *gorilla.Conn) error {
 						go dg.handleReceivedMessage(msg, requestID, receivedAt)
 					} else {
 						log.Debug("gateway.event.decode_failed", "invalid discord MESSAGE_CREATE event", config.F("event_type", "MESSAGE_CREATE"), config.F("status", "rejected"), config.ErrorField(err))
+					}
+				case "INTERACTION_CREATE":
+					receivedAt := time.Now()
+					requestID := config.NewRequestID()
+					log := dg.log().With(config.F("request_id", requestID))
+					var interaction InteractionCreate
+					if err := json.Unmarshal(p.D, &interaction); err == nil {
+						if interaction.ID == "" || interaction.Token == "" || interaction.ChannelID == "" || interaction.user().ID == "" {
+							log.Debug("gateway.event.decode_failed", "invalid discord INTERACTION_CREATE event", config.F("event_type", "INTERACTION_CREATE"), config.F("reason_code", "missing_required_fields"), config.F("status", "rejected"))
+							continue
+						}
+						go dg.handleReceivedInteraction(interaction, requestID, receivedAt)
+					} else {
+						log.Debug("gateway.event.decode_failed", "invalid discord INTERACTION_CREATE event", config.F("event_type", "INTERACTION_CREATE"), config.F("status", "rejected"), config.ErrorField(err))
 					}
 				}
 			}

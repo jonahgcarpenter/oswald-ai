@@ -102,7 +102,7 @@ func (b *Broker) trySteer(req *Request) (bool, error) {
 		head.steerEntries = make(map[string]*steerEntry)
 	}
 	queuedAt := time.Now()
-	head.steerInbox.Add(strings.TrimSpace(req.Prompt), req.RequestID, req.Images)
+	head.steerInbox.AddWithSource(strings.TrimSpace(req.Prompt), req.RequestID, req.PlatformMessageID, req.Images)
 	head.steerEntries[req.RequestID] = &steerEntry{req: req, queuedAt: queuedAt}
 	head.steerOrder = append(head.steerOrder, req.RequestID)
 	b.steerCount++

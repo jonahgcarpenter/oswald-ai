@@ -10,16 +10,18 @@ import (
 )
 
 type runtimeResponder struct {
-	gateway    *Gateway
-	requestID  string
-	channelID  string
-	replyToID  string
-	sessionKey string
-	authorID   string
-	stream     *discordResponseStream
-	typingMu   sync.Mutex
-	stopTyping chan struct{}
-	typingOnce sync.Once
+	gateway         *Gateway
+	requestID       string
+	channelID       string
+	replyToID       string
+	sourceMessageID string
+	sessionKey      string
+	authorID        string
+	profile         string
+	stream          *discordResponseStream
+	typingMu        sync.Mutex
+	stopTyping      chan struct{}
+	typingOnce      sync.Once
 }
 
 func newRuntimeResponder(gateway *Gateway, requestID, channelID, replyToID, sessionKey, authorID string) *runtimeResponder {
@@ -108,5 +110,8 @@ func (r *runtimeResponder) SendAgentResponse(response *agent.Response) error {
 	if response == nil {
 		return nil
 	}
-	return r.stream.Finish(response)
+	if response.Error != "" {
+		return r.stream.Finish(response)
+	}
+	return r.stream.FinishAgent(response)
 }

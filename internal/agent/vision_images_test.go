@@ -92,8 +92,23 @@ func TestVisionLoadsPreviousAttachmentWithoutGenerationOrDelivery(t *testing.T) 
 		t.Fatal("did not retain only the four latest loaded images")
 	}
 	for _, chunk := range chunks {
-		if len(chunk.Attachments) != 0 || (chunk.Tool != nil && chunk.Tool.Name == visionanalyze.Name && (len(chunk.Tool.Arguments) != 0 || chunk.Tool.ResultText != "")) {
-			t.Fatal("vision payload leaked into gateway tool stream")
+		if len(chunk.Attachments) != 0 {
+			t.Fatal("vision payload led to stream attachments")
+		}
+		if chunk.Tool == nil || chunk.Tool.Name != visionanalyze.Name {
+			continue
+		}
+		if chunk.Tool.ResultText != "" {
+			t.Fatal("vision result text leaked into gateway tool stream")
+		}
+		for key, value := range chunk.Tool.Arguments {
+			if key != "question" && key != "region" && key != "source_label" {
+				t.Fatalf("vision stream exposed unexpected argument %q", key)
+			}
+			text := fmt.Sprint(value)
+			if strings.Contains(text, "data:") || strings.Contains(text, input.Data) || (len(paths) > 0 && strings.Contains(text, paths[0])) {
+				t.Fatalf("vision stream exposed image source data in %q", key)
+			}
 		}
 	}
 	turns, err := store.RecentCompletedExchangesAfter(context.Background(), "user-1", "session", response.SessionGeneration, 0, 10)

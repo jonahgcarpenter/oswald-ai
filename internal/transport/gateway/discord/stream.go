@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,34 +12,28 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
-	websearch "github.com/jonahgcarpenter/oswald-ai/internal/tools/web_search"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 )
 
 const (
 	discordStreamEditInterval     = 800 * time.Millisecond
+	discordStreamPreviewDelay     = 4 * time.Second
+	discordStreamPreviewInterval  = 3 * time.Second
 	discordStreamCursor           = " ▉"
-	discordThinkingRenderLimit    = 2000
-	discordThinkingRetentionLimit = 8000
 	discordToolArgumentValueLimit = 120
 	discordToolStatusRenderLimit  = 2000
+	discordWorkingStatus          = "Thinking..."
+	discordSteerStatus            = "Steering the current request"
+	discordWaitingStatus          = "Waiting for your reply"
 )
 
 type discordStreamEvent struct {
-	chunk     *agent.StreamChunk
-	response  *agent.Response
-	errorText string
-	result    chan error
-	abort     bool
-}
-
-type discordToolStatus struct {
-	name      string
-	running   string
-	completed string
-	failed    string
-	done      bool
-	isError   bool
+	chunk       *agent.StreamChunk
+	response    *agent.Response
+	errorText   string
+	acknowledge bool
+	result      chan error
+	abort       bool
 }
 
 type discordLifecycleMessage struct {
@@ -50,19 +42,23 @@ type discordLifecycleMessage struct {
 }
 
 type discordResponseStream struct {
-	responder    *runtimeResponder
-	events       chan discordStreamEvent
-	startOnce    sync.Once
-	editInterval time.Duration
-	terminalMu   sync.Mutex
-	terminal     bool
+	responder       *runtimeResponder
+	events          chan discordStreamEvent
+	startOnce       sync.Once
+	editInterval    time.Duration
+	previewDelay    time.Duration
+	previewInterval time.Duration
+	terminalMu      sync.Mutex
+	terminal        bool
 }
 
 func newDiscordResponseStream(responder *runtimeResponder) *discordResponseStream {
 	return &discordResponseStream{
-		responder:    responder,
-		events:       make(chan discordStreamEvent, 128),
-		editInterval: discordStreamEditInterval,
+		responder:       responder,
+		events:          make(chan discordStreamEvent, 128),
+		editInterval:    discordStreamEditInterval,
+		previewDelay:    discordStreamPreviewDelay,
+		previewInterval: discordStreamPreviewInterval,
 	}
 }
 
@@ -86,6 +82,10 @@ func (s *discordResponseStream) Push(chunk agent.StreamChunk) {
 
 func (s *discordResponseStream) Finish(response *agent.Response) error {
 	return s.terminalEvent(discordStreamEvent{response: response})
+}
+
+func (s *discordResponseStream) FinishAgent(response *agent.Response) error {
+	return s.terminalEvent(discordStreamEvent{response: response, acknowledge: true})
 }
 
 func (s *discordResponseStream) Fail(text string) error {
@@ -114,7 +114,11 @@ func (s *discordResponseStream) run() {
 	ticker := time.NewTicker(s.editInterval)
 	defer ticker.Stop()
 
-	state := discordStreamState{stream: s}
+	state := discordStreamState{
+		stream:                  s,
+		toolDisplay:             s.responder.gateway.toolDisplayFor(s.responder.profile),
+		reactionTargetMessageID: s.responder.sourceMessageID,
+	}
 	for {
 		select {
 		case event := <-s.events:
@@ -123,6 +127,7 @@ func (s *discordResponseStream) run() {
 				continue
 			}
 			if event.response != nil {
+				state.acknowledge = event.acknowledge
 				event.result <- s.responder.gateway.deliverFinal(&state, event.response)
 				return
 			}
@@ -141,66 +146,57 @@ func (s *discordResponseStream) run() {
 }
 
 type discordStreamState struct {
-	rest            *Gateway
-	sendNonce       string
-	attachmentNonce string
-	stream          *discordResponseStream
-	active          strings.Builder
-	thinking        string
-	frozenThinking  string
-	messages        []discordLifecycleMessage
-	tool            *discordToolStatus
-	replyUsed       bool
-	replyMessageID  string
-	answerStarted   bool
-	thinkingStarted bool
-	thinkingDirty   bool
-	thinkingTrimmed bool
-	frozenTrimmed   bool
-	previewDisabled bool
-	attachmentCount int
-	attachmentErr   error
+	rest                    *Gateway
+	sendNonce               string
+	attachmentNonce         string
+	stream                  *discordResponseStream
+	active                  strings.Builder
+	progressText            string
+	progressDirty           bool
+	messages                []discordLifecycleMessage
+	sealedCount             int
+	tool                    *discordToolStatus
+	toolDisplay             config.DiscordToolDisplay
+	replyUsed               bool
+	replyMessageID          string
+	answerStarted           bool
+	previewStartedAt        time.Time
+	lastPreviewAt           time.Time
+	previewDisabled         bool
+	nextPreviewAt           time.Time
+	attachmentCount         int
+	attachmentErr           error
+	acknowledge             bool
+	reactionTargetMessageID string
+	reactionSent            bool
 }
 
 func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 	switch chunk.Type {
 	case agent.ChunkNotice:
-		s.pin(chunk.Text)
+		s.sealBoundary(discordWaitingStatus)
+		s.pin(chunk.Text, chunk.Ask)
+		return
+	case agent.ChunkSteer:
+		if chunk.PlatformMessageID != "" {
+			s.reactionTargetMessageID = chunk.PlatformMessageID
+		}
+		s.sealBoundary(discordSteerStatus)
 		return
 	case agent.ChunkStatus:
 		if s.answerStarted || strings.TrimSpace(chunk.Text) == "" {
 			return
 		}
 		s.tool = nil
-		s.thinking = ""
-		s.frozenThinking = ""
-		s.thinkingStarted = false
-		s.thinkingDirty = false
-		s.thinkingTrimmed = false
-		s.frozenTrimmed = false
 		// Newlines survive here so rich asks (fenced code blocks) render
 		// multiline. Existing single-line statuses are unaffected.
-		s.show(truncateDiscordText(sanitizeDiscordDisplayText(chunk.Text, true), discordToolStatusRenderLimit))
+		s.setProgress(truncateDiscordText(sanitizeDiscordDisplayText(chunk.Text, true), discordToolStatusRenderLimit))
 	case agent.ChunkThinking:
-		if s.answerStarted {
+		if s.answerStarted || chunk.Text == "" {
 			return
 		}
-		if chunk.Text == "" {
-			return
-		}
-		firstThinkingChunk := !s.thinkingStarted
-		if !s.thinkingStarted {
-			s.thinking = ""
-			s.frozenThinking = ""
-			s.thinkingTrimmed = false
-			s.frozenTrimmed = false
-			s.thinkingStarted = true
-			s.tool = nil
-		}
-		s.appendThinking(chunk.Text)
-		if firstThinkingChunk {
-			s.showThinking()
-		}
+		s.tool = nil
+		s.setProgress(discordWorkingStatus)
 	case agent.ChunkContent:
 		if chunk.Text == "" {
 			return
@@ -208,32 +204,21 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 		s.active.WriteString(chunk.Text)
 		if !s.answerStarted {
 			s.answerStarted = true
-			s.thinking = ""
-			s.frozenThinking = ""
-			s.thinkingStarted = false
-			s.thinkingDirty = false
-			s.thinkingTrimmed = false
-			s.frozenTrimmed = false
 			s.tool = nil
-			s.show(strings.TrimSpace(discordStreamCursor))
+			s.previewStartedAt = time.Now()
+			s.lastPreviewAt = time.Time{}
+			if s.activeMessageCount() == 0 {
+				s.setProgress(discordWorkingStatus)
+			}
 		}
 	case agent.ChunkToolCall:
 		s.active.Reset()
 		s.answerStarted = false
+		s.previewStartedAt = time.Time{}
+		s.lastPreviewAt = time.Time{}
 		continuationCleanupErr := s.discardContinuationMessages()
-		if s.thinkingStarted {
-			s.frozenThinking = latestThinkingParagraph(s.thinking)
-			s.frozenTrimmed = s.thinkingTrimmed
-		} else {
-			s.frozenThinking = ""
-			s.frozenTrimmed = false
-		}
-		s.thinking = ""
-		s.thinkingStarted = false
-		s.thinkingDirty = false
-		s.thinkingTrimmed = false
 		if chunk.Tool != nil && chunk.Tool.Name != "" {
-			status := discordToolStatusFor(chunk.Tool)
+			status := discordToolStatusFor(chunk.Tool, s.toolDisplay)
 			s.tool = &status
 		}
 		s.showTool()
@@ -245,63 +230,125 @@ func (s *discordStreamState) consume(chunk agent.StreamChunk) {
 		if chunk.Tool == nil || chunk.Tool.Name == "" {
 			return
 		}
-		if s.tool == nil || s.tool.name != chunk.Tool.Name {
-			status := discordToolStatusFor(chunk.Tool)
-			s.tool = &status
-		}
-		s.tool.done = true
-		s.tool.isError = chunk.Tool.IsError
-		s.frozenThinking = ""
-		s.frozenTrimmed = false
+		status := discordToolStatusFor(chunk.Tool, s.toolDisplay)
+		status.done = true
+		status.isError = chunk.Tool.IsError
+		s.tool = &status
 		s.showTool()
 	}
 }
 
-func (s *discordStreamState) appendThinking(text string) {
-	s.thinking += text
-	runes := []rune(s.thinking)
-	if len(runes) > discordThinkingRetentionLimit {
-		s.thinking = string(runes[len(runes)-discordThinkingRetentionLimit:])
-		s.thinkingTrimmed = true
+func (s *discordStreamState) activeMessageCount() int {
+	if s.sealedCount >= len(s.messages) {
+		return 0
 	}
-	s.thinkingDirty = true
+	return len(s.messages) - s.sealedCount
+}
+
+func (s *discordStreamState) sealBoundary(status string) {
+	if s.activeMessageCount() > 0 {
+		s.showAt(0, status)
+		if err := s.discardActiveAfterFirst(); err != nil {
+			s.previewDisabled = true
+			s.stream.responder.gateway.log().Debug("gateway.stream.preview_failed", "discord lifecycle boundary cleanup degraded", config.F("request_id", s.stream.responder.requestID), config.F("status", "degraded"), config.ErrorField(err))
+		}
+		if s.sealedCount < len(s.messages) {
+			if message := &s.messages[s.sealedCount]; message.lastDisplay == status {
+				s.remember(message.id, status)
+			}
+			s.sealedCount++
+		}
+	}
+	s.resetActiveResponse()
+}
+
+func (s *discordStreamState) resetActiveResponse() {
+	s.active.Reset()
+	s.answerStarted = false
+	s.tool = nil
+	s.progressText = ""
+	s.progressDirty = false
+	s.previewStartedAt = time.Time{}
+	s.lastPreviewAt = time.Time{}
+}
+
+func (s *discordStreamState) setProgress(content string) {
+	if strings.TrimSpace(content) == "" {
+		return
+	}
+	s.progressText = truncateDiscordText(content, discordToolStatusRenderLimit)
+	s.progressDirty = true
+	if s.activeMessageCount() == 0 {
+		s.flushProgress()
+	}
+}
+
+func (s *discordStreamState) flushProgress() {
+	if !s.progressDirty || s.progressText == "" {
+		return
+	}
+	s.progressDirty = false
+	s.showAt(0, s.progressText)
 }
 
 func (s *discordStreamState) flush() {
+	if s.progressDirty {
+		s.flushProgress()
+	}
 	if s.answerStarted {
-		s.flushAnswer()
-		return
+		s.flushPreview()
 	}
-	if s.thinkingDirty {
-		s.showThinking()
-	}
-}
-
-func (s *discordStreamState) showThinking() {
-	if s.answerStarted || !s.thinkingStarted {
-		return
-	}
-	paragraph := latestThinkingParagraph(s.thinking)
-	if paragraph == "" {
-		return
-	}
-	s.show(formatThinkingParagraph(paragraph, s.thinkingTrimmed, true, discordThinkingRenderLimit))
-	s.thinkingDirty = false
 }
 
 // pin sends a standalone message outside lifecycle tracking so later edits,
 // finishes, and aborts never alter or remove it. Parked approval asks use this
 // so the request stays in chat after the turn moves on.
-func (s *discordStreamState) pin(content string) {
+func (s *discordStreamState) pin(content string, ask *agent.AskNotice) {
 	content = truncateDiscordText(sanitizeDiscordDisplayText(content, true), discordToolStatusRenderLimit)
 	if content == "" {
 		return
 	}
-	id, err := s.send(content)
+	r := s.stream.responder
+	dg := r.gateway
+	if ask != nil && ask.Expired {
+		if expired, ok := dg.expireAskToken(ask.Kind, r.sessionKey); ok {
+			if err := dg.clearAskMessageComponents(expired.channelID, expired.messageID); err != nil {
+				dg.log().Debug("gateway.stream.preview_failed", "discord ask expiry cleanup degraded", config.F("request_id", r.requestID), config.F("status", "degraded"))
+			}
+		}
+		ask = nil
+	}
+	var components []map[string]any
+	token := ""
+	if ask != nil {
+		token = discordAskTokenID()
+		components = discordAskComponents(token, ask)
+		if len(components) == 0 {
+			ask = nil
+			token = ""
+		}
+	}
+	id, err := s.sendWithComponents(content, components)
 	if err != nil {
 		s.previewDisabled = true
-		s.stream.responder.gateway.log().Debug("gateway.stream.preview_failed", "discord lifecycle preview degraded", config.F("request_id", s.stream.responder.requestID), config.F("status", "degraded"), config.ErrorField(err))
+		dg.log().Debug("gateway.stream.preview_failed", "discord lifecycle preview degraded", config.F("request_id", r.requestID), config.F("status", "degraded"), config.ErrorField(err))
 		return
+	}
+	if ask != nil && token != "" {
+		if previous, ok := dg.expireAskToken(ask.Kind, r.sessionKey); ok {
+			_ = dg.clearAskMessageComponents(previous.channelID, previous.messageID)
+		}
+		dg.registerAskToken(token, discordAskToken{
+			kind:        ask.Kind,
+			requesterID: r.authorID,
+			profile:     r.profile,
+			channelID:   r.channelID,
+			sessionKey:  r.sessionKey,
+			messageID:   id,
+			choices:     append([]string(nil), ask.Choices...),
+			multiSelect: ask.MultiSelect,
+			expiresAt:   time.Now().Add(discordAskTokenLifetime),
+		})
 	}
 	s.remember(id, content)
 }
@@ -310,65 +357,73 @@ func (s *discordStreamState) showTool() {
 	if s.answerStarted || s.tool == nil {
 		return
 	}
-	status := s.tool.running
-	if s.tool.done && s.tool.isError {
-		status = s.tool.failed
-	} else if s.tool.done {
-		status = s.tool.completed
-	}
-	if !s.tool.done && s.frozenThinking != "" {
-		status = composeRunningToolStatus(s.frozenThinking, s.frozenTrimmed, status)
-	}
-	s.show(truncateDiscordText(status, discordToolStatusRenderLimit))
+	s.setProgress(s.tool.render())
 }
 
-func (s *discordStreamState) flushAnswer() {
+func (s *discordStreamState) flushPreview() {
 	if !s.answerStarted || s.active.Len() == 0 {
 		return
 	}
-	chunks := splitMessage(s.active.String(), 2000)
-	for i, chunk := range chunks {
-		display := chunk
-		if i == len(chunks)-1 {
-			display = discordPreviewText(chunk)
-		}
-		s.showAt(i, display)
-		if s.previewDisabled {
-			return
-		}
+	now := time.Now()
+	if s.previewStartedAt.IsZero() {
+		s.previewStartedAt = now
 	}
-}
-
-func (s *discordStreamState) show(content string) {
-	s.showAt(0, content)
+	if s.stream.previewDelay > 0 && now.Sub(s.previewStartedAt) < s.stream.previewDelay {
+		return
+	}
+	if !s.lastPreviewAt.IsZero() && s.stream.previewInterval > 0 && now.Sub(s.lastPreviewAt) < s.stream.previewInterval {
+		return
+	}
+	if s.activeMessageCount() == 0 {
+		s.setProgress(discordWorkingStatus)
+		return
+	}
+	s.showAt(0, discordPreviewText(s.active.String()))
+	s.lastPreviewAt = now
 }
 
 func (s *discordStreamState) showAt(index int, content string) {
-	if s.previewDisabled || content == "" || index < 0 || index > len(s.messages) {
+	activeCount := s.activeMessageCount()
+	if s.previewDisabled || content == "" || index < 0 || index > activeCount {
 		return
 	}
-	if index < len(s.messages) && content == s.messages[index].lastDisplay {
+	if !s.nextPreviewAt.IsZero() && time.Now().Before(s.nextPreviewAt) {
+		return
+	}
+	absolute := s.sealedCount + index
+	if index < activeCount && content == s.messages[absolute].lastDisplay {
 		return
 	}
 
 	var err error
-	if index == len(s.messages) {
+	if index == activeCount {
 		messageID, sendErr := s.send(content)
 		err = sendErr
 		if err == nil {
 			s.messages = append(s.messages, discordLifecycleMessage{id: messageID, lastDisplay: content})
 		}
 	} else {
-		err = s.stream.responder.gateway.editMessage(s.stream.responder.channelID, s.messages[index].id, content)
+		err = s.stream.responder.gateway.editMessage(s.stream.responder.channelID, s.messages[absolute].id, content)
 		if err == nil {
-			s.messages[index].lastDisplay = content
+			s.messages[absolute].lastDisplay = content
 		}
 	}
 	if err != nil {
+		var rateLimit discordRateLimitError
+		if errors.As(err, &rateLimit) {
+			delay := rateLimit.retryAfter
+			if delay <= 0 {
+				delay = time.Second
+			}
+			s.nextPreviewAt = time.Now().Add(delay)
+			s.stream.responder.gateway.log().Debug("gateway.stream.preview_rate_limited", "deferred discord lifecycle preview edit", config.F("request_id", s.stream.responder.requestID), config.F("status", "degraded"), config.F("retry_after_ms", delay.Milliseconds()))
+			return
+		}
 		s.previewDisabled = true
 		s.stream.responder.gateway.log().Debug("gateway.stream.preview_failed", "discord lifecycle preview degraded", config.F("request_id", s.stream.responder.requestID), config.F("status", "degraded"), config.ErrorField(err))
 		return
 	}
+	s.nextPreviewAt = time.Time{}
 	s.stream.responder.stopTypingIndicator()
 }
 
@@ -383,195 +438,6 @@ func discordPreviewText(text string) string {
 		preview += "\n```"
 	}
 	return preview + discordStreamCursor
-}
-
-func latestThinkingParagraph(text string) string {
-	normalized := strings.ReplaceAll(text, "\r\n", "\n")
-	normalized = strings.ReplaceAll(normalized, "\r", "\n")
-	lines := strings.Split(normalized, "\n")
-	current := make([]string, 0, len(lines))
-	last := ""
-	for _, line := range lines {
-		if strings.TrimSpace(line) == "" {
-			if paragraph := strings.TrimSpace(strings.Join(current, "\n")); paragraph != "" {
-				last = paragraph
-			}
-			current = current[:0]
-			continue
-		}
-		current = append(current, line)
-	}
-	if paragraph := strings.TrimSpace(strings.Join(current, "\n")); paragraph != "" {
-		return paragraph
-	}
-	return last
-}
-
-func formatThinkingParagraph(paragraph string, omitted, cursor bool, limit int) string {
-	paragraph = sanitizeDiscordDisplayText(paragraph, true)
-	if paragraph == "" || limit <= 0 {
-		return ""
-	}
-	render := func(text string, showOmission bool) string {
-		lines := make([]string, 0, strings.Count(text, "\n")+2)
-		if showOmission {
-			lines = append(lines, "-# [earlier part omitted]")
-		}
-		for _, line := range strings.Split(text, "\n") {
-			lines = append(lines, "-# "+line)
-		}
-		if cursor && len(lines) > 0 {
-			lines[len(lines)-1] += discordStreamCursor
-		}
-		return strings.Join(lines, "\n")
-	}
-
-	if full := render(paragraph, omitted); discordContentLength(full) <= limit {
-		return full
-	}
-
-	runes := []rune(paragraph)
-	low, high := 0, len(runes)-1
-	best := ""
-	for low <= high {
-		mid := low + (high-low)/2
-		candidate := strings.TrimLeftFunc(string(runes[mid:]), unicode.IsSpace)
-		rendered := render(candidate, true)
-		if discordContentLength(rendered) <= limit {
-			best = rendered
-			high = mid - 1
-		} else {
-			low = mid + 1
-		}
-	}
-	return best
-}
-
-func composeRunningToolStatus(paragraph string, omitted bool, status string) string {
-	status = truncateDiscordText(status, discordToolStatusRenderLimit)
-	separator := "\n\n"
-	thinkingBudget := discordToolStatusRenderLimit - discordContentLength(status) - discordContentLength(separator)
-	thinking := formatThinkingParagraph(paragraph, omitted, false, thinkingBudget)
-	if thinking == "" {
-		return status
-	}
-	return thinking + separator + status
-}
-
-func discordToolStatusFor(tool *agent.ToolStreamPayload) discordToolStatus {
-	name := sanitizeDiscordInline(tool.Name)
-	query := toolStringArgument(tool.Arguments, "query")
-	if tool.WebSearch != nil && tool.WebSearch.Query != "" {
-		query = tool.WebSearch.Query
-	}
-
-	switch tool.Name {
-	case websearch.Name:
-		completed := "Searched the web for " + quoteToolDetail(query)
-		if tool.WebSearch != nil && tool.WebSearch.IsDegraded {
-			completed += " with limited sources"
-		}
-		return actionToolStatus(tool.Name, "Searching the web for "+quoteToolDetail(query), completed, "Web search failed for "+quoteToolDetail(query))
-	default:
-		detail := formatMCPToolArguments(tool.Arguments)
-		return actionToolStatus(tool.Name, "Running `"+name+"`"+detail, "Completed `"+name+"`"+detail, "Failed `"+name+"`"+detail)
-	}
-}
-
-func actionToolStatus(name, running, completed, failed string) discordToolStatus {
-	return discordToolStatus{
-		name:      name,
-		running:   truncateDiscordText(running+"...", discordToolStatusRenderLimit),
-		completed: truncateDiscordText(completed+".", discordToolStatusRenderLimit),
-		failed:    truncateDiscordText(failed+".", discordToolStatusRenderLimit),
-	}
-}
-
-func toolStringArgument(args map[string]interface{}, key string) string {
-	value, _ := args[key].(string)
-	return strings.TrimSpace(value)
-}
-
-func quoteToolDetail(value string) string {
-	value = sanitizeDiscordDisplayText(value, false)
-	if value == "" {
-		value = "the requested information"
-	}
-	return strconv.Quote(truncateDiscordText(value, discordToolArgumentValueLimit))
-}
-
-func formatMCPToolArguments(args map[string]interface{}) string {
-	keys := make([]string, 0, len(args))
-	for key := range args {
-		if !isSensitiveToolArgument(key) {
-			keys = append(keys, key)
-		}
-	}
-	sort.Strings(keys)
-	parts := make([]string, 0, len(keys))
-	for _, key := range keys {
-		value, ok := formatToolArgumentValue(args[key])
-		if !ok {
-			continue
-		}
-		parts = append(parts, sanitizeDiscordInline(key)+"="+value)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return " with " + strings.Join(parts, ", ")
-}
-
-func formatToolArgumentValue(value interface{}) (string, bool) {
-	switch typed := value.(type) {
-	case string:
-		return quoteToolDetail(typed), true
-	case bool:
-		return strconv.FormatBool(typed), true
-	case float64:
-		return strconv.FormatFloat(typed, 'f', -1, 64), true
-	case float32:
-		return strconv.FormatFloat(float64(typed), 'f', -1, 32), true
-	case int:
-		return strconv.Itoa(typed), true
-	case int64:
-		return strconv.FormatInt(typed, 10), true
-	case []string:
-		values := make([]string, 0, min(len(typed), 4))
-		for i, item := range typed {
-			if i == 4 {
-				break
-			}
-			values = append(values, quoteToolDetail(item))
-		}
-		return "[" + strings.Join(values, ", ") + "]", true
-	case []interface{}:
-		values := make([]string, 0, min(len(typed), 4))
-		for i, item := range typed {
-			if i == 4 {
-				break
-			}
-			formatted, ok := formatToolArgumentValue(item)
-			if !ok {
-				return "", false
-			}
-			values = append(values, formatted)
-		}
-		return "[" + strings.Join(values, ", ") + "]", true
-	default:
-		return "", false
-	}
-}
-
-func isSensitiveToolArgument(key string) bool {
-	normalized := strings.ToLower(strings.TrimSpace(key))
-	normalized = strings.NewReplacer("-", "_", ".", "_", " ", "_").Replace(normalized)
-	for _, fragment := range []string{"auth", "bearer", "credential", "password", "passwd", "passphrase", "secret", "token", "cookie", "header", "key", "jwt", "session"} {
-		if strings.Contains(normalized, fragment) {
-			return true
-		}
-	}
-	return false
 }
 
 func sanitizeDiscordInline(value string) string {
@@ -603,20 +469,24 @@ func truncateDiscordText(value string, limit int) string {
 	if limit <= 3 {
 		return ""
 	}
-	remaining := limit - 3
-	var result strings.Builder
-	for _, r := range value {
-		units := 1
-		if r > 0xffff {
-			units = 2
+	suffix := "..."
+	prefix := discordTruncateRunes(value, limit-discordContentLength(suffix))
+	state := scanDiscordFenceState(prefix, discordFenceState{})
+	if state.open {
+		fenceSuffix := "\n...\n```"
+		if discordContentLength(fenceSuffix) < limit {
+			candidate := discordTruncateRunes(value, limit-discordContentLength(fenceSuffix))
+			if scanDiscordFenceState(candidate, discordFenceState{}).open {
+				return candidate + fenceSuffix
+			}
 		}
-		if units > remaining {
-			break
+		closeSuffix := "\n```"
+		candidate := discordTruncateRunes(value, limit-discordContentLength(closeSuffix))
+		if scanDiscordFenceState(candidate, discordFenceState{}).open {
+			return candidate + closeSuffix
 		}
-		result.WriteRune(r)
-		remaining -= units
 	}
-	return result.String() + "..."
+	return prefix + suffix
 }
 
 func (s *discordStreamState) finish(response *agent.Response) (resultErr error) {
@@ -635,11 +505,16 @@ func (s *discordStreamState) finish(response *agent.Response) (resultErr error) 
 	log := s.stream.responder.gateway.log()
 	log.Debug("gateway.response.prepared", "prepared discord response", config.F("request_id", s.stream.responder.requestID), config.F("chunk_count", len(chunks)), config.F("response_chars", len(responseText)), config.F("model", response.Model))
 
+	sealed := s.sealedCount
+	if sealed > len(s.messages) {
+		sealed = len(s.messages)
+	}
 	for i, chunk := range chunks {
-		if i == len(s.messages) {
+		absolute := sealed + i
+		if absolute == len(s.messages) {
 			s.messages = append(s.messages, discordLifecycleMessage{})
 		}
-		message := &s.messages[i]
+		message := &s.messages[absolute]
 		if message.id != "" && message.lastDisplay != chunk {
 			err := s.restGateway().editMessage(s.stream.responder.channelID, message.id, chunk)
 			if errors.Is(err, discordHTTPError(404)) {
@@ -661,7 +536,7 @@ func (s *discordStreamState) finish(response *agent.Response) (resultErr error) 
 		message.lastDisplay = chunk
 		s.remember(message.id, chunk)
 	}
-	for i := len(s.messages) - 1; i >= len(chunks); i-- {
+	for i := len(s.messages) - 1; i >= sealed+len(chunks); i-- {
 		if err := s.delete(s.messages[i].id, true); err != nil {
 			return err
 		}
@@ -672,6 +547,10 @@ func (s *discordStreamState) finish(response *agent.Response) (resultErr error) 
 		status = "degraded"
 	}
 	log.Debug("gateway.response.sent", "sent discord response", config.F("request_id", s.stream.responder.requestID), config.F("chunk_count", len(chunks)), config.F("status", status))
+	if attachmentErr == nil && s.acknowledge && !s.reactionSent {
+		s.reactionSent = true
+		s.stream.responder.addCompletionReaction(s.reactionTargetMessageID)
+	}
 	return nil
 }
 
@@ -725,8 +604,11 @@ func (s *discordStreamState) fail(text string) error {
 }
 
 func (s *discordStreamState) discardLifecycleMessages() error {
-	messages := s.messages
-	s.messages = nil
+	if s.sealedCount > len(s.messages) {
+		s.sealedCount = len(s.messages)
+	}
+	messages := append([]discordLifecycleMessage(nil), s.messages[s.sealedCount:]...)
+	s.messages = s.messages[:s.sealedCount]
 	var deleteErr error
 	for i := len(messages) - 1; i >= 0; i-- {
 		if err := s.delete(messages[i].id, true); err != nil {
@@ -744,12 +626,17 @@ func (s *discordStreamState) discardLifecycleMessages() error {
 }
 
 func (s *discordStreamState) discardContinuationMessages() error {
-	if len(s.messages) <= 1 {
+	return s.discardActiveAfterFirst()
+}
+
+func (s *discordStreamState) discardActiveAfterFirst() error {
+	if s.activeMessageCount() <= 1 {
 		return nil
 	}
-	kept := s.messages[:1]
+	base := s.sealedCount
+	kept := append([]discordLifecycleMessage(nil), s.messages[:base+1]...)
 	var deleteErr error
-	for i, message := range s.messages[1:] {
+	for i, message := range s.messages[base+1:] {
 		if err := s.delete(message.id, false); err != nil {
 			deleteErr = errors.Join(deleteErr, fmt.Errorf("delete continuation lifecycle message %d: %w", i+2, err))
 			kept = append(kept, message)
@@ -760,6 +647,10 @@ func (s *discordStreamState) discardContinuationMessages() error {
 }
 
 func (s *discordStreamState) send(content string) (string, error) {
+	return s.sendWithComponents(content, nil)
+}
+
+func (s *discordStreamState) sendWithComponents(content string, components []map[string]any) (string, error) {
 	replyToID := ""
 	if !s.replyUsed {
 		replyToID = s.stream.responder.replyToID
@@ -769,6 +660,9 @@ func (s *discordStreamState) send(content string) (string, error) {
 	}
 	dg := s.restGateway()
 	payload := map[string]any{"content": content, "nonce": s.sendNonce, "enforce_nonce": true}
+	if len(components) > 0 {
+		payload["components"] = components
+	}
 	if replyToID != "" {
 		payload["message_reference"] = map[string]string{"message_id": replyToID}
 	}

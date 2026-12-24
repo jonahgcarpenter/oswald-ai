@@ -23,13 +23,20 @@ logs, and listeners can outlive `Run` until process exit.
 providers | model | delegation | api | tools | plugins | skills | runtime | retention | config | env | help` with exit codes 0/1/2 and injectable
 stdio. Every group answers `help|-h|--help` on stdout (exit 0), and every leaf
 command answers `<command> --help` the same way via the shared
-`cli/help.WantsHelp` check placed before any scope resolution or parsing. `setup` seeds missing entries only and rolls back partial state; `profile create` scaffolds
-one private subtree (`.env`, minimal `config.yaml`, approved-schema `state.db`, root `SOUL.md`
+`cli/help.WantsHelp` check placed before any scope resolution or parsing. `setup` seeds missing entries only by default and rolls back partial state; `setup --interactive`
+runs a guided first-run configuration flow that validates a candidate config/env pair before
+atomically creating config.yaml/.env/SOUL.md only when config.yaml and .env are absent, and
+`setup --from-env` consumes the allowlisted initial-setup-only `OSWALD_SETUP_*` variables
+(`PROVIDER_URL`, `MODEL` required; optional provider/API keys, Discord token, BlueBubbles URL/password)
+with fail-closed validation and private permissions — these variables are never a runtime override
+surface. `profile create` scaffolds one private subtree (`.env`, minimal `config.yaml`, approved-schema `state.db`, root `SOUL.md`
 copy) and `profile delete` refuses `default` over an explicit `y`/`yes`. `mcp auth` is the only
 interactive OAuth path. `platforms <name> <enable|disable>` flips only the global
 `platforms.<name>.enabled` flag (`discord|bluebubbles|api`, exact match, no aliases) through the
-mediated write path (staged validation, last-known-good, atomic replace); `gateway` owns only
-`gateway.multiplex_profiles + profile_routes`. `config` is read-only (`show|get|validate`).
+mediated write path (staged validation, last-known-good, atomic replace); `platforms tool-display
+<show|set|unset> [minimal|full] [--profile NAME]` edits `platforms.discord.tool_display` through the
+profile scope fence and hot-applies (default `full`); `platforms channel-overrides` owns per-channel
+model routes; `gateway` owns only `gateway.multiplex_profiles + profile_routes`. `config` is read-only (`show|get|validate`).
 Scoped groups mirror the top-level `config.yaml` keys one-to-one: `providers` → `providers.*`,
 `model` → `model.*`, `api` → `api.key`, `gateway` → `gateway.*`, `platforms` → `platforms.*`,
 `tools` → `tools.*`, `runtime` → `runtime.*`, `retention` → `session_retention.*`,
@@ -43,8 +50,15 @@ calling scope (`OSWALD_HOME` profile): reads (`show`, `get`, `list`,
 contradiction. Global mutations (`gateway` writes, `platforms`, `runtime`) and profile
 lifecycle (`profile create|rename|delete`) additionally require the default scope.
 `commands/` holds the `Definition/Request/Result/Handler` contract and
-`/name` parsing; `builtin/` registers the eight public handlers (`/help`, `/new`, `/stop`,
-`/approve`, `/deny`, `/compact`, `/queue`, `/model`).
+`/name` parsing; `builtin/` registers the nine public handlers (`/help`, `/new`, `/stop`,
+`/approve`, `/deny`, `/compact`, `/export`, `/queue`, `/model`).
+
+Command surface by gateway:
+
+| Surface | Commands |
+|---|---|
+| Discord / iMessage | Registered public commands via leading `/`; Discord also registers native slash commands mirroring the public command set. Group admission still applies to message commands; `/help` renders `Service.Definitions()`, so optional `/compact` and `/model` appear only when wired. |
+| OpenAI-compatible API | None; leading `/` is rejected before runtime. |
 
 ## Validation and reload (how edits take effect)
 
@@ -95,7 +109,8 @@ fires twice, so rapid successive writes coalesce.
   as the next turn.
 - `/model` shows `Current: <provider>/<model>` with `(context N)` when the window was
   reported, plus configured providers and (when configured) a numbered `Favorites:`
-  section (max 5, `model_favorites` in `state_meta`); `/model <provider>`
+  section (max 5, `model_favorites` in `state_meta`, sorted by ID ascending; new
+  entries reuse the lowest unused ID while existing entries keep their IDs); `/model <provider>`
   lists that provider's models live (capped at 40 with an ellipsis note); `/model
   <provider>/<model>` pins the conversation — live from the next turn, survives `/new`, changed
   only by setting another model; `/model <number>` pins that favorite; `/model fav
@@ -110,6 +125,11 @@ fires twice, so rapid successive writes coalesce.
 - `/compact` forces markdown summarization of the turns older than the 15K-token keep tail in-lane, flags
   them `compacted=1`, merges with the previous summary, and caches the result; the result applies to the next reply
   (no-op when history fits the keep tail). Auto compaction fires at 70% input pressure the same way, on the session's resolved model.
+- `/export` returns one versioned JSON attachment for the current session only: platform and session
+  metadata, the stored system prompt as the first message, delivered messages (including compacted
+  originals), and the cached compaction injection when present. It is read-only, never creates or
+  refreshes a session, excludes pending/failed exchanges and earlier generations, and fails explicitly
+  above the shared attachment limit without truncation.
 - Server binaries never import the `cli` tree.
 
 ## Tests

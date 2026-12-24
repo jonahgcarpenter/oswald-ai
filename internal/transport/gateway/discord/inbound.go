@@ -79,8 +79,14 @@ func (dg *Gateway) handleReceivedMessage(msg MessageCreate, requestID string, re
 
 	publicUserText := msg.Content
 	re := regexp.MustCompile(`<a?:([^:]+):\d+>`)
-	text := strings.ReplaceAll(msg.Content, mention1, "")
-	text = strings.ReplaceAll(text, mention2, "")
+	// Strip only the leading invocation mention; later mentions and plain
+	// "Oswald" references stay in the prompt.
+	text := trimmedContent
+	if strings.HasPrefix(text, mention1) {
+		text = strings.TrimPrefix(text, mention1)
+	} else if strings.HasPrefix(text, mention2) {
+		text = strings.TrimPrefix(text, mention2)
+	}
 	text = strings.TrimSpace(text)
 	text = re.ReplaceAllString(text, ":$1:")
 	text = resolveMentions(text, msg.Mentions)
@@ -176,6 +182,8 @@ func (dg *Gateway) handleReceivedMessage(msg MessageCreate, requestID string, re
 	rememberCronChannel(sessionKey, msg.ChannelID)
 
 	responder := newRuntimeResponder(dg, requestID, msg.ChannelID, replyToID, sessionKey, msg.Author.ID)
+	responder.profile = principal.CanonicalUserID
+	responder.sourceMessageID = msg.ID
 	// The plain conversation name rides alongside the formatted chat label
 	// for the session origin record: peer name in DMs, channel name in groups.
 	chatDisplayName := msg.Author.Username

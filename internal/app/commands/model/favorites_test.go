@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"testing"
 
@@ -28,24 +29,25 @@ func (f *fakeFavs) AddModelFavorite(_ context.Context, _, provider, model string
 	if f.addErr != nil {
 		return nil, f.addErr
 	}
-	for i, fav := range f.favorites {
+	for _, fav := range f.favorites {
 		if fav.Provider == provider && fav.Model == model {
-			// Re-add keeps the stable ID, moves the entry to the front.
-			kept := append([]memory.ModelFavorite{{ID: fav.ID, Provider: provider, Model: model}}, append(f.favorites[:i:i], f.favorites[i+1:]...)...)
-			f.favorites = kept
+			// Re-add keeps the stable ID and ascending order.
 			return append([]memory.ModelFavorite(nil), f.favorites...), nil
 		}
 	}
 	if len(f.favorites) >= 5 {
 		return nil, errors.New("full")
 	}
-	next := 1
+	used := map[int]bool{}
 	for _, fav := range f.favorites {
-		if fav.ID >= next {
-			next = fav.ID + 1
-		}
+		used[fav.ID] = true
 	}
-	f.favorites = append([]memory.ModelFavorite{{ID: next, Provider: provider, Model: model}}, f.favorites...)
+	id := 1
+	for used[id] {
+		id++
+	}
+	f.favorites = append(f.favorites, memory.ModelFavorite{ID: id, Provider: provider, Model: model})
+	sort.Slice(f.favorites, func(i, j int) bool { return f.favorites[i].ID < f.favorites[j].ID })
 	return append([]memory.ModelFavorite(nil), f.favorites...), nil
 }
 
@@ -74,7 +76,7 @@ func favRouter() *fakeRouter {
 
 func TestShowRendersFavoritesSection(t *testing.T) {
 	router := favRouter()
-	favs := &fakeFavs{favorites: []memory.ModelFavorite{{ID: 3, Provider: "anthropic", Model: "opus-4-5"}, {ID: 7, Provider: "example", Model: "model-a"}}}
+	favs := &fakeFavs{favorites: []memory.ModelFavorite{{ID: 7, Provider: "example", Model: "model-a"}, {ID: 3, Provider: "anthropic", Model: "opus-4-5"}}}
 	result, err := NewWithFavorites(router, &fakePins{}, &fakeDefaults{}, favs).Execute(context.Background(), testRequest())
 	if err != nil {
 		t.Fatal(err)

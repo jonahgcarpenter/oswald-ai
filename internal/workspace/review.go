@@ -108,7 +108,7 @@ func EscalationStatusDiscordText(reason, command string) string {
 		command = string(runes[:1200]) + "\u2026"
 	}
 	command = strings.ReplaceAll(command, "`", "'")
-	return "**Security review \u2014 decision needed** (" + strings.TrimSpace(reason) + "). Full command:\n```bash\n" + command + "\n```\nReply `/approve` to run it exactly as shown, or `/deny` to refuse it. Expires in 5 minutes."
+	return "**Security review \u2014 decision needed** (" + strings.TrimSpace(reason) + "). Full command:\n```bash\n" + command + "\n```\nUse the buttons below or reply `/approve` to run it exactly as shown, or `/deny` to refuse it. Expires in 5 minutes."
 }
 
 // EscalationExpiredDiscordText renders the expiry follow-up as Discord markdown.

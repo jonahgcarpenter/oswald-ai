@@ -155,6 +155,33 @@ func TestIMessageLinkFirstMentionStillInvokes(t *testing.T) {
 	}
 }
 
+func TestIMessageCoalescesRapidPartsIntoSingleTurn(t *testing.T) {
+	bb := newFakeBlueBubbles(t)
+	defer bb.server.Close()
+	g, b, model := newIMessageTestGateway(t, bb.server.URL)
+	defer b.Shutdown()
+	g.coalesceQuiet = 20 * time.Millisecond
+	g.coalesceMaxHold = 100 * time.Millisecond
+
+	handle := messageHandle{Address: "+15551234567"}
+	chats := []messageChat{{GUID: "chat-direct", Style: chatStyleDirect}}
+	now := time.Now()
+	g.enqueueCoalesced(webhookMessage{GUID: "coalesce-1", Text: "first bubble", Handle: handle, Chats: chats}, "req-coalesce-1", now)
+	g.enqueueCoalesced(webhookMessage{GUID: "coalesce-2", Text: "second bubble", Handle: handle, Chats: chats}, "req-coalesce-2", now)
+	requests := waitForPrimaryIMessageRequests(t, model, 1)
+	if len(requests) != 1 {
+		t.Fatalf("coalesced requests=%d, want 1", len(requests))
+	}
+	got := requests[0].Messages[len(requests[0].Messages)-1].Content
+	if !strings.Contains(got, "first bubble") || !strings.Contains(got, "second bubble") {
+		t.Fatalf("coalesced prompt lost parts: %q", got)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if len(model.primaryRequests()) != 1 {
+		t.Fatalf("coalesced parts started extra turns: %d", len(model.primaryRequests()))
+	}
+}
+
 func TestIMessageLeadingMentionInDirectMessageIsStrippedNotGated(t *testing.T) {
 	bb := newFakeBlueBubbles(t)
 	defer bb.server.Close()

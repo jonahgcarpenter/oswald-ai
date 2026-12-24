@@ -39,11 +39,346 @@ import (
 
 func TestDiscordWebSearchStatusReportsDegradation(t *testing.T) {
 	status := discordToolStatusFor(&agent.ToolStreamPayload{
-		Name:      "web_search",
-		WebSearch: &agent.ToolStreamSearchPayload{Query: "current pricing", IsDegraded: true},
+		Name: "web_search",
+		WebSearch: &agent.ToolStreamSearchPayload{
+			Query: "current pricing", IsDegraded: true,
+			Results:             make([]agent.ToolStreamSearchResult, 5),
+			UnresponsiveEngines: []string{"example-engine"},
+		},
 	})
-	if status.completed != "Searched the web for \"current pricing\" with limited sources." {
+	if status.completed != "Searched the web for `current pricing` (5 results, 1 unresponsive engine, limited sources)." {
 		t.Fatalf("completed status = %q", status.completed)
+	}
+}
+
+func TestDiscordToolStatusDurationAndFailureWording(t *testing.T) {
+	tests := []struct {
+		name string
+		tool *agent.ToolStreamPayload
+		want string
+	}{
+		{
+			name: "web search degraded duration",
+			tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 420, WebSearch: &agent.ToolStreamSearchPayload{Query: "synthetic query", IsDegraded: true}},
+			want: "Searched the web for `synthetic query` (0 results, limited sources) in 420ms.",
+		},
+		{
+			name: "web search failed seconds",
+			tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 1200, WebSearch: &agent.ToolStreamSearchPayload{Query: "synthetic query"}},
+			want: "Web search failed for `synthetic query` in 1.2s.",
+		},
+		{
+			name: "generic completed",
+			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}, DurationMS: 25},
+			want: "Completed `read_file` in 25ms · `notes.txt`.",
+		},
+		{
+			name: "generic failed long duration",
+			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}, DurationMS: 12000},
+			want: "Failed `read_file` in 12s · `notes.txt`.",
+		},
+		{
+			name: "zero duration omitted",
+			tool: &agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}},
+			want: "Completed `read_file` · `notes.txt`.",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status := discordToolStatusFor(tc.tool)
+			got := status.completed
+			if strings.HasPrefix(tc.want, "Web search failed") || strings.HasPrefix(tc.want, "Failed") {
+				got = status.failed
+			}
+			if got != tc.want {
+				t.Fatalf("status = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDiscordToolCodeBlockFormats(t *testing.T) {
+	tests := []struct {
+		name string
+		tool *agent.ToolStreamPayload
+		want string
+	}{
+		{
+			name: "terminal",
+			tool: &agent.ToolStreamPayload{Name: "terminal", Arguments: map[string]interface{}{"command": "git status --short"}},
+			want: "Running `terminal`...\n\n```bash\ngit status --short\n```",
+		},
+		{
+			name: "execute code",
+			tool: &agent.ToolStreamPayload{Name: "execute_code", Arguments: map[string]interface{}{"code": "print(sum(range(3)))"}},
+			want: "Running `execute_code`...\n\n```python\nprint(sum(range(3)))\n```",
+		},
+		{
+			name: "patch",
+			tool: &agent.ToolStreamPayload{Name: "patch", Arguments: map[string]interface{}{
+				"path": "notes/example.txt", "old_string": "old line", "new_string": "new line",
+			}},
+			want: "Running `patch` · `notes/example.txt`...\n\n```diff\n-old line\n+new line\n```",
+		},
+		{
+			name: "write file preview",
+			tool: &agent.ToolStreamPayload{Name: "write_file", Arguments: map[string]interface{}{
+				"path": "notes/example.md", "content": "# Example\n\nBody",
+			}},
+			want: "Running `write_file` · `notes/example.md` · 3 lines · 15 bytes...\n\n```markdown\n# Example\n\nBody\n```",
+		},
+		{
+			name: "vision question quote",
+			tool: &agent.ToolStreamPayload{Name: "vision_analyze", Arguments: map[string]interface{}{
+				"question": "What colour is the car?", "source_label": "example.com/photo.jpg",
+			}},
+			want: "Running `vision_analyze` · `example.com/photo.jpg`...\n\n> What colour is the car?",
+		},
+		{
+			name: "image prompt quote",
+			tool: &agent.ToolStreamPayload{Name: "image_generate", Arguments: map[string]interface{}{
+				"prompt": "A watercolor lighthouse at dawn", "aspect_ratio": "landscape", "source_label": "example.com/input.jpg",
+			}},
+			want: "Running `image_generate` · landscape · source `example.com/input.jpg`...\n\n> A watercolor lighthouse at dawn",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status := discordToolStatusFor(tc.tool)
+			if got := status.render(); got != tc.want {
+				t.Fatalf("render = %q, want %q", got, tc.want)
+			}
+			status.done = true
+			got := status.render()
+			if !strings.Contains(got, "\n\n```") && !strings.Contains(got, "\n\n> ") {
+				t.Fatalf("completed render lost body: %q", got)
+			}
+			if !strings.Contains(got, "Completed `") {
+				t.Fatalf("completed render = %q", got)
+			}
+		})
+	}
+}
+
+func TestDiscordToolCodeBlockLimitsAndFences(t *testing.T) {
+	long := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name:      "terminal",
+		Arguments: map[string]interface{}{"command": strings.Repeat("echo synthetic\n", 400)},
+	})
+	rendered := long.render()
+	if discordContentLength(rendered) > discordToolStatusRenderLimit || !strings.Contains(rendered, "… [truncated]") || !strings.HasSuffix(rendered, "\n```") || !strings.Contains(rendered, "\n```bash\n") {
+		t.Fatalf("long status did not remain a bounded code block: len=%d tail=%q", discordContentLength(rendered), rendered[max(0, len(rendered)-40):])
+	}
+	fenced := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name:      "terminal",
+		Arguments: map[string]interface{}{"command": "printf '```'\necho done"},
+	}).render()
+	if !strings.Contains(fenced, "\n````bash\n") || !strings.HasSuffix(fenced, "\n````") {
+		t.Fatalf("command backticks broke the outer fence: %q", fenced)
+	}
+	preview := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name:      "write_file",
+		Arguments: map[string]interface{}{"path": "notes/example.go", "content": strings.Repeat("line\n", 30)},
+	}).render()
+	if !strings.Contains(preview, "\n```go\n") || !strings.Contains(preview, "… [truncated]") || strings.Count(preview, "\nline") > 24 {
+		t.Fatalf("write_file preview not bounded: %q", preview)
+	}
+	inline := discordToolStatusFor(&agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}}).render()
+	if strings.Contains(inline, "```") || inline != "Running `read_file` · `notes.txt`..." {
+		t.Fatalf("non-block tool changed format: %q", inline)
+	}
+	console := discordToolStatusFor(&agent.ToolStreamPayload{Name: "browser_console", Arguments: map[string]interface{}{"expression": "document.title"}}).render()
+	if console != "Running `browser_console` with expression=\"document.title\"..." {
+		t.Fatalf("browser_console lost inline format: %q", console)
+	}
+}
+
+func TestDiscordToolDisplayModesAndMarkdown(t *testing.T) {
+	terminal := &agent.ToolStreamPayload{Name: "terminal", Arguments: map[string]interface{}{"command": "git status --short"}}
+	minimal := discordToolStatusFor(terminal, config.DiscordToolDisplayMinimal).render()
+	if minimal != "Running `terminal`..." {
+		t.Fatalf("minimal terminal = %q", minimal)
+	}
+	minimalSearch := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name: "web_search", DurationMS: 420, WebSearch: &agent.ToolStreamSearchPayload{Query: "synthetic", IsDegraded: true},
+	}, config.DiscordToolDisplayMinimal)
+	if minimalSearch.completed != "Completed `web_search` with limited sources in 420ms." {
+		t.Fatalf("minimal web search = %q", minimalSearch.completed)
+	}
+	full := discordToolStatusFor(terminal, config.DiscordToolDisplayFull).render()
+	if full != "Running `terminal`...\n\n```bash\ngit status --short\n```" {
+		t.Fatalf("full terminal = %q", full)
+	}
+	longContent := strings.Repeat("A full memory sentence. ", 12)
+	status := discordToolStatusFor(&agent.ToolStreamPayload{Name: "memory", Arguments: map[string]interface{}{
+		"action": "add", "target": "user", "content": longContent,
+	}})
+	rendered := status.render()
+	if !strings.Contains(rendered, "Running `memory` · target `user`...") || !strings.Contains(rendered, "**Add**\n"+strings.TrimSpace(longContent)) {
+		t.Fatalf("memory content not shown in full: %q", rendered)
+	}
+	vault := discordToolStatusFor(&agent.ToolStreamPayload{Name: "browser_vault_save_login", Arguments: map[string]interface{}{"identifier": "alice@example.com"}})
+	if vault.render() != "Running `browser_vault_save_login`..." {
+		t.Fatalf("vault exposed arguments: %q", vault.render())
+	}
+	nested := discordToolStatusFor(&agent.ToolStreamPayload{Name: "mcp__example__create", Arguments: map[string]interface{}{
+		"owner": "acme", "title": "Crash on login", "options": map[string]interface{}{"assignee": "alice"},
+	}}).render()
+	if nested != "Running `mcp__example__create` · options.assignee `alice` · owner `acme` · title \"Crash on login\"..." {
+		t.Fatalf("nested MCP metadata = %q", nested)
+	}
+}
+
+func TestDiscordStreamHonorsMinimalProfileDisplay(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{
+		Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError),
+		replyIndex: make(map[string]replyContext),
+		ToolDisplayForProfile: func(profile string) config.DiscordToolDisplay {
+			if profile == "alice" {
+				return config.DiscordToolDisplayMinimal
+			}
+			return config.DiscordToolDisplayFull
+		},
+	}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.profile = "alice"
+	r.stream.editInterval = 5 * time.Millisecond
+	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "processing"})
+	waitForDiscordMessages(t, rest, 1)
+	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "terminal", Arguments: map[string]interface{}{"command": "git status --short"}}})
+	waitForDiscordEdit(t, rest, "sent-1", "Running `terminal`...")
+	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "terminal", Arguments: map[string]interface{}{"command": "git status --short"}, DurationMS: 25}})
+	waitForDiscordEdit(t, rest, "sent-1", "Completed `terminal` in 25ms.")
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "Done."}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDiscordToolCodeBlockFailureStatus(t *testing.T) {
+	status := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name: "terminal", Arguments: map[string]interface{}{"command": "false"}, DurationMS: 1200, IsError: true,
+	})
+	status.done = true
+	status.isError = true
+	want := "Failed `terminal` in 1.2s.\n\n```bash\nfalse\n```"
+	if got := status.render(); got != want {
+		t.Fatalf("failed render = %q, want %q", got, want)
+	}
+}
+
+func TestDiscordCompletionReactionDefaultsOffAndTargetsSourceMessage(t *testing.T) {
+	newResponder := func(t *testing.T, rest *fakeDiscordREST, enabled bool, sourceMessageID string) *runtimeResponder {
+		t.Helper()
+		dg := &Gateway{
+			Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError),
+			replyIndex: map[string]replyContext{},
+			ReactionOnCompleteForProfile: func(profile string) bool {
+				return enabled && profile == "alice"
+			},
+		}
+		r := newRuntimeResponder(dg, "req-react", "channel-1", "", "discord:dm:123", "123")
+		r.profile = "alice"
+		r.sourceMessageID = sourceMessageID
+		return r
+	}
+
+	t.Run("disabled", func(t *testing.T) {
+		rest := newFakeDiscordREST(t)
+		defer rest.server.Close()
+		r := newResponder(t, rest, false, "user-message-1")
+		if err := r.SendAgentResponse(&agent.Response{Response: "Done."}); err != nil {
+			t.Fatal(err)
+		}
+		if got := rest.reactionPaths(); len(got) != 0 {
+			t.Fatalf("disabled reaction sent: %v", got)
+		}
+	})
+	t.Run("enabled", func(t *testing.T) {
+		rest := newFakeDiscordREST(t)
+		defer rest.server.Close()
+		r := newResponder(t, rest, true, "user-message-1")
+		r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "working"})
+		if err := r.SendAgentResponse(&agent.Response{Response: "Done."}); err != nil {
+			t.Fatal(err)
+		}
+		want := "/channels/channel-1/messages/user-message-1/reactions/%E2%9C%85/@me"
+		if got := rest.reactionPaths(); len(got) != 1 || got[0] != want {
+			t.Fatalf("reactions = %v, want %q", got, want)
+		}
+	})
+	t.Run("last steer target", func(t *testing.T) {
+		rest := newFakeDiscordREST(t)
+		defer rest.server.Close()
+		r := newResponder(t, rest, true, "user-message-1")
+		r.Stream(agent.StreamChunk{Type: agent.ChunkSteer, PlatformMessageID: "steer-message-2"})
+		if err := r.SendAgentResponse(&agent.Response{Response: "Revised."}); err != nil {
+			t.Fatal(err)
+		}
+		want := "/channels/channel-1/messages/steer-message-2/reactions/%E2%9C%85/@me"
+		if got := rest.reactionPaths(); len(got) != 1 || got[0] != want {
+			t.Fatalf("reactions = %v, want %q", got, want)
+		}
+	})
+	t.Run("no reaction on failure or command", func(t *testing.T) {
+		rest := newFakeDiscordREST(t)
+		defer rest.server.Close()
+		errorResponder := newResponder(t, rest, true, "user-message-1")
+		if err := errorResponder.SendAgentError("Failed."); err != nil {
+			t.Fatal(err)
+		}
+		cancelResponder := newResponder(t, rest, true, "user-message-2")
+		if err := cancelResponder.CancelAgentResponse(); err != nil {
+			t.Fatal(err)
+		}
+		commandResponder := newResponder(t, rest, true, "user-message-3")
+		if err := commandResponder.SendCommandResponse(commands.Result{Text: "Command done."}); err != nil {
+			t.Fatal(err)
+		}
+		agentErrorResponder := newResponder(t, rest, true, "user-message-4")
+		if err := agentErrorResponder.SendAgentResponse(&agent.Response{Response: "Failed.", Error: "safe error"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := rest.reactionPaths(); len(got) != 0 {
+			t.Fatalf("unexpected reactions: %v", got)
+		}
+	})
+}
+
+func TestDiscordCompletionReactionFailureDoesNotFailDelivery(t *testing.T) {
+	var messages, reactions int
+	var mu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/reactions/"):
+			reactions++
+			w.WriteHeader(http.StatusForbidden)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/messages"):
+			messages++
+			_, _ = w.Write([]byte(`{"id":"sent-1"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	dg := &Gateway{
+		Token: "token", APIBaseURL: server.URL, Log: config.NewLogger(config.LevelError),
+		replyIndex:                   map[string]replyContext{},
+		ReactionOnCompleteForProfile: func(string) bool { return true },
+	}
+	r := newRuntimeResponder(dg, "req-react-fail", "channel-1", "", "discord:dm:123", "123")
+	r.profile = "alice"
+	r.sourceMessageID = "user-message-1"
+	if err := r.SendAgentResponse(&agent.Response{Response: "Delivered."}); err != nil {
+		t.Fatalf("reaction failure broke delivery: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if messages != 1 || reactions != 1 {
+		t.Fatalf("messages=%d reactions=%d, want 1 and 1", messages, reactions)
 	}
 }
 
@@ -95,7 +430,7 @@ func TestDiscordHandleDirectMessageStreamsAndFinalizesReply(t *testing.T) {
 	}
 	sent := rest.sentMessages()
 	edited := rest.editedMessages()
-	if len(sent) != 1 || sent[0]["content"] != strings.TrimSpace(discordStreamCursor) {
+	if len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
 		t.Fatalf("unexpected progressive sends: %+v", sent)
 	}
 	if len(edited) != 1 || edited[0]["content"] != responseText {
@@ -112,11 +447,15 @@ func TestDiscordStreamShowsCompactToolProgress(t *testing.T) {
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = 5 * time.Millisecond
 
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "private reasoning"})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search", Arguments: map[string]interface{}{"query": "secret query", "authorization": "Bearer private-token"}}})
-	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", ResultText: "private result", DurationMS: 420}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for `secret query`...")
+	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", Arguments: map[string]interface{}{"query": "secret query"}, ResultText: "private result", DurationMS: 420}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searched the web for `secret query` in 420ms.")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "post tool reasoning"})
+	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "The final streamed response is now arriving."})
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "The final answer."}); err != nil {
 		t.Fatal(err)
@@ -124,22 +463,17 @@ func TestDiscordStreamShowsCompactToolProgress(t *testing.T) {
 
 	sent := rest.sentMessages()
 	edited := rest.editedMessages()
-	if len(sent) != 1 || sent[0]["content"] != "-# private reasoning"+discordStreamCursor {
+	if len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
 		t.Fatalf("expected one lifecycle message, got %+v", sent)
 	}
-	if len(edited) != 5 ||
-		edited[0]["content"] != "-# private reasoning\n\nSearching the web for \"secret query\"..." ||
-		edited[1]["content"] != "Searched the web for \"secret query\"." ||
-		edited[2]["content"] != "-# post tool reasoning"+discordStreamCursor ||
-		edited[3]["content"] != strings.TrimSpace(discordStreamCursor) ||
-		edited[4]["content"] != "The final answer." {
+	if len(edited) < 4 || edited[len(edited)-1]["content"] != "The final answer." {
 		t.Fatalf("unexpected stream edits: %+v", edited)
 	}
 	serialized, _ := json.Marshal(struct {
 		Sent   []map[string]interface{}
 		Edited []map[string]interface{}
 	}{sent, edited})
-	if !strings.Contains(string(serialized), "private reasoning") || !strings.Contains(string(serialized), "secret query") || strings.Contains(string(serialized), "private result") || strings.Contains(string(serialized), "private-token") {
+	if strings.Contains(string(serialized), "private reasoning") || !strings.Contains(string(serialized), "secret query") || strings.Contains(string(serialized), "private result") || strings.Contains(string(serialized), "private-token") {
 		t.Fatalf("unexpected lifecycle data exposure: %s", serialized)
 	}
 }
@@ -196,9 +530,11 @@ func TestDiscordStreamShowsAndReplacesCompactionStatus(t *testing.T) {
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = 5 * time.Millisecond
 
 	r.Stream(agent.StreamChunk{Type: agent.ChunkStatus, Text: "Compacting context..."})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "continuing with the compacted context"})
+	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "The answer is arriving."})
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "The final answer."}); err != nil {
 		t.Fatal(err)
@@ -209,10 +545,7 @@ func TestDiscordStreamShowsAndReplacesCompactionStatus(t *testing.T) {
 	if len(sent) != 1 || sent[0]["content"] != "Compacting context..." {
 		t.Fatalf("compaction status was not sent: %+v", sent)
 	}
-	if len(edited) != 3 ||
-		edited[0]["content"] != "-# continuing with the compacted context"+discordStreamCursor ||
-		edited[1]["content"] != strings.TrimSpace(discordStreamCursor) ||
-		edited[2]["content"] != "The final answer." {
+	if len(edited) != 2 || edited[0]["content"] != discordWorkingStatus || edited[1]["content"] != "The final answer." {
 		t.Fatalf("compaction status was not replaced by lifecycle output: %+v", edited)
 	}
 }
@@ -239,6 +572,145 @@ func TestDiscordCancellationRemovesPartialLifecycleOutput(t *testing.T) {
 		t.Fatalf("deleted lifecycle messages = %v", deleted)
 	}
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "late content"})
+}
+
+func TestDiscordSteerBoundarySealsPreviewAndStartsNewMessage(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first draft"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "revised answer"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "revised answer"}); err != nil {
+		t.Fatal(err)
+	}
+
+	sent := rest.sentMessages()
+	if len(sent) != 2 || sent[0]["content"] != discordWorkingStatus || sent[1]["content"] != discordWorkingStatus {
+		t.Fatalf("unexpected sent messages: %+v", sent)
+	}
+	edited := rest.editedMessages()
+	ids := rest.editedMessageIDs()
+	if len(edited) != 2 || ids[0] != "sent-1" || edited[0]["content"] != discordSteerStatus || ids[1] != "sent-2" || edited[1]["content"] != "revised answer" {
+		t.Fatalf("unexpected edits: ids=%v edited=%+v", ids, edited)
+	}
+	if deleted := rest.deletedMessageIDs(); len(deleted) != 0 {
+		t.Fatalf("steer boundary deleted messages: %v", deleted)
+	}
+	if ctx, ok := dg.lookupReply("sent-1"); !ok || ctx.Text != discordSteerStatus {
+		t.Fatalf("sealed status reply context=%+v found=%t", ctx, ok)
+	}
+	if ctx, ok := dg.lookupReply("sent-2"); !ok || ctx.Text != "revised answer" {
+		t.Fatalf("final reply context=%+v found=%t", ctx, ok)
+	}
+}
+
+func TestDiscordSteerBoundaryHandlesMultipleSteers(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "second"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "third"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "third"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if sent := rest.sentMessages(); len(sent) != 3 {
+		t.Fatalf("sent messages=%d, want 3: %+v", len(sent), sent)
+	}
+	edited := rest.editedMessages()
+	ids := rest.editedMessageIDs()
+	if len(edited) != 3 ||
+		ids[0] != "sent-1" || edited[0]["content"] != discordSteerStatus ||
+		ids[1] != "sent-2" || edited[1]["content"] != discordSteerStatus ||
+		ids[2] != "sent-3" || edited[2]["content"] != "third" {
+		t.Fatalf("unexpected edits: ids=%v edited=%+v", ids, edited)
+	}
+}
+
+func TestDiscordNoticeBoundarySealsProgressAndStartsBelowNotice(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first draft"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkNotice, Text: "Approval needed"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "final answer"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "final answer"}); err != nil {
+		t.Fatal(err)
+	}
+
+	sent := rest.sentMessages()
+	if len(sent) != 3 || sent[0]["content"] != discordWorkingStatus || sent[1]["content"] != "Approval needed" || sent[2]["content"] != discordWorkingStatus {
+		t.Fatalf("unexpected sent messages: %+v", sent)
+	}
+	edited := rest.editedMessages()
+	ids := rest.editedMessageIDs()
+	if len(edited) != 2 || ids[0] != "sent-1" || edited[0]["content"] != discordWaitingStatus || ids[1] != "sent-3" || edited[1]["content"] != "final answer" {
+		t.Fatalf("unexpected edits: ids=%v edited=%+v", ids, edited)
+	}
+	if deleted := rest.deletedMessageIDs(); len(deleted) != 0 {
+		t.Fatalf("notice boundary deleted messages: %v", deleted)
+	}
+	if ctx, ok := dg.lookupReply("sent-1"); !ok || ctx.Text != discordWaitingStatus {
+		t.Fatalf("sealed status reply context=%+v found=%t", ctx, ok)
+	}
+	if ctx, ok := dg.lookupReply("sent-2"); !ok || ctx.Text != "Approval needed" {
+		t.Fatalf("pinned notice reply context=%+v found=%t", ctx, ok)
+	}
+	if ctx, ok := dg.lookupReply("sent-3"); !ok || ctx.Text != "final answer" {
+		t.Fatalf("final reply context=%+v found=%t", ctx, ok)
+	}
+}
+
+func TestDiscordSteerBoundaryWithoutActiveMessage(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "answer"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "answer"}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := rest.sentMessages(); len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
+		t.Fatalf("unexpected sent messages: %+v", sent)
+	}
+	edited := rest.editedMessages()
+	if len(edited) != 1 || edited[0]["content"] != "answer" {
+		t.Fatalf("unexpected edits: %+v", edited)
+	}
+}
+
+func TestDiscordSteerBoundaryCancelKeepsSealedStatus(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkSteer})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "partial"})
+	if err := r.CancelAgentResponse(); err != nil {
+		t.Fatal(err)
+	}
+	deleted := rest.deletedMessageIDs()
+	if len(deleted) != 1 || deleted[0] != "sent-2" {
+		t.Fatalf("deleted messages=%v, want [sent-2]", deleted)
+	}
+	edited := rest.editedMessages()
+	if len(edited) != 1 || edited[0]["content"] != discordSteerStatus {
+		t.Fatalf("unexpected edits: %+v", edited)
+	}
 }
 
 func TestDiscordStreamFinalizesLongResponseAcrossMessages(t *testing.T) {
@@ -269,46 +741,23 @@ func TestDiscordStreamFinalizesLongResponseAcrossMessages(t *testing.T) {
 	}
 }
 
-func TestDiscordStreamStartsMutableContinuationAfterFirstChunkFills(t *testing.T) {
+func TestDiscordStreamFinalizesLongFencedCodeAcrossMessages(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
-	r.stream.editInterval = 5 * time.Millisecond
-
-	firstChunk := strings.Repeat("a", 2000)
-	streamed := firstChunk + "second"
-	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: streamed})
-	waitForDiscordMessages(t, rest, 2)
-
-	sent := rest.sentMessages()
-	if sent[0]["content"] != strings.TrimSpace(discordStreamCursor) {
-		t.Fatalf("first lifecycle message=%q, want initial cursor", sent[0]["content"])
-	}
-	if sent[1]["content"] != "second"+discordStreamCursor {
-		t.Fatalf("continuation preview=%q, want streamed second chunk", sent[1]["content"])
-	}
-	if _, ok := sent[0]["message_reference"]; !ok {
-		t.Fatal("first lifecycle message did not reference the inbound message")
-	}
-	if _, ok := sent[1]["message_reference"]; ok {
-		t.Fatal("continuation lifecycle message unexpectedly included a reply reference")
-	}
-
-	updated := streamed + " continuation"
-	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: " continuation"})
-	waitForDiscordEdit(t, rest, "sent-2", "second continuation"+discordStreamCursor)
-	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: updated}); err != nil {
+	responseText := "Here is code:\n```go\n" + strings.Repeat("fmt.Println(\"hello\")\n", 200) + "```\nDone."
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: responseText})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: responseText}); err != nil {
 		t.Fatal(err)
 	}
-
-	chunks := splitMessage(updated, 2000)
-	if len(chunks) != 2 {
-		t.Fatalf("chunk count=%d, want 2", len(chunks))
+	chunks := splitMessage(responseText, 2000)
+	if len(chunks) < 2 {
+		t.Fatalf("expected a multi-chunk response, got %d", len(chunks))
 	}
 	for i, chunk := range chunks {
-		if discordContentLength(chunk) > 2000 {
-			t.Fatalf("chunk %d exceeds Discord limit: %d", i, discordContentLength(chunk))
+		if discordContentLength(chunk) > 2000 || strings.Count(chunk, "```")%2 != 0 {
+			t.Fatalf("chunk %d is unbalanced or oversized: units=%d text=%q", i, discordContentLength(chunk), chunk)
 		}
 		ctx, ok := dg.lookupReply(fmt.Sprintf("sent-%d", i+1))
 		if !ok || ctx.Text != chunk {
@@ -317,45 +766,77 @@ func TestDiscordStreamStartsMutableContinuationAfterFirstChunkFills(t *testing.T
 	}
 }
 
-func TestDiscordStreamDeletesSurplusContinuationWhenFinalResponseShrinks(t *testing.T) {
+func TestDiscordFastResponseSkipsIntermediatePreviewEdits(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
-	r.stream.editInterval = 5 * time.Millisecond
+	r.stream.editInterval = time.Hour
 
-	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: strings.Repeat("a", 2000) + "temporary continuation"})
-	waitForDiscordMessages(t, rest, 2)
-
-	const finalText = "Short authoritative response."
-	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: finalText}); err != nil {
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "first draft"})
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: " more"})
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "first draft more"}); err != nil {
 		t.Fatal(err)
 	}
-	deleted := rest.deletedMessageIDs()
-	if len(deleted) != 1 || deleted[0] != "sent-2" {
-		t.Fatalf("deleted lifecycle messages=%v, want [sent-2]", deleted)
+	sent := rest.sentMessages()
+	if len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
+		t.Fatalf("unexpected sent messages: %+v", sent)
 	}
-	ctx, ok := dg.lookupReply("sent-1")
-	if !ok || ctx.Text != finalText {
-		t.Fatalf("final reply context=%+v found=%t", ctx, ok)
-	}
-	if _, ok := dg.lookupReply("sent-2"); ok {
-		t.Fatal("surplus continuation was recorded as authoritative reply context")
+	edited := rest.editedMessages()
+	if len(edited) != 1 || edited[0]["content"] != "first draft more" {
+		t.Fatalf("fast response emitted intermediate edits: %+v", edited)
 	}
 }
 
-func TestDiscordStreamRemovesAbandonedContinuationBeforeToolProgress(t *testing.T) {
+func TestDiscordSlowResponseShowsDelayedCoarsePreview(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
 	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
 	r.stream.editInterval = 5 * time.Millisecond
+	r.stream.previewDelay = 15 * time.Millisecond
+	r.stream.previewInterval = time.Hour
 
-	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: strings.Repeat("a", 2000) + "abandoned continuation"})
-	waitForDiscordMessages(t, rest, 2)
+	streamed := strings.Repeat("a", 2000) + "tail"
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: streamed})
+	waitForDiscordEdit(t, rest, "sent-1", discordPreviewText(streamed))
+	if sent := rest.sentMessages(); len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
+		t.Fatalf("preview created continuation messages before final: %+v", sent)
+	}
+	updated := streamed + " updated"
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: " updated"})
+	time.Sleep(25 * time.Millisecond)
+	if edited := rest.editedMessages(); len(edited) != 1 {
+		t.Fatalf("preview updates were not throttled: %+v", edited)
+	}
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: updated}); err != nil {
+		t.Fatal(err)
+	}
+	chunks := splitMessage(updated, 2000)
+	if len(chunks) != 2 {
+		t.Fatalf("chunk count=%d, want 2", len(chunks))
+	}
+	for i, chunk := range chunks {
+		ctx, ok := dg.lookupReply(fmt.Sprintf("sent-%d", i+1))
+		if !ok || ctx.Text != chunk {
+			t.Fatalf("chunk %d reply context=%+v found=%t", i, ctx, ok)
+		}
+	}
+}
+
+func TestDiscordToolCallResetsDelayedPreview(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	defer rest.server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = 5 * time.Millisecond
+	r.stream.previewDelay = 0
+	r.stream.previewInterval = 0
+
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "partial answer"})
+	waitForDiscordEdit(t, rest, "sent-1", "partial answer"+discordStreamCursor)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
-	waitForDiscordDeletion(t, rest, "sent-2")
-	waitForDiscordEdit(t, rest, "sent-1", "Searching the web for \"the requested information\"...")
+	waitForDiscordEdit(t, rest, "sent-1", "Searching the web...")
 
 	const finalText = "Final answer after the tool call."
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
@@ -363,9 +844,12 @@ func TestDiscordStreamRemovesAbandonedContinuationBeforeToolProgress(t *testing.
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: finalText}); err != nil {
 		t.Fatal(err)
 	}
-	deleted := rest.deletedMessageIDs()
-	if len(deleted) != 1 || deleted[0] != "sent-2" {
-		t.Fatalf("deleted lifecycle messages=%v, want [sent-2]", deleted)
+	if deleted := rest.deletedMessageIDs(); len(deleted) != 0 {
+		t.Fatalf("tool progress deleted lifecycle messages: %v", deleted)
+	}
+	edited := rest.editedMessages()
+	if len(edited) == 0 || edited[len(edited)-1]["content"] != finalText {
+		t.Fatalf("final answer was not delivered: %+v", edited)
 	}
 }
 
@@ -388,6 +872,76 @@ func TestDiscordEditMessageRetriesRateLimit(t *testing.T) {
 	}
 	if attempts != 2 {
 		t.Fatalf("attempts=%d, want 2", attempts)
+	}
+}
+
+func TestDiscordStreamRecoversPreviewAfterRateLimit(t *testing.T) {
+	var mu sync.Mutex
+	patches := 0
+	var edited []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			_, _ = w.Write([]byte(`{"id":"sent-1"}`))
+		case http.MethodPatch:
+			var payload map[string]interface{}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			patches++
+			attempt := patches
+			mu.Unlock()
+			if attempt <= 2 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"retry_after":0.01}`))
+				return
+			}
+			mu.Lock()
+			edited = append(edited, payload["content"].(string))
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"id":"sent-1"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
+	r := newRuntimeResponder(dg, "req-1", "channel-1", "message-1", "discord:dm:123", "123")
+	r.stream.editInterval = 5 * time.Millisecond
+	r.stream.previewDelay = 0
+	r.stream.previewInterval = 0
+	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "streamed preview"})
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		count := len(edited)
+		attempts := patches
+		mu.Unlock()
+		if count > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("preview did not recover after rate limit; patches=%d", attempts)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	mu.Lock()
+	preview := edited[0]
+	mu.Unlock()
+	if preview != "streamed preview"+discordStreamCursor {
+		t.Fatalf("unexpected recovered preview %q", preview)
+	}
+	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "Final answer."}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(edited) != 2 || edited[1] != "Final answer." {
+		t.Fatalf("final delivery after rate limit: %q", edited)
 	}
 }
 
@@ -476,7 +1030,7 @@ func TestDiscordStreamReportsStaleLifecycleErrorCleanupFailure(t *testing.T) {
 	}
 }
 
-func TestDiscordStreamEditsActualContentThroughToolPhases(t *testing.T) {
+func TestDiscordToolStatusReplacesPlaceholderThroughPhases(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	defer rest.server.Close()
 	dg := &Gateway{Token: "token", APIBaseURL: rest.server.URL, Log: config.NewLogger(config.LevelError), replyIndex: make(map[string]replyContext)}
@@ -485,37 +1039,23 @@ func TestDiscordStreamEditsActualContentThroughToolPhases(t *testing.T) {
 
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "First thinking paragraph."})
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolCall, Tool: &agent.ToolStreamPayload{Name: "web_search"}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searching the web...")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkToolResult, Tool: &agent.ToolStreamPayload{Name: "web_search", DurationMS: 25}})
+	waitForDiscordEdit(t, rest, "sent-1", "Searched the web in 25ms.")
 	r.Stream(agent.StreamChunk{Type: agent.ChunkThinking, Text: "Second thinking paragraph."})
-	time.Sleep(20 * time.Millisecond)
+	waitForDiscordEdit(t, rest, "sent-1", discordWorkingStatus)
 	r.Stream(agent.StreamChunk{Type: agent.ChunkContent, Text: "Authoritative content"})
-	time.Sleep(20 * time.Millisecond)
 	if err := r.SendAgentResponse(&agent.Response{Model: "test-model", Response: "Authoritative content complete."}); err != nil {
 		t.Fatal(err)
 	}
 
-	if len(rest.sentMessages()) != 1 {
-		t.Fatalf("expected one lifecycle message, got %+v", rest.sentMessages())
-	}
-	if rest.sentMessages()[0]["content"] != "-# First thinking paragraph."+discordStreamCursor {
-		t.Fatalf("unexpected first thinking state: %+v", rest.sentMessages())
+	sent := rest.sentMessages()
+	if len(sent) != 1 || sent[0]["content"] != discordWorkingStatus {
+		t.Fatalf("expected one lifecycle message, got %+v", sent)
 	}
 	edited := rest.editedMessages()
-	expectedEdits := []string{
-		"-# First thinking paragraph.\n\nSearching the web for \"the requested information\"...",
-		"Searched the web for \"the requested information\".",
-		"-# Second thinking paragraph." + discordStreamCursor,
-		strings.TrimSpace(discordStreamCursor),
-		"Authoritative content" + discordStreamCursor,
-		"Authoritative content complete.",
-	}
-	if len(edited) != len(expectedEdits) {
-		t.Fatalf("edit count=%d, want %d: %+v", len(edited), len(expectedEdits), edited)
-	}
-	for i, expected := range expectedEdits {
-		if edited[i]["content"] != expected {
-			t.Fatalf("edit %d=%q, want %q", i, edited[i]["content"], expected)
-		}
+	if len(edited) < 4 || edited[len(edited)-1]["content"] != "Authoritative content complete." {
+		t.Fatalf("unexpected stream edits: %+v", edited)
 	}
 	for _, messageID := range rest.editedMessageIDs() {
 		if messageID != "sent-1" {
@@ -834,6 +1374,68 @@ func TestDiscordMentionedGuildMessageStripsMentionAndResolvesMentions(t *testing
 	}
 }
 
+func TestDiscordStripsOnlyLeadingBotMention(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "user mention", content: " <@9001> keep Oswald and <@9001> and <@456>"},
+		{name: "nickname mention", content: "<@!9001> keep Oswald and <@!9001> and <@456>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rest := newFakeDiscordREST(t)
+			dg, b, chat := newDiscordTestGateway(t, rest.server.URL)
+			dg.BotID = "9001"
+			defer b.Shutdown()
+			defer rest.server.Close()
+
+			msg := discordMessage("msg-1", "channel-1", "guild-1", "123", "Alice", tc.content)
+			msg.Mentions = []struct {
+				ID       string `json:"id"`
+				Username string `json:"username"`
+			}{{ID: "9001", Username: "Oswald"}, {ID: "456", Username: "Bob"}}
+			dg.handleMessage(msg)
+
+			primary := primaryDiscordRequests(chat.requests)
+			if len(primary) != 1 {
+				t.Fatalf("expected one LLM request, got %d", len(primary))
+			}
+			prompt := primary[0].Messages[len(primary[0].Messages)-1].Content
+			if prompt != "keep Oswald and @Oswald and @Bob" {
+				t.Fatalf("unexpected prompt %q", prompt)
+			}
+		})
+	}
+}
+
+func TestDiscordCommandUsesGroupAdmission(t *testing.T) {
+	rest := newFakeDiscordREST(t)
+	dg, b, _ := newDiscordTestGateway(t, rest.server.URL)
+	defer b.Shutdown()
+	defer rest.server.Close()
+
+	service, err := commands.NewServiceWithCommands(commands.Command{Handler: commands.HandlerFunc{
+		DefinitionValue: commands.Definition{Name: "ping", Summary: "Ping."},
+		ExecuteFunc: func(context.Context, commands.Request) (commands.Result, error) {
+			return commands.Result{Text: "pong"}, nil
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dg.Runtime.Commands = service
+
+	dg.handleMessage(discordMessage("msg-ignored", "channel-1", "guild-1", "123", "Alice", "/ping"))
+	if len(rest.sentMessages()) != 0 {
+		t.Fatalf("unmentioned group command produced output: %+v", rest.sentMessages())
+	}
+	dg.handleMessage(discordMessage("msg-command", "channel-1", "guild-1", "123", "Alice", "<@bot-1> /ping"))
+	sent := rest.sentMessages()
+	if len(sent) != 1 || sent[0]["content"] != "pong" {
+		t.Fatalf("mentioned group command delivery: %+v", sent)
+	}
+}
+
 func TestDiscordReplyToBotIncludesReplyContext(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	dg, b, chat := newDiscordTestGateway(t, rest.server.URL)
@@ -983,25 +1585,6 @@ func TestDiscordHelpers(t *testing.T) {
 	}
 }
 
-func TestDiscordThinkingShowsOnlyLatestParagraphAndBoundsLongThought(t *testing.T) {
-	thinking := "First paragraph should disappear.\n\nSecond paragraph stays visible."
-	if got := latestThinkingParagraph(thinking); got != "Second paragraph stays visible." {
-		t.Fatalf("latest paragraph = %q", got)
-	}
-	rendered := formatThinkingParagraph(strings.Repeat("reasoning 😀 ", 500), false, true, discordThinkingRenderLimit)
-	if discordContentLength(rendered) > discordThinkingRenderLimit || !strings.Contains(rendered, "[earlier part omitted]") {
-		t.Fatalf("long thinking was not bounded: units=%d text=%q", discordContentLength(rendered), rendered)
-	}
-	if discordContentLength(rendered) < 1950 || !strings.HasSuffix(rendered, strings.TrimSpace(discordStreamCursor)) {
-		t.Fatalf("thinking did not use the available Discord budget: units=%d text=%q", discordContentLength(rendered), rendered)
-	}
-	status := "Searching the web for \"a detailed query\"..."
-	combined := composeRunningToolStatus(strings.Repeat("prior thinking 😀 ", 500), false, status)
-	if discordContentLength(combined) > 2000 || discordContentLength(combined) < 1950 || !strings.HasSuffix(combined, status) || !strings.Contains(combined, "[earlier part omitted]") {
-		t.Fatalf("running tool composition did not prioritize status and fill budget: units=%d text=%q", discordContentLength(combined), combined)
-	}
-}
-
 func TestDiscordMCPToolStatusFormatsSafePrimitiveArguments(t *testing.T) {
 	status := discordToolStatusFor(&agent.ToolStreamPayload{
 		Name: "github.list_issues",
@@ -1021,10 +1604,10 @@ func TestDiscordMCPToolStatusFormatsSafePrimitiveArguments(t *testing.T) {
 			"nested":        map[string]interface{}{"hidden": true},
 		},
 	})
-	if status.running != "Running `github.list_issues` with owner=\"acme\", repo=\"api\", state=\"open\"..." {
+	if status.running != "Running `github.list_issues` · nested.hidden true · owner `acme` · repo `api` · state `open`..." {
 		t.Fatalf("unexpected MCP status %q", status.running)
 	}
-	if strings.Contains(status.running, "private-") || strings.Contains(status.running, "nested") || strings.Contains(status.completed, " ms") {
+	if strings.Contains(status.running, "private-") || strings.Contains(status.completed, " ms") {
 		t.Fatalf("unsafe MCP status: %+v", status)
 	}
 }
@@ -1262,13 +1845,14 @@ func primaryDiscordRequests(requests []llm.ChatRequest) []llm.ChatRequest {
 }
 
 type fakeDiscordREST struct {
-	server  *httptest.Server
-	mu      sync.Mutex
-	sent    []map[string]interface{}
-	edited  []map[string]interface{}
-	editIDs []string
-	deleted []string
-	nextID  int
+	server    *httptest.Server
+	mu        sync.Mutex
+	sent      []map[string]interface{}
+	edited    []map[string]interface{}
+	editIDs   []string
+	deleted   []string
+	reactions []string
+	nextID    int
 }
 
 func newFakeDiscordREST(t *testing.T) *fakeDiscordREST {
@@ -1304,6 +1888,13 @@ func newFakeDiscordREST(t *testing.T) *fakeDiscordREST {
 			rest.editIDs = append(rest.editIDs, id)
 			rest.mu.Unlock()
 			_, _ = fmt.Fprintf(w, `{"id":%q}`, id)
+			return
+		}
+		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/reactions/") {
+			rest.mu.Lock()
+			rest.reactions = append(rest.reactions, r.URL.EscapedPath())
+			rest.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		if r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/messages/") {
@@ -1345,6 +1936,12 @@ func (r *fakeDiscordREST) deletedMessageIDs() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.deleted...)
+}
+
+func (r *fakeDiscordREST) reactionPaths() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.reactions...)
 }
 
 func waitForDiscordMessages(t *testing.T, rest *fakeDiscordREST, count int) {
