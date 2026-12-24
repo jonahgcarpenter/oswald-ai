@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -189,6 +190,12 @@ func TestRemoveAndUpdateGates(t *testing.T) {
 	if code, _, _ := pluginsRun(t, root, "update", "victim"); code == 0 {
 		t.Fatal("update of local install accepted")
 	}
+	if code, out, _ := pluginsRun(t, root, "update"); code != 0 || !strings.Contains(out, "skipped victim (local install)") {
+		t.Fatalf("all update local skip = %d %q", code, out)
+	}
+	if code, _, _ := pluginsRun(t, root, "update", "--ref", "0123456789abcdef0123456789abcdef01234567"); code == 0 {
+		t.Fatal("ref without name accepted")
+	}
 	if code, _, _ := pluginsRun(t, root, "remove", "ghost"); code == 0 {
 		t.Fatal("unknown remove accepted")
 	}
@@ -215,6 +222,80 @@ func TestRemoveAndUpdateGates(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "plugins", "victim")); !os.IsNotExist(err) {
 		t.Fatal("plugin dir survived --full")
+	}
+}
+
+func pluginGitRepo(t *testing.T, name string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	repo := filepath.Join(t.TempDir(), name)
+	writePluginManifest(t, repo, "name: "+name+"\nversion: \"1.0\"\ndescription: synthetic test plugin\nmanifest_version: 2\napi_version: \"1\"\n")
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=synth", "GIT_AUTHOR_EMAIL=synth@example.com", "GIT_COMMITTER_NAME=synth", "GIT_COMMITTER_EMAIL=synth@example.com")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	runGit("init", "-q", "-b", "main")
+	runGit("add", "plugin.yaml")
+	runGit("commit", "-qm", "synthetic")
+	return repo
+}
+
+func commitPluginUpdate(t *testing.T, repo string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(repo, "extra.txt"), []byte("synthetic update\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "extra.txt"}, {"commit", "-qm", "synthetic update"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=synth", "GIT_AUTHOR_EMAIL=synth@example.com", "GIT_COMMITTER_NAME=synth", "GIT_COMMITTER_EMAIL=synth@example.com")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+}
+
+func TestUpdateAllManagedPlugins(t *testing.T) {
+	root := pluginsTestRoot(t)
+	repo := pluginGitRepo(t, "widget")
+	if code, out, stderr := pluginsRun(t, root, "install", repo); code != 0 {
+		t.Fatalf("install = %d %s %s", code, out, stderr)
+	}
+	local := installSourceFixture(t, "localonly")
+	if code, _, stderr := pluginsRun(t, root, "install", local); code != 0 {
+		t.Fatalf("install local = %d %s", code, stderr)
+	}
+	commitPluginUpdate(t, repo)
+	code, out, stderr := pluginsRun(t, root, "update")
+	if code != 0 {
+		t.Fatalf("update all = %d %q %q", code, out, stderr)
+	}
+	for _, want := range []string{
+		"updated widget (at ", "restart required - run `oswald restart` to apply",
+		"skipped demo (unmanaged)", "skipped localonly (local install)",
+		"summary: 1 updated, 0 up to date, 2 skipped, 0 failed",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("update all output missing %q: %q", want, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(plugins.PluginCodeDir(root, "widget"), "extra.txt")); err != nil {
+		t.Fatalf("updated code missing file: %v", err)
+	}
+	if code, out, _ := pluginsRun(t, root, "update"); code != 0 ||
+		!strings.Contains(out, "already up to date widget (at ") ||
+		!strings.Contains(out, "summary: 0 updated, 1 up to date, 2 skipped, 0 failed") {
+		t.Fatalf("second update all = %d %q", code, out)
+	}
+	if code, out, _ := pluginsRun(t, root, "update", "widget"); code != 0 || !strings.Contains(out, "already up to date widget (at ") {
+		t.Fatalf("single up-to-date update = %d %q", code, out)
 	}
 }
 

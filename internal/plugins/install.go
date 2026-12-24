@@ -46,6 +46,8 @@ type InstallResult struct {
 	// AlreadyInstalled reports an idempotent no-op: the published tree
 	// already satisfies the request, so nothing was copied or rewritten.
 	AlreadyInstalled bool
+	// UpToDate reports an update preflight that matched the recorded revision.
+	UpToDate bool
 	// DepsInstalled reports whether this invocation installed (or repaired)
 	// the node sidecar. False when there is no sidecar, --no-deps was set,
 	// or an idempotent hit found the binary already present.
@@ -695,11 +697,13 @@ func gitLsRemote(ctx context.Context, url string) (string, error) {
 	return fields[0], nil
 }
 
-// UpdateFromURL refreshes one managed install by re-cloning its recorded
-// source and publishing the result over the installed code tree. Published
-// trees carry no git metadata (only provenance), so in-place fetch is
-// impossible. Pinned installs need an explicit --ref; unpinned installs follow
-// the remote HEAD. Data/ is never touched.
+// UpdateFromURL refreshes one managed install after a no-clone preflight
+// against its recorded git source. It resolves the remote commit with
+// git ls-remote and returns UpToDate without cloning when the SHA matches the
+// recorded revision; a moved SHA is re-cloned and published over the installed
+// code tree. Published trees carry no git metadata (only provenance), so
+// in-place fetch is impossible. Pinned installs need an explicit --ref;
+// unpinned installs follow the remote HEAD. Data/ is never touched.
 func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *config.Logger) (InstallResult, error) {
 	if !ValidPluginKey(key) {
 		return InstallResult{}, errKeyInvalid
@@ -718,6 +722,25 @@ func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *confi
 	if meta.Source != "git" {
 		return InstallResult{}, fmt.Errorf("plugin %q is not a git install: %w", key, errNotGit)
 	}
+	target := ref
+	if target == "" {
+		target, err = gitLsRemote(ctx, meta.URL)
+		if err != nil {
+			return InstallResult{}, err
+		}
+	}
+	if target == meta.Revision {
+		if ref != "" && (!meta.Pinned || meta.Ref != ref) {
+			meta.Ref = ref
+			meta.Pinned = true
+			meta.InstalledAt = time.Now().UTC().Format(time.RFC3339)
+			if err := WriteInstallMetadata(PluginCodeDir(profileRoot, key), meta); err != nil {
+				return InstallResult{}, err
+			}
+			return InstallResult{Key: key, Revision: meta.Revision, Pinned: true}, nil
+		}
+		return InstallResult{Key: key, Revision: meta.Revision, Pinned: meta.Pinned, UpToDate: true}, nil
+	}
 	staging, err := os.MkdirTemp("", "oswald-plugin-*")
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("stage plugin update: %w", err)
@@ -727,14 +750,7 @@ func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *confi
 	if err := gitClone(ctx, meta.URL, cloneDir); err != nil {
 		return InstallResult{}, err
 	}
-	target := ref
-	if target == "" {
-		target, err = gitLsRemote(ctx, meta.URL)
-		if err != nil {
-			return InstallResult{}, err
-		}
-	}
-	revision, err := gitCheckoutPin(ctx, cloneDir, target)
+	revision, err := gitCheckoutPin(ctx, cloneDir, ref)
 	if err != nil {
 		return InstallResult{}, err
 	}

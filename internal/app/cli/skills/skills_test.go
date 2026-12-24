@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,6 +58,120 @@ func skillSourceFixture(t *testing.T, name, extra string) string {
 		t.Fatal(err)
 	}
 	return dir
+}
+
+func cliGitSkill(t *testing.T, name string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git unavailable")
+	}
+	repo := filepath.Join(t.TempDir(), name)
+	body := "---\nname: " + name + "\ndescription: synthetic test skill\n---\n\nBody.\n"
+	if err := os.MkdirAll(repo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "SKILL.md"), []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=synth", "GIT_AUTHOR_EMAIL=synth@example.com", "GIT_COMMITTER_NAME=synth", "GIT_COMMITTER_EMAIL=synth@example.com")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	runGit("init", "-q", "-b", "main")
+	runGit("add", "SKILL.md")
+	runGit("commit", "-qm", "synthetic")
+	return repo
+}
+
+func cliCommitSkillUpdate(t *testing.T, repo, marker string) {
+	t.Helper()
+	file := filepath.Join(repo, "SKILL.md")
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, append(data, []byte("\n"+marker+"\n")...), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("git", "add", "SKILL.md")
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git add: %v\n%s", err, output)
+	}
+	commit := exec.Command("git", "commit", "-qm", "synthetic update")
+	commit.Dir = repo
+	commit.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=synth", "GIT_AUTHOR_EMAIL=synth@example.com", "GIT_COMMITTER_NAME=synth", "GIT_COMMITTER_EMAIL=synth@example.com")
+	if output, err := commit.CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, output)
+	}
+}
+
+func TestGroupInstallAndUpdateSelectors(t *testing.T) {
+	root := skillsTestRoot(t)
+	repoA := cliGitSkill(t, "alpha")
+	repoB := cliGitSkill(t, "beta")
+	if code, out, stderr := skillsRun(t, root, "install", repoA, "--group", "oswald"); code != 0 {
+		t.Fatalf("install alpha = %d %s %s", code, out, stderr)
+	}
+	if code, out, stderr := skillsRun(t, root, "install", repoB, "--group", "oswald"); code != 0 {
+		t.Fatalf("install beta = %d %s %s", code, out, stderr)
+	}
+	if _, err := os.Stat(filepath.Join(root, "skills", "oswald", "alpha", "SKILL.md")); err != nil {
+		t.Fatalf("grouped install missing: %v", err)
+	}
+	// Add a local install and manual skill under the same group; both are skipped.
+	local := skillSourceFixture(t, "local-skill", "")
+	if code, _, stderr := skillsRun(t, root, "install", local, "--group", "oswald"); code != 0 {
+		t.Fatalf("install local = %d %s", code, stderr)
+	}
+	manual := filepath.Join(root, "skills", "oswald", "manual")
+	if err := os.MkdirAll(manual, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(manual, "SKILL.md"), []byte("---\nname: manual\ndescription: synthetic manual\n---\n\nBody.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cliCommitSkillUpdate(t, repoA, "alpha update")
+	cliCommitSkillUpdate(t, repoB, "beta update")
+	code, out, stderr := skillsRun(t, root, "update", "--group", "oswald")
+	if code != 0 {
+		t.Fatalf("group update = %d %q %q", code, out, stderr)
+	}
+	for _, want := range []string{
+		"updated oswald/alpha", "updated oswald/beta",
+		"skipped oswald/manual (unmanaged)", "skipped oswald/local-skill (local install)",
+		"summary: 2 updated, 0 up to date, 2 skipped, 0 failed",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("group update output missing %q: %q", want, out)
+		}
+	}
+	if code, out, _ := skillsRun(t, root, "update"); code != 0 ||
+		!strings.Contains(out, "already up to date oswald/alpha") || !strings.Contains(out, "already up to date oswald/beta") ||
+		!strings.Contains(out, "summary: 0 updated, 2 up to date, 2 skipped, 0 failed") {
+		t.Fatalf("all update = %d %q", code, out)
+	}
+	if code, out, _ := skillsRun(t, root, "update", "oswald/alpha"); code != 0 || !strings.Contains(out, "already up to date alpha") {
+		t.Fatalf("group/name update = %d %q", code, out)
+	}
+	if code, _, _ := skillsRun(t, root, "update", "alpha", "--group", "oswald"); code != exitUsage {
+		t.Fatal("name+group update accepted")
+	}
+	if code, _, _ := skillsRun(t, root, "update", "--group", "oswald", "--ref", "0123456789abcdef0123456789abcdef01234567"); code != exitUsage {
+		t.Fatal("group+ref update accepted")
+	}
+	if code, out, _ := skillsRun(t, root, "info", "alpha"); code != 0 || !strings.Contains(out, "group: oswald") {
+		t.Fatalf("group info = %d %q", code, out)
+	}
+	if code, _, stderr := skillsRun(t, root, "remove", "oswald/alpha"); code != 0 {
+		t.Fatalf("grouped remove = %d %s", code, stderr)
+	}
 }
 
 func TestListEmptyAndInstall(t *testing.T) {

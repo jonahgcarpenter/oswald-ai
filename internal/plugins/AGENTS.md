@@ -37,9 +37,14 @@ config, and storage all live under the profile — same island rule as `mcp_serv
   paths; ssh refused) into `<profile>/plugins/<name>/code` with full-SHA pins,
   `--subdir`, `--force` backup of code only to `<profile>/plugins-backup/`, and
   `.install-metadata.json` provenance (source/url/revision, never secrets).
-  `UpdateFromURL` refreshes managed git installs (pins need explicit `--ref`,
-  `data/` untouched); `RemoveInstall` deletes code by default, everything with
-  `full`. Ranges, tags, URLs, and file specs fail closed.
+  `UpdateFromURL` refreshes managed git installs after a no-clone
+  `git ls-remote <url> HEAD` preflight: matching SHA returns `UpToDate` with no
+  clone, a moved SHA re-clones and replaces `code/` (`pins` need explicit
+  `--ref`, `data/` untouched); `oswald plugins update` with no name updates
+  every managed git plugin in the profile, skipping local/unmanaged/pinned
+  installs with per-item reporting. Plugins have no groups. `RemoveInstall`
+  deletes code by default, everything with `full`. Ranges, tags, URLs, and file
+  specs fail closed.
 - `node.go` owns the per-profile Node sidecar (`<profile>/plugins/<name>/code/node_modules`,
   installed as part of `install` (explicit `--no-deps` opts out), profile-fenced): pinned
   `npm install` with bounded output and timeouts, plus `NodeBinPath` internal
@@ -87,6 +92,7 @@ oswald plugins install owner/repo --profile jonah  # https URL or local path too
 oswald plugins install owner/repo --node-package agent-data --node-version 0.13.0 --profile jonah  # sidecar for manifests predating node_package
 oswald plugins install --no-deps owner/repo --profile jonah  # skip the sidecar; heal later with a plain reinstall
 demo --version  # run in terminal by bare name (shim on PATH, HOME=data/home)
+oswald plugins update --profile jonah  # all managed git plugins; local/unmanaged/pinned skip
 oswald plugins update demo [--ref <40-char SHA>] --profile jonah  # pins never move without --ref
 oswald plugins remove demo --profile jonah [--full]  # code only; --full also deletes data/
 ```
@@ -116,8 +122,8 @@ not installed directly: convert first with the `plugin-convert` skill
 `oswald plugins install` the staged source. `library/plugins/<name>/` and
 `library/skills/<name>/` are a static holding area for Oswald-native sources —
 nothing auto-installs or seeds; the operator tells the agent to run
-`oswald plugins install library/plugins/<name>` or
-`oswald skills install library/skills/<name>` explicitly.
+`oswald plugins install <absolute-path>/library/plugins/<name>` or
+`oswald skills install <absolute-path>/library/skills/<name>` explicitly.
 
 `plugin.yaml` shape (v1 or v2 contract, unknown keys rejected):
 
