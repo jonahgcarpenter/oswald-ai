@@ -58,15 +58,15 @@ profile root at load time; escaping it is rejected). HTTP defaults to
 filters (empty include allows all, exclude wins). OAuth exists only on streamable HTTP and owns
 the `Authorization` header — a static one alongside is rejected. Each server owns
 its private `mcp/<name>/` home (0700): a stdio home for auth files and working
-material, or OAuth tokens; the whole `mcp/` tree is workspace-protected. An automatic restart
-reloads configuration;
-inherited servers become independent profile-owned connections, with no runtime global
-administration and no encryption key.
+material, or OAuth tokens; the whole `mcp/` tree is workspace-protected. An explicit
+`oswald restart` reloads configuration; inherited servers become independent profile-owned
+connections, with no runtime global administration and no encryption key.
 
-## OAuth (the only interactive path)
+## OAuth (interactive CLI flow)
 
-`oswald mcp auth <server>` is the sole interactive flow (browser with loopback callback and
-paste-back, or RFC 8628 device flow); the service itself only refreshes lazily and otherwise fails
+`oswald mcp auth <server>` is the MCP interactive flow (browser with loopback callback and
+paste-back, or RFC 8628 device flow); provider OAuth is managed separately by
+`oswald providers auth`. The service itself only refreshes lazily and otherwise fails
 closed into a re-login prompt. Discovery tries operator credentials, then loopback CIMD, then DCR
 (the `.cimd-off` marker records a refusal), binding tokens to the discovery issuer and reusing the
 cached registration redirect URI across runs. Scope selection has a fixed priority — explicit

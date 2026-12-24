@@ -12,7 +12,7 @@ builtin registry, model client, markdown summarizer, profile MCP manager, agent,
 image cache, shared prune worker with its image/scratch/process/unknown-children hooks), then the
 shared foreground broker, the per-profile delegation managers (built after the
 broker exists so delivery can submit; the live handler overwrites the registry
-placeholder and stops before broker shutdown), profile commands (including `/compact`), delivery markers, and the
+placeholder and stops before broker shutdown), profile commands (including `/compact` and `/export`), delivery markers, and the
 configured gateways with profile-selected dependencies. Shutdown runs the same list in reverse —
 outbound, prune, maintenance, broker, cron ticker, `process.StopAll`, MCP sessions, databases —
 with workers joined before stores close, and errors returned only after cleanup. Nothing in
@@ -25,29 +25,33 @@ stdio. Every group answers `help|-h|--help` on stdout (exit 0), and every leaf
 command answers `<command> --help` the same way via the shared
 `cli/help.WantsHelp` check placed before any scope resolution or parsing. `setup` seeds missing entries only by default and rolls back partial state; `setup --interactive`
 runs a guided first-run configuration flow that validates a candidate config/env pair before
-atomically creating config.yaml/.env/SOUL.md only when config.yaml and .env are absent, and
+writing config.yaml/.env/SOUL.md only when config.yaml and .env are absent (with rollback cleanup
+on failure and no overwrite of an existing file), and
 `setup --from-env` consumes the allowlisted initial-setup-only `OSWALD_SETUP_*` variables
 (`PROVIDER_URL`, `MODEL` required; optional provider/API keys, Discord token, BlueBubbles URL/password)
 with fail-closed validation and private permissions — these variables are never a runtime override
 surface. `profile create` scaffolds one private subtree (`.env`, minimal `config.yaml`, approved-schema `state.db`, root `SOUL.md`
-copy) and `profile delete` refuses `default` over an explicit `y`/`yes`. `mcp auth` is the only
-interactive OAuth path. `platforms <name> <enable|disable>` flips only the global
+copy) and `profile delete` refuses `default` over an explicit `y`/`yes`. `mcp auth` is the MCP
+interactive OAuth path; `providers auth` handles provider OAuth. `platforms <name> <enable|disable>` flips only the global
 `platforms.<name>.enabled` flag (`discord|bluebubbles|api`, exact match, no aliases) through the
-mediated write path (staged validation, last-known-good, atomic replace); `platforms tool-display
-<show|set|unset> [minimal|full] [--profile NAME]` edits `platforms.discord.tool_display` through the
-profile scope fence and hot-applies (default `full`); `platforms channel-overrides` owns per-channel
-model routes; `gateway` owns only `gateway.multiplex_profiles + profile_routes`. `config` is read-only (`show|get|validate`).
-Scoped groups mirror the top-level `config.yaml` keys one-to-one: `providers` → `providers.*`,
+mediated write path (staged validation, last-known-good, atomic replace); `platforms set` edits
+global listener/admission leaves; `platforms tool-display <show|set|unset> [minimal|full] [--profile NAME]`
+edits `platforms.discord.tool_display` through the profile scope fence and hot-applies (default
+`full`); `platforms channel-overrides` owns global-baseline and per-profile channel model routes;
+`gateway` owns only `gateway.multiplex_profiles + profile_routes`. `config` is read-only (`show|get|validate`).
+Config mutation groups map to their top-level sections: `providers` → `providers.*`,
 `model` → `model.*`, `api` → `api.key`, `gateway` → `gateway.*`, `platforms` → `platforms.*`,
 `tools` → `tools.*`, `runtime` → `runtime.*`, `retention` → `session_retention.*`,
 `mcp` → `mcp_servers.*`, `plugins` → `plugins.entries.*` (per-profile installs, presence
-means enabled). `--profile` is accepted
-(in any position) only where profiles may override (`providers`, `model`, `api`, `tools`, `mcp`, `plugins`,
-`delegation`, `retention`);
-`gateway`, `platforms`, and `runtime` are global-only. Scoping is fenced to the
+means enabled); `delegation` edits subagent routing/config. `--profile` is accepted
+(in any position) by profile-scoped config commands (`providers`, `model`, `api`, `tools`, `mcp`, `plugins`,
+`delegation`, `retention`), the profile-scoped `platforms channel-overrides` and `platforms tool-display`
+subcommands, read-only `config`, and profile tree/environment commands (`env`, `skills`);
+`gateway`, `runtime`, and global `platforms` listener/admission commands (`show`, `enable`,
+`disable`, `set`) are default-scope only. Scoping is fenced to the
 calling scope (`OSWALD_HOME` profile): reads (`show`, `get`, `list`,
 `validate`, `test`) and mutations both fail closed on
-contradiction. Global mutations (`gateway` writes, `platforms`, `runtime`) and profile
+contradiction. Global mutations (`gateway` writes, global `platforms` mutations, `runtime`) and profile
 lifecycle (`profile create|rename|delete`) additionally require the default scope.
 `commands/` holds the `Definition/Request/Result/Handler` contract and
 `/name` parsing; `builtin/` registers the nine public handlers (`/help`, `/new`, `/stop`,
@@ -57,7 +61,7 @@ Command surface by gateway:
 
 | Surface | Commands |
 |---|---|
-| Discord / iMessage | Registered public commands via leading `/`; Discord also registers native slash commands mirroring the public command set. Group admission still applies to message commands; `/help` renders `Service.Definitions()`, so optional `/compact` and `/model` appear only when wired. |
+| Discord / iMessage | Registered public commands via leading `/`; Discord also registers native slash commands mirroring the public command set. Group admission still applies to message commands; `/help` renders `Service.Definitions()`, so optional `/compact`, `/export`, and `/model` appear only when wired. |
 | OpenAI-compatible API | None; leading `/` is rejected before runtime. |
 
 ## Validation and reload (how edits take effect)
@@ -72,9 +76,10 @@ write the command diffs pre/post effective configs with `config.ClassifyReload` 
 The running server never restarts itself: `startup/reload.go::Reloader` fingerprints every profile's
 `config.yaml`/`.env` (plus plugin markers) on a 2s poll (500ms settle), then on change validates the candidate —
 invalid keeps the live config with a `config.reload.rejected` warning — and hot-swaps the
-`runtime` log level, gateway admission policy, and live model routing (defaults, selected
+`runtime` log level, gateway admission policy, live model routing (defaults, selected
 transports of profiles present before and after, and channel routing overrides including each
-profile's own overlays)
+profile's own overlays), Discord tool display, and Discord completion reactions (global defaults
+plus each profile's overrides)
 (`config.reload.applied`). The attached model applier rotates router views, re-seats summarizers,
 and swaps delegate live configs after the Directory swap; an overrides-only diff rotates the views
 without re-seating (the default routing did not move), and a failed apply WARNs
@@ -135,7 +140,7 @@ fires twice, so rapid successive writes coalesce.
 ## Tests
 
 Inject clients and gateways rather than starting real listeners. Cover dispatch exit codes,
-seed-only setup, create/delete guards and rollback, command aliasing, approval consumption,
+seed-only/guided/bootstrap setup, create/delete guards and rollback, command aliasing, approval consumption,
 partial-failure shutdown order, hot-vs-advisory signaling (validated non-hot logs once;
 hot and invalid never log restart_required), and restart discovery (ancestor
 vs PID 1 vs PID-1 child vs not-running, SIGTERM vs SIGKILL, no real kills).

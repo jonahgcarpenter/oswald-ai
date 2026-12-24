@@ -151,10 +151,11 @@ and profile-scope env). Completed entries are retained 24h
 after creation, newest 64 per profile, pruned hourly; `StopAll` kills non-persistent entries before
 store close.
 
-`cronjob_manage` owns schedules end to end (`create|list|update|pause|resume|remove|run`), rejects
-`model/provider/base_url` overrides, and runs with zero-tool `enabled_toolsets:[]`. Scripts resolve
-under per-profile `scripts/` with stdout injection, delivery targets the concrete `deliver` object
-(defaulting to the creating chat). Storage is UTC; event-anchored times resolve arithmetically in
+`cronjob_manage` owns schedules end to end (`create|list|update|pause|resume|remove|run`), accepts
+the optional structured `model: {provider, model}` pin (live-validated; `no_agent` rejects it),
+supports `enabled_toolsets` and `mcp_servers` allowlists, and rejects flat
+`model/provider/base_url` overrides. Scripts resolve under per-profile `scripts/` with stdout
+injection, delivery targets the concrete `deliver` object (defaulting to the creating chat). Storage is UTC; event-anchored times resolve arithmetically in
 UTC with no zone involved, wall-clock times verify through `TZ=<zone> date` (clarify first only
 when the zone is neither stated nor recalled), and every displayed instant carries its zone. Groupchat mentions tap: Discord sends one `<@user> - <name>` message with the body on the next line, iMessage sends a tappable `<profile> - <name>` bubble with the result threaded underneath; DMs never mention.
 

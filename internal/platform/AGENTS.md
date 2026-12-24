@@ -12,8 +12,9 @@ fail closed with a classified `config_*` diagnostic naming only the schema path,
 variable (values and error text are never logged). Disabled platforms prune before interpolation
 so their credentials are never required, but unknown keys inside a disabled block are still
 rejected. Process env wins over dotenv and loading never mutates the process environment; named
-profiles inherit the default `.env` and override per key, and can only add providers, model, tools,
-MCP servers, and `api` — never shared listeners or routes. `platforms.discord` and
+profiles inherit the default `.env` and override per key, and can add or override `providers`,
+`model`, `tools`, `mcp_servers`, `api`, `plugins`, `delegation`, and `session_retention` — never
+shared listeners or routes. `platforms.discord` and
 `platforms.bluebubbles` also accept `channel_overrides` mapping a channel or chat id to
 `{provider, model}`; the global map is a baseline that named profiles may overlay with their own
 `platforms.<name>.channel_overrides` entries only plus `platforms.discord.tool_display` and
@@ -26,25 +27,32 @@ a conversation's pin and the profile default.
 Files are bounded (256 KiB, no symlinks/aliases/duplicate/unknown keys, depth ≤32) and dotenv
 files must be private regular files. Profile names are bounded lowercase ASCII with `default`
 reserved. The supported surface is defined by what `oswald setup` writes; former
-application-setting environment variables are not a deployment interface.
+application-setting environment variables are not a deployment interface. `oswald setup --from-env`
+separately consumes the allowlisted initial-setup-only `OSWALD_SETUP_*` variables; they are never
+runtime overrides.
 
-All CLI mutation shares one mediated path (`CommitConfigCandidate`: staged startup `Validate`
+All `config.yaml` mutation shares one mediated path (`CommitConfigCandidate`: staged startup `Validate`
 of the candidate in a temp root before anything touches disk, previous bytes kept as the
 last-known-good sibling, owner-only atomic replace). Failures leave disk untouched and report
 classified `config_*` diagnostics naming only the schema path, artifact, and variable — never
 values. `oswald config` itself is read-only (`show|get|validate`); each top-level `config.yaml`
 section has a scoped command group (`providers`, `model`, `delegation`, `api`, `gateway`, `platforms`,
-`tools`, `runtime`, `mcp_servers` via `oswald mcp`) that whitelists its own leaves, so no edit
-can address — or break — a sibling section. `ClassifyReload` diffs effective configs by section
+`tools`, `runtime`, `retention` for `session_retention`, `mcp_servers` via `oswald mcp`, and
+`plugins` for `plugins.entries`) that whitelists its own leaves, so no edit
+can address — or break — a sibling section (`oswald skills` and `oswald env` manage the profile
+skill tree and private dotenv instead). `ClassifyReload` diffs effective configs by section
 so each command reports `applied live` (runtime log level, admission allow/ban/mention rules,
-model defaults, channel routing overrides including per-profile overlays, and the selected
-transports/routing overrides of profiles present in both configs) vs `restarting service to apply`
-(everything else — context windows, profile additions/removals, and remaining sections — picked up
-by the server's supervised rebuild within seconds). Scope is fenced at the same layer: `ResolveReadProfile`
+model defaults and routing overrides, channel routing overrides including per-profile overlays,
+selected transports of profiles present in both configs, Discord tool display, and Discord
+completion reactions) vs `restart required - run 'oswald restart' to apply`
+(everything else — context windows, session retention, profile additions/removals, and remaining
+sections — which the watcher logs as `config.reload.restart_required` and applies on entry after
+an explicit restart). Scope is fenced at the same layer: `ResolveReadProfile`
 keeps reads on the calling scope with contradictions failing closed,
 `ResolveProfile` keeps mutations on the calling scope with
-contradictions failing closed, and `RequireDefaultScope` gates global mutations and profile
-lifecycle to the default scope.
+contradictions failing closed, and `RequireDefaultScope` gates global mutations (including global
+`platforms` listener/admission edits), `gateway`/`runtime` writes, and profile lifecycle to the
+default scope.
 
 ## State handles (`database/`)
 
