@@ -105,7 +105,11 @@ progress message only after a delay (~4s) and at most every ~3s, with continuati
 only by final delivery. Tool status uses the same placeholder and shows the latest active/completed/
 failed tool, coalesced through the edit ticker; completed and failed statuses append a bounded
 duration when reported (`420ms`, `1.2s`, `12s`), while safe argument summaries are redacted and
-tool result text or raw errors never appear. Rapid sequential tools replace the placeholder status
+tool result text or raw errors never appear. Terminal, `execute_code`, `patch`, `browser_console`,
+and a bounded 12-line/600-unit `write_file` preview render as fenced code blocks (bash, python, diff,
+js, or extension-derived language); block payloads reserve space for status and closing fence,
+truncate with an explicit marker, and widen the fence when the payload contains backticks. Other
+tools keep inline argument summaries. Rapid sequential tools replace the placeholder status
 rather than emitting separate lifecycle messages. Chunk splitting counts UTF-16 units, prefers line/sentence/space boundaries,
 and keeps fenced code blocks balanced by closing at a chunk boundary and reopening with the original
 fence/language on the next chunk; status and preview truncation keep an open fence balanced within

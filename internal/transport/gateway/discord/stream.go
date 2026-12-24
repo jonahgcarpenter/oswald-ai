@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,7 +15,12 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	toolbrowser "github.com/jonahgcarpenter/oswald-ai/internal/tools/browser"
+	execcode "github.com/jonahgcarpenter/oswald-ai/internal/tools/execute_code"
+	toolpatch "github.com/jonahgcarpenter/oswald-ai/internal/tools/patch"
+	toolterminal "github.com/jonahgcarpenter/oswald-ai/internal/tools/terminal"
 	websearch "github.com/jonahgcarpenter/oswald-ai/internal/tools/web_search"
+	writefile "github.com/jonahgcarpenter/oswald-ai/internal/tools/write_file"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 )
 
@@ -39,12 +45,15 @@ type discordStreamEvent struct {
 }
 
 type discordToolStatus struct {
-	name      string
-	running   string
-	completed string
-	failed    string
-	done      bool
-	isError   bool
+	name          string
+	running       string
+	completed     string
+	failed        string
+	blockPrefix   string
+	blockLanguage string
+	blockContent  string
+	done          bool
+	isError       bool
 }
 
 type discordLifecycleMessage struct {
@@ -352,13 +361,7 @@ func (s *discordStreamState) showTool() {
 	if s.answerStarted || s.tool == nil {
 		return
 	}
-	status := s.tool.running
-	if s.tool.done && s.tool.isError {
-		status = s.tool.failed
-	} else if s.tool.done {
-		status = s.tool.completed
-	}
-	s.setProgress(truncateDiscordText(status, discordToolStatusRenderLimit))
+	s.setProgress(s.tool.render())
 }
 
 func (s *discordStreamState) flushPreview() {
@@ -441,6 +444,19 @@ func discordPreviewText(text string) string {
 	return preview + discordStreamCursor
 }
 
+func (s discordToolStatus) render() string {
+	status := s.running
+	if s.done && s.isError {
+		status = s.failed
+	} else if s.done {
+		status = s.completed
+	}
+	if s.blockContent == "" {
+		return truncateDiscordText(status, discordToolStatusRenderLimit)
+	}
+	return renderDiscordToolBlock(status, s.blockPrefix, s.blockLanguage, s.blockContent, discordToolStatusRenderLimit)
+}
+
 func discordToolStatusFor(tool *agent.ToolStreamPayload) discordToolStatus {
 	name := sanitizeDiscordInline(tool.Name)
 	query := toolStringArgument(tool.Arguments, "query")
@@ -455,9 +471,231 @@ func discordToolStatusFor(tool *agent.ToolStreamPayload) discordToolStatus {
 			completed += " with limited sources"
 		}
 		return actionToolStatus(tool.Name, "Searching the web for "+quoteToolDetail(query), completed, "Web search failed for "+quoteToolDetail(query), tool.DurationMS)
+	case toolterminal.Name:
+		if command, ok := rawToolStringArgument(tool.Arguments, "command"); ok && strings.TrimSpace(command) != "" {
+			return blockToolStatus(tool, name, "bash", "", command)
+		}
+	case execcode.Name:
+		if code, ok := rawToolStringArgument(tool.Arguments, "code"); ok && strings.TrimSpace(code) != "" {
+			return blockToolStatus(tool, name, "python", "", code)
+		}
+	case toolpatch.Name:
+		if prefix, diff, ok := patchToolDiff(tool.Arguments); ok {
+			return blockToolStatus(tool, name, "diff", prefix, diff)
+		}
+	case toolbrowser.ConsoleName:
+		if expression, ok := rawToolStringArgument(tool.Arguments, "expression"); ok && strings.TrimSpace(expression) != "" {
+			return blockToolStatus(tool, name, "js", "", expression)
+		}
+	case writefile.Name:
+		path, _ := rawToolStringArgument(tool.Arguments, "path")
+		if content, ok := rawToolStringArgument(tool.Arguments, "content"); ok && strings.TrimSpace(content) != "" {
+			return blockToolStatus(tool, name, discordLanguageForPath(path), discordPathPrefix(path), previewWriteContent(content))
+		}
+	}
+	detail := formatMCPToolArguments(tool.Arguments)
+	return actionToolStatus(tool.Name, "Running `"+name+"`"+detail, "Completed `"+name+"`"+detail, "Failed `"+name+"`"+detail, tool.DurationMS)
+}
+
+func blockToolStatus(tool *agent.ToolStreamPayload, name, language, prefix, content string) discordToolStatus {
+	status := actionToolStatus(tool.Name, "Running `"+name+"`", "Completed `"+name+"`", "Failed `"+name+"`", tool.DurationMS)
+	status.blockPrefix = prefix
+	status.blockLanguage = language
+	status.blockContent = content
+	return status
+}
+
+func rawToolStringArgument(args map[string]interface{}, key string) (string, bool) {
+	value, ok := args[key].(string)
+	return value, ok
+}
+
+func patchToolDiff(args map[string]interface{}) (string, string, bool) {
+	oldText, _ := rawToolStringArgument(args, "old_string")
+	newText, _ := rawToolStringArgument(args, "new_string")
+	if oldText == "" && newText == "" {
+		return "", "", false
+	}
+	lines := make([]string, 0, 8)
+	for _, line := range toolDiffLines(oldText) {
+		lines = append(lines, "-"+line)
+	}
+	for _, line := range toolDiffLines(newText) {
+		lines = append(lines, "+"+line)
+	}
+	if len(lines) == 0 {
+		return "", "", false
+	}
+	path, _ := rawToolStringArgument(args, "path")
+	return discordPathPrefix(path), strings.Join(lines, "\n"), true
+}
+
+func toolDiffLines(value string) []string {
+	value = normalizeDiscordCode(value)
+	value = strings.TrimSuffix(value, "\n")
+	if value == "" {
+		return nil
+	}
+	return strings.Split(value, "\n")
+}
+
+func discordPathPrefix(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	return "Path: `" + truncateDiscordText(sanitizeDiscordInline(value), 160) + "`"
+}
+
+func previewWriteContent(value string) string {
+	const (
+		maxLines = 12
+		maxUnits = 600
+	)
+	value = normalizeDiscordCode(value)
+	lines := strings.Split(value, "\n")
+	truncated := false
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		truncated = true
+	}
+	preview := strings.Join(lines, "\n")
+	if discordContentLength(preview) > maxUnits {
+		preview = discordTruncateRunes(preview, maxUnits)
+		truncated = true
+	}
+	if truncated {
+		preview = strings.TrimRight(preview, "\n") + "\n… [truncated]"
+	}
+	return preview
+}
+
+func normalizeDiscordCode(value string) string {
+	value = strings.ReplaceAll(value, "\r\n", "\n")
+	value = strings.ReplaceAll(value, "\r", "\n")
+	return strings.TrimRight(value, "\n")
+}
+
+func sanitizeDiscordCodeBlock(value string) string {
+	value = normalizeDiscordCode(value)
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, value)
+}
+
+func renderDiscordToolBlock(status, prefix, language, content string, limit int) string {
+	content = sanitizeDiscordCodeBlock(content)
+	if strings.TrimSpace(content) == "" {
+		return truncateDiscordText(status, limit)
+	}
+	header := truncateDiscordText(status, limit)
+	if prefix != "" {
+		remainingPrefix := limit - discordContentLength(header) - 2
+		if remainingPrefix < 40 {
+			return header
+		}
+		prefix = truncateDiscordText(prefix, min(remainingPrefix, 240))
+		header += "\n\n" + prefix
+	}
+	remaining := limit - discordContentLength(header) - 2
+	if remaining < 20 {
+		return header
+	}
+	block := renderDiscordCodeBlock(language, content, remaining)
+	if block == "" {
+		return header
+	}
+	return header + "\n\n" + block
+}
+
+func renderDiscordCodeBlock(language, content string, limit int) string {
+	content = sanitizeDiscordCodeBlock(content)
+	if strings.TrimSpace(content) == "" {
+		return ""
+	}
+	fence := discordCodeFence(content)
+	opening := fence + strings.TrimSpace(sanitizeDiscordInline(language)) + "\n"
+	closing := "\n" + fence
+	overhead := discordContentLength(opening) + discordContentLength(closing)
+	if overhead+1 > limit {
+		return ""
+	}
+	available := limit - overhead
+	if discordContentLength(content) > available {
+		marker := "\n… [truncated]"
+		if available <= discordContentLength(marker)+1 {
+			return ""
+		}
+		content = discordTruncateRunes(content, available-discordContentLength(marker)) + marker
+	}
+	return opening + content + closing
+}
+
+func discordCodeFence(content string) string {
+	longest, run := 0, 0
+	for _, r := range content {
+		if r != '`' {
+			run = 0
+			continue
+		}
+		run++
+		if run > longest {
+			longest = run
+		}
+	}
+	length := 3
+	if longest >= length {
+		length = longest + 1
+	}
+	return strings.Repeat("`", length)
+}
+
+func discordLanguageForPath(value string) string {
+	switch strings.ToLower(path.Ext(strings.TrimSpace(value))) {
+	case ".go":
+		return "go"
+	case ".py":
+		return "python"
+	case ".js", ".mjs", ".cjs":
+		return "javascript"
+	case ".ts", ".tsx":
+		return "typescript"
+	case ".json":
+		return "json"
+	case ".md":
+		return "markdown"
+	case ".yaml", ".yml":
+		return "yaml"
+	case ".toml":
+		return "toml"
+	case ".sh":
+		return "bash"
+	case ".sql":
+		return "sql"
+	case ".html", ".htm":
+		return "html"
+	case ".css":
+		return "css"
+	case ".xml":
+		return "xml"
+	case ".rs":
+		return "rust"
+	case ".java":
+		return "java"
+	case ".c", ".h":
+		return "c"
+	case ".cpp", ".cc", ".hpp":
+		return "cpp"
+	case ".rb":
+		return "ruby"
 	default:
-		detail := formatMCPToolArguments(tool.Arguments)
-		return actionToolStatus(tool.Name, "Running `"+name+"`"+detail, "Completed `"+name+"`"+detail, "Failed `"+name+"`"+detail, tool.DurationMS)
+		return "text"
 	}
 }
 

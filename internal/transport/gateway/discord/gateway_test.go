@@ -93,6 +93,97 @@ func TestDiscordToolStatusDurationAndFailureWording(t *testing.T) {
 	}
 }
 
+func TestDiscordToolCodeBlockFormats(t *testing.T) {
+	tests := []struct {
+		name string
+		tool *agent.ToolStreamPayload
+		want string
+	}{
+		{
+			name: "terminal",
+			tool: &agent.ToolStreamPayload{Name: "terminal", Arguments: map[string]interface{}{"command": "git status --short"}},
+			want: "Running `terminal`...\n\n```bash\ngit status --short\n```",
+		},
+		{
+			name: "execute code",
+			tool: &agent.ToolStreamPayload{Name: "execute_code", Arguments: map[string]interface{}{"code": "print(sum(range(3)))"}},
+			want: "Running `execute_code`...\n\n```python\nprint(sum(range(3)))\n```",
+		},
+		{
+			name: "patch",
+			tool: &agent.ToolStreamPayload{Name: "patch", Arguments: map[string]interface{}{
+				"path": "notes/example.txt", "old_string": "old line", "new_string": "new line",
+			}},
+			want: "Running `patch`...\n\nPath: `notes/example.txt`\n\n```diff\n-old line\n+new line\n```",
+		},
+		{
+			name: "browser console",
+			tool: &agent.ToolStreamPayload{Name: "browser_console", Arguments: map[string]interface{}{"expression": "document.title"}},
+			want: "Running `browser_console`...\n\n```js\ndocument.title\n```",
+		},
+		{
+			name: "write file preview",
+			tool: &agent.ToolStreamPayload{Name: "write_file", Arguments: map[string]interface{}{
+				"path": "notes/example.md", "content": "# Example\n\nBody",
+			}},
+			want: "Running `write_file`...\n\nPath: `notes/example.md`\n\n```markdown\n# Example\n\nBody\n```",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status := discordToolStatusFor(tc.tool)
+			if got := status.render(); got != tc.want {
+				t.Fatalf("render = %q, want %q", got, tc.want)
+			}
+			status.done = true
+			if got := status.render(); !strings.Contains(got, "\n\n```") || !strings.Contains(got, "Completed `") {
+				t.Fatalf("completed render = %q", got)
+			}
+		})
+	}
+}
+
+func TestDiscordToolCodeBlockLimitsAndFences(t *testing.T) {
+	long := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name:      "terminal",
+		Arguments: map[string]interface{}{"command": strings.Repeat("echo synthetic\n", 400)},
+	})
+	rendered := long.render()
+	if discordContentLength(rendered) > discordToolStatusRenderLimit || !strings.Contains(rendered, "… [truncated]") || !strings.HasSuffix(rendered, "\n```") || !strings.Contains(rendered, "\n```bash\n") {
+		t.Fatalf("long status did not remain a bounded code block: len=%d tail=%q", discordContentLength(rendered), rendered[max(0, len(rendered)-40):])
+	}
+	fenced := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name:      "terminal",
+		Arguments: map[string]interface{}{"command": "printf '```'\necho done"},
+	}).render()
+	if !strings.Contains(fenced, "\n````bash\n") || !strings.HasSuffix(fenced, "\n````") {
+		t.Fatalf("command backticks broke the outer fence: %q", fenced)
+	}
+	preview := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name:      "write_file",
+		Arguments: map[string]interface{}{"path": "notes/example.go", "content": strings.Repeat("line\n", 20)},
+	}).render()
+	if !strings.Contains(preview, "\n```go\n") || !strings.Contains(preview, "… [truncated]") || strings.Count(preview, "\nline") > 12 {
+		t.Fatalf("write_file preview not bounded: %q", preview)
+	}
+	inline := discordToolStatusFor(&agent.ToolStreamPayload{Name: "read_file", Arguments: map[string]interface{}{"path": "notes.txt"}}).render()
+	if strings.Contains(inline, "```") || inline != "Running `read_file` with path=\"notes.txt\"..." {
+		t.Fatalf("non-block tool changed format: %q", inline)
+	}
+}
+
+func TestDiscordToolCodeBlockFailureStatus(t *testing.T) {
+	status := discordToolStatusFor(&agent.ToolStreamPayload{
+		Name: "terminal", Arguments: map[string]interface{}{"command": "false"}, DurationMS: 1200, IsError: true,
+	})
+	status.done = true
+	status.isError = true
+	want := "Failed `terminal` in 1.2s.\n\n```bash\nfalse\n```"
+	if got := status.render(); got != want {
+		t.Fatalf("failed render = %q, want %q", got, want)
+	}
+}
+
 func TestDiscordHandleDirectMessageSendsReply(t *testing.T) {
 	rest := newFakeDiscordREST(t)
 	dg, b, chat := newDiscordTestGateway(t, rest.server.URL)
