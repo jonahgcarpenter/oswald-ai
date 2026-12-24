@@ -321,6 +321,10 @@ func (g *Gateway) startProcessingIndicators(chatGUID, requestID string, gate *ty
 			return
 		}
 		g.cancelPendingBackup(chatGUID)
+		// Renew until the reply lands: iMessage drops an indicator after ~60s,
+		// so a long turn must keep re-posting it (terminal send, cancel or
+		// shutdown stops the cycle).
+		g.armTypingRenew(chatGUID, requestID)
 	}()
 }
 

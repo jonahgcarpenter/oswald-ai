@@ -114,16 +114,25 @@ type Gateway struct {
 	coalesceBatches     map[string]*coalesceBatch
 	coalesceQuiet       time.Duration
 	coalesceMaxHold     time.Duration
-	// typingMu guards typingActive and typingTimers. typingActive holds
-	// chats with a live indicator and no terminal send yet; typingTimers
-	// holds the single pending backup-stop timer per chat. Both are
+	// typingMu guards typingActive, typingTimers and typingRenew. typingActive
+	// holds chats with a live indicator and no terminal send yet; typingTimers
+	// holds the single pending backup-stop timer per chat; typingRenew holds
+	// the scheduled indicator refresh so a long turn never lets the server-side
+	// indicator (~60s lifetime) lapse before the reply lands. All three are
 	// drained deliberately on shutdown; there is no startup sweep.
-	typingMu     sync.Mutex
-	typingActive map[string]struct{}
-	typingTimers map[string]*time.Timer
+	// typingRenewGen holds a per-chat generation so a superseded refresh
+	// callback cannot re-arm itself over a newer turn.
+	typingMu       sync.Mutex
+	typingActive   map[string]struct{}
+	typingTimers   map[string]*time.Timer
+	typingRenew    map[string]*time.Timer
+	typingRenewGen map[string]uint64
 	// typingBackupAfter overrides the precautionary backup stop delay
 	// (default 2.5s). Tests set it per gateway.
 	typingBackupAfter time.Duration
+	// typingRenewAfter overrides the indicator refresh interval (default
+	// 25s). Tests set it per gateway.
+	typingRenewAfter time.Duration
 }
 
 func (g *Gateway) log(scoped ...*config.Logger) *config.Logger {

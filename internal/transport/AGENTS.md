@@ -141,7 +141,9 @@ five-minute admission, 15s attempts, 1–30s exponential retry with numeric Retr
 exceed the cap).
 iMessage posts typing/read indicators on admission and sends a final-only response with
 plain-send fallback; the webhook route is operator-configurable and registration degrades to
-WARN, never a startup failure. Terminal sends assume the server auto-clears typing and arm a
+WARN, never a startup failure. While a turn is in flight the indicator is re-posted every ~25s
+(iMessage expires it after roughly 60s) and renewal stops on terminal send, cancel, or shutdown;
+terminal sends assume the server auto-clears typing and arm a
 single precautionary backup DELETE ~2.5s later (per chat, superseded by the next turn's POST);
 cancels and shutdown send deliberate DELETEs for in-flight chats instead. Steer and queue
 follow-ups only re assert typing and never stop it. There is no startup typing sweep.
