@@ -1,7 +1,7 @@
 # `oswald runtime`
 
-Read and safely modify runtime configuration (`runtime.*`: log level and
-bounds). **Global-only** (no `--profile`): requires the default scope.
+Read and safely modify runtime configuration (`runtime.*`: log level).
+**Global-only** (no `--profile`): requires the default scope.
 
 ## Commands
 
@@ -13,7 +13,7 @@ bounds). **Global-only** (no `--profile`): requires the default scope.
 ## Effects
 
 Log level applies **live** (the running server re-levels on the next watcher
-tick). Other runtime leaves are **restart-class**.
+tick).
 
 ## Examples
 

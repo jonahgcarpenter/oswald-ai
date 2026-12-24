@@ -317,6 +317,10 @@ func TestUpdateFromLocalGitRepo(t *testing.T) {
 	if result.Revision != first {
 		t.Fatalf("revision = %+v want %s", result, first)
 	}
+	upToDate, err := UpdateFromURL(t.Context(), profile, "widget", "", nil)
+	if err != nil || !upToDate.UpToDate || upToDate.Revision != first {
+		t.Fatalf("up-to-date update = %+v %v", upToDate, err)
+	}
 	if err := os.WriteFile(filepath.Join(repo, "extra.txt"), []byte("more\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +334,7 @@ func TestUpdateFromLocalGitRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if updated.Revision != second || updated.AlreadyInstalled {
+	if updated.Revision != second || updated.AlreadyInstalled || updated.UpToDate {
 		t.Fatalf("updated = %+v want %s", updated, second)
 	}
 	if _, err := os.Stat(filepath.Join(PluginCodeDir(profile, "widget"), "extra.txt")); err != nil {

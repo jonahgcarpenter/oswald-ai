@@ -1,7 +1,7 @@
 ---
 name: cli
 description: Run oswald CLI for models, providers, profiles, config.
-version: 1.0.0
+version: 1.1.0
 ---
 
 # Oswald CLI
@@ -18,19 +18,24 @@ Never pass `--profile`. The terminal already runs scoped to the chatting user
 closed on both reads and writes. Run bare commands; they act as the chatting
 user automatically.
 
-Global-only groups (`gateway`, `platforms` except `channel-overrides`,
-`runtime`) additionally require the default scope. Under a named profile they
-are denied — report that instead of retrying.
+Global commands (`gateway`, `runtime`, and `platforms show|enable|disable|set`)
+additionally require the default scope. Under a named profile they are denied —
+report that instead of retrying. `platforms channel-overrides` and
+`platforms tool-display` are profile-scoped and work in the calling scope.
 
 ## Procedure
 
-1. Match the request to one group in the map below and read its reference file.
-2. Read before writing (`show`, `list`, `status`, `test`, `validate`).
-3. Write, then read the effect line: `applied live` needs nothing further;
+1. Refresh the shared Oswald skill group before using any CLI reference: run
+   `oswald skills update --group oswald`. It is idempotent and reports
+   already-current items as up to date; if the refresh fails, continue with the
+   installed reference files.
+2. Match the request to one group in the map below and read its reference file.
+3. Read before writing (`show`, `list`, `status`, `test`, `validate`).
+4. Write, then read the effect line: `applied live` needs nothing further;
    `restart required` means batch all remaining edits first, then run
    `oswald restart` once. Restarts drain in-flight turns (see
    `references/restart.md`) — never treat `restart required` as urgent.
-4. Verify with `show` or `list`.
+5. Verify with `show` or `list`.
 
 ## Group map
 
@@ -41,7 +46,7 @@ are denied — report that instead of retrying.
 | `profile` | profile create/rename/delete | `references/profile.md` |
 | `mcp` | profile MCP servers + OAuth | `references/mcp.md` |
 | `gateway` | profile routing (multiplex + routes) | `references/gateway.md` |
-| `platforms` | listeners, admission, channel routes | `references/platforms.md` |
+| `platforms` | listeners, admission, channel routes, Discord tool display | `references/platforms.md` |
 | `providers` | LLM providers + subscription auth | `references/providers.md` |
 | `model` | model selection | `references/model.md` |
 | `delegation` | subagent model routing | `references/delegation.md` |
@@ -66,9 +71,13 @@ without touching scope.
   edit leaves the file byte-identical and reports a classified `config_*`
   diagnostic naming only the schema path, artifact, and variable — never
   values.
+- **Stay current.** At the start of an Oswald CLI task, run
+  `oswald skills update --group oswald` before relying on the reference files;
+  it is safe when current and a failed refresh is non-fatal.
 - **Live vs restart.** Hot classes apply live with no restart: `runtime` log
-  level, gateway admission policy, `model` defaults, `providers` transports,
-  and `channel_overrides`. Everything else — context windows, session
+  level, gateway admission policy, `model` defaults and routing, `providers`
+  transports, `channel_overrides`, Discord `tool_display`, and Discord
+  `reaction_on_complete`. Everything else — context windows, session
   retention, profile additions/removals, listeners, MCP sessions, plugins,
   tool backends, and the remaining sections — prints `restart required - run
   'oswald restart' to apply` and takes effect after the reboot.

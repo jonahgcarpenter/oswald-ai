@@ -67,10 +67,6 @@ func Run(ctx context.Context, root string, args []string, stdout, stderr io.Writ
 		}
 		return installCmd(ctx, root, profile, rest[1:], stdout, stderr)
 	case "update":
-		if len(rest) < 2 || len(rest) > 4 {
-			fmt.Fprintln(stderr, updateUsage)
-			return exitUsage
-		}
 		return updateCmd(ctx, root, profile, rest[1:], stdout, stderr)
 	case "remove":
 		if len(rest) < 2 || len(rest) > 3 {
@@ -91,8 +87,8 @@ func Run(ctx context.Context, root string, args []string, stdout, stderr io.Writ
 const (
 	listUsage    = "usage: oswald skills list [--profile NAME]"
 	infoUsage    = "usage: oswald skills info <name> [--profile NAME]"
-	installUsage = "usage: oswald skills install <source> [--ref SHA] [--subdir PATH] [--force] [--profile NAME]"
-	updateUsage  = "usage: oswald skills update <name> [--ref SHA] [--force] [--profile NAME]"
+	installUsage = "usage: oswald skills install <source> [--ref SHA] [--subdir PATH] [--group GROUP] [--force] [--profile NAME]"
+	updateUsage  = "usage: oswald skills update [name] [--group GROUP] [--ref SHA] [--profile NAME]"
 	removeUsage  = "usage: oswald skills remove <name> [--full] [--profile NAME]"
 )
 
@@ -101,6 +97,8 @@ func skillsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  list                  installed skills with enable state")
 	fmt.Fprintln(w, "  info <name>           manifest, provenance, and required env")
 	fmt.Fprintln(w, "  install <source>      install a skill from a git URL, owner/repo, or path")
-	fmt.Fprintln(w, "  update <name>         refresh a managed install (pins need --ref)")
+	fmt.Fprintln(w, "  update [name]         refresh managed git installs (all, one, or --group)")
+	fmt.Fprintln(w, "  update --group G      refresh every managed git skill in group G")
+	fmt.Fprintln(w, "  update <name>         refresh one managed git skill (pins need --ref)")
 	fmt.Fprintln(w, "  remove <name>         delete a skill and its lockfile record")
 }

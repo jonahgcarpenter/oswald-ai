@@ -1,7 +1,7 @@
 ---
 name: chat-commands
-description: Explain slash commands (/new, /stop, /approve, /model).
-version: 1.0.0
+description: Explain slash commands (/new, /stop, /approve, /model, /export).
+version: 1.1.0
 ---
 
 # Chat Commands
@@ -24,13 +24,18 @@ user's behalf; suggest the command and let the user send it.
 | `/compact` | summarize older turns now | `references/compact.md` |
 | `/queue` | force the next prompt to queue | `references/queue.md` |
 | `/model` | show, list, or pin the conversation model | `references/model.md` |
+| `/export` | export this session's history as JSON | `references/export.md` |
+
+Discord also registers native slash commands mirroring this set; their replies
+are ephemeral. Typed commands in Discord servers and iMessage groups still
+require the Oswald invocation mention.
 
 ## Persistent overview (true for every command)
 
-- **Pins are per-conversation.** A `/model <provider>/<model>` pin lives and
-  dies with the conversation; only `/model ... --global` persists, by writing
-  the profile config through the mediated path (applies live on the next
-  watcher tick).
+- **Pins are per-conversation.** A `/model <provider>/<model>` pin is keyed to
+  the conversation, survives `/new`, and changes only by setting another
+  model; only `/model ... --global` persists in config through the mediated
+  path (applies live on the next watcher tick).
 - **Generations fence history.** `/new` bumps the generation; old turns stay
   searchable under the previous generation. Delivery gating is intentional —
   a turn from a stale generation never delivers.

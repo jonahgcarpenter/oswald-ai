@@ -14,7 +14,8 @@ Out-of-band: it runs even while the turn is parked on the approval.
 
 Single-use, same as `/approve`. After `/deny` the conversation proceeds
 normally; the denied command is not retried unless the user explicitly
-re-asks (which parks a fresh approval).
+re-asks (which parks a fresh approval). Discord approval asks may also expose
+interactive `Approve`/`Deny` buttons backed by the same path.
 
 ## Interactions
 

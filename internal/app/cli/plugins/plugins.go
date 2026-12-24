@@ -66,10 +66,6 @@ func Run(ctx context.Context, root string, args []string, stdout, stderr io.Writ
 		}
 		return installCmd(ctx, root, profile, rest[1:], stdout, stderr)
 	case "update":
-		if len(rest) < 2 || len(rest) > 4 {
-			fmt.Fprintln(stderr, updateUsage)
-			return exitUsage
-		}
 		return updateCmd(ctx, root, profile, rest[1:], stdout, stderr)
 	case "remove":
 		if len(rest) < 2 {
@@ -97,6 +93,7 @@ func pluginsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  list                  installed plugins (presence means enabled)")
 	fmt.Fprintln(w, "  info <name>           manifest and entry state, secrets redacted")
 	fmt.Fprintln(w, "  install <source>      install a plugin from a git URL, owner/repo, or path (deps install too)")
-	fmt.Fprintln(w, "  update <name>         refresh a managed install (pins need --ref)")
+	fmt.Fprintln(w, "  update                refresh all managed git plugins")
+	fmt.Fprintln(w, "  update <name>         refresh one managed git plugin (pins need --ref)")
 	fmt.Fprintln(w, "  remove <name>         drop a plugin and delete profile code (--full also deletes data)")
 }

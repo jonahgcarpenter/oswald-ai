@@ -1,8 +1,8 @@
 # `oswald mcp`
 
 Manage profile MCP servers (`mcp_servers.*`): add/edit/remove through staged
-validation, liveness `test`, and OAuth `auth`. `mcp auth` is the only
-interactive OAuth path.
+validation, liveness `test`, and OAuth `auth`. `mcp auth` is the MCP OAuth
+flow; provider subscription OAuth is managed by `oswald providers auth`.
 
 ## Commands
 
