@@ -12,8 +12,8 @@ ignore-vs-LLM-vs-command decision before any expensive work, and `runtime/Execut
 profile fence, group-scope check, command/LLM dispatch, broker submission, and delivery marking.
 Per-transport wires: `discord/` (inbound, replies, streaming status, FIFO outbound, REST, labels,
 cron sender), `imessage/` (BlueBubbles client, webhook listener + registration, multipart
-coalescing, link-preview filtering, chronological thread replies, final-only responses, startup
-typing sweep), `openai/` (stateless bearer-key API). `media/` normalizes
+coalescing, link-preview filtering, chronological thread replies, final-only responses,
+on-demand typing indicators), `openai/` (stateless bearer-key API). `media/` normalizes
 attachments and `media/imagecache/` pins private cache paths with a 24h TTL hook.
 BlueBubbles API reference: https://documenter.getpostman.com/view/765844/UV5RnfwM —
 send payloads carry no mention field (outbound @-prefixes are plain text), and the
@@ -109,9 +109,12 @@ duration when reported (`420ms`, `1.2s`, `12s`), while raw result text or errors
 default, with safe arguments and Markdown detail), globally and per profile; profile values resolve
 from the invoking profile and hot-apply through the live directory. Full uses fenced blocks for
 `terminal`, `execute_code`, `patch`, and a bounded 24-line/1,200-unit `write_file` preview,
-blockquotes for image/video generation prompts and delegate/cron goals, inline-code metadata for
-browser/file/search tools, and full memory content under bold operation labels. `browser_console`
-stays on its original inline format; vault tools and `clarify` stay status-only. With
+blockquotes for vision/video/image questions and prompts plus delegate/cron goals, inline-code
+metadata for browser/file/search tools, and full memory content under bold operation labels.
+`web_search` uses its own Searching/Searched wording in full and a plain tool-name status in
+minimal (with a limited-sources note when degraded). `browser_console` keeps its original inline
+format in full but falls back to the plain tool-name status in minimal; vault tools and `clarify`
+stay status-only in both modes. With
 `platforms.discord.reaction_on_complete` enabled (default false), a successful final agent
 response adds a best-effort `✅` reaction to the triggering user message; when steered follow-ups
 are consumed into the turn, the single reaction targets the last consumed steer message. Failed,
@@ -201,9 +204,11 @@ are stripped before history and the attachment-free API.
 
 Cache files expire after 24 hours and are never reconstructed from SQLite — expired previews stay
 expired. Source decoding precedes resize, but the bounds don't guarantee strict peak decoded-memory
-limits. There are no general file or audio inputs; inbound video rides the media lane
-(raw cache) into the `video_analyze` tool and GIF first frames ride `vision_analyze`, while gateway tool previews stay suppressed:
-follow-ups use text-only tool history.
+limits. Catch-all attachments ride the raw media lane and are opened with terminal tools; audio can
+be probed, trimmed, or transcoded with sandbox ffmpeg, but there is no listening or transcription
+capability. Inbound video rides the media lane (raw cache) into the `video_analyze` tool and GIF
+first frames ride `vision_analyze`, while gateway tool previews stay suppressed: follow-ups use
+text-only tool history.
 
 ## Tests
 

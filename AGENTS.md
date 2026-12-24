@@ -9,8 +9,8 @@ in that directory; read it before editing there. Source, the operator-approved
 
 Oswald is a personal AI agent service written in Go. It runs the same agent core across Discord,
 iMessage (BlueBubbles), and an OpenAI-compatible HTTP API. It keeps per-profile sessions in SQLite,
-learns persistent operator policy from `SOUL.md`/`USER.md`/`MEMORY.md`, runs MCP-bridged and builtin
-tools, scheduled cron jobs, and tracked background shell processes.
+loads persistent operator policy from `SOUL.md` and profile memory from `USER.md`/`MEMORY.md`, runs
+MCP-bridged and builtin tools, scheduled cron jobs, and tracked background shell processes.
 
 **The sandbox home is Ubuntu-native by design.** The agent should feel at home on a stock Ubuntu
 box: `~`/`$HOME` is the acting profile's root, PATH starts with the profile's `.local/bin`
@@ -94,16 +94,16 @@ Counts shift; the filesystem is canonical. Load-bearing entry points:
 oswald-ai/
 ├── cmd/oswald/            # operator CLI binary; delegates to internal/app/cli, owns process exit
 ├── cmd/oswald-server/     # service binary; delegates to internal/app/startup, owns process exit
-├── internal/app/          # startup (composition root) + cli (dispatch) + commands (/help/new/stop/approve/deny)
+├── internal/app/          # startup (composition root) + cli (dispatch) + commands (/help, /new, /stop, /approve, /deny, /compact, /export, /queue, /model)
 ├── internal/agent/        # iterative foreground loop: context, streaming, tools/history, images, retries
 ├── internal/broker/       # FIFO conversation lanes, profile fences, bounded admission
 ├── internal/session/      # memory (sessions/delivery/history) + compaction (+budget) + soul (policy)
 ├── internal/skills/       # profile skill catalog (scan/resolve/index) + on-demand reads + create/update
-├── internal/tools/        # builtin registry/governance/exposure + tool groups (memory, skills, search, web, vision, image, browser)
+├── internal/tools/        # builtin registry/governance/exposure + tool groups (workspace, memory, skills, search, web, vision, image, browser, clarify, delegate, cron)
 ├── internal/vault/         # profile-scoped encrypted credential store for browser autofill
 ├── internal/workspace/    # file/shell tools + policy (pre-execution chain) + docextract + process (tracked background processes)
 ├── internal/transport/    # gateway (discord, imessage, openai + routing/runtime) + media (normalize/cache)
-├── internal/providers/    # llm (contract + api/chatgpt/claude) + web (brave/searxng) + image_generate + browser (cdp/launcher/safety)
+├── internal/providers/    # llm (contract + api/chatgpt/claude/anthropic/gemini) + web (brave/searxng) + image_generate + browser (cdp/launcher/safety)
 ├── internal/mcp/          # profile-configured bridge (tool_search/describe/call), OAuth, projection
 └── internal/platform/     # config + database (state.db) + profiles/identity/approvals + cron +
                            # requestctx/lease/prune (narrow shared contracts)
@@ -112,8 +112,9 @@ oswald-ai/
 **User state:** `.oswald/` (default/global root: `config.yaml`, private `.env`, `SOUL.md`, `memories/`,
 `cache/`, `vault/`, `browser/`, `state.db`); named profiles at `.oswald/profiles/<name>/`. The protected
 `browser/user-data/` slot is one persistent Chromium profile per profile (`persist_profile: true`
-by default); `oswald setup` seeds missing entries only and never overwrites; `oswald profile
-create/delete` provisions/removes one subtree.
+by default); `oswald setup` seeds missing entries only, with `--interactive`/`--from-env` creating
+a fresh first-install config/env/SOUL only when absent, and never overwrites; `oswald profile
+create|rename|delete` provisions/renames/removes one subtree.
 
 ### Responsibility-file layout
 

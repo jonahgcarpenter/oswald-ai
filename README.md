@@ -70,7 +70,8 @@ To use Oswald as a Home Assistant voice assistant, see
 
 Chat commands are gateway-level slash commands. They are handled before requests reach the model.
 
-In Discord servers and iMessage groups, slash commands must start with a mention of Oswald.
+Typed slash commands in Discord servers and iMessage groups must start with a mention of Oswald.
+Discord also exposes the same commands as native slash commands.
 
 | Command    | Usage             | Description                                                                                            |
 | ---------- | ----------------- | ------------------------------------------------------------------------------------------------------ |
@@ -82,6 +83,7 @@ In Discord servers and iMessage groups, slash commands must start with a mention
 | `/queue`   | `/queue <prompt>` | Queue a prompt for the next turn instead of steering the running turn (plain messages steer by default; unconsumed steers auto-run next). |
 | `/model`   | `/model` <br> `/model <provider>` <br> `/model <provider>/<model>` <br> `/model <provider>/<model> --global` | Show the conversation's model (with context window) and providers; list a provider's models; pin this conversation to a model (survives `/new`, applies from the next turn); set the profile default and pin. |
 | `/compact` | `/compact`        | Summarize this session to markdown; applies to the next reply (auto-fires at 70% context).            |
+| `/export`  | `/export`         | Export this session's history as a JSON file: system prompt, delivered messages, compacted originals, and the active compaction summary. Current session only; never modifies history. |
 
 ## CLI Commands
 
@@ -91,12 +93,12 @@ or `oswald <group> <command> --help` for a specific command.
 
 | Command              | Description                                                                               |
 | -------------------- | ----------------------------------------------------------------------------------------- |
-| `oswald setup`       | Seed a first-install configuration root; never overwrites.                                |
+| `oswald setup`       | Seed a first-install root, guided-configure interactively (`--interactive`), or bootstrap from `OSWALD_SETUP_*` variables (`--from-env`); never overwrites. |
 | `oswald restart`     | Restart the running service in place (same pod) after load-bearing edits.                 |
-| `oswald profile`     | Provision, rename, or remove named profile subtrees.                                      |
+| `oswald profile`     | Create, rename, or remove named profile subtrees.                                         |
 | `oswald mcp`         | Manage profile MCP servers, including OAuth authorization.                                |
 | `oswald gateway`     | Manage gateway routing and profile routes.                                                |
-| `oswald platforms`   | Manage gateway platforms (listeners, admission).                                          |
+| `oswald platforms`   | Manage gateway platforms (listeners, admission), per-channel model routes, and Discord tool display (`tool-display`). |
 | `oswald providers`   | Manage LLM providers.                                                                     |
 | `oswald model`       | Manage model selection.                                                                   |
 | `oswald delegation`  | Manage subagent model routing.                                                            |
@@ -105,8 +107,10 @@ or `oswald <group> <command> --help` for a specific command.
 | `oswald plugins`     | Manage per-profile plugins; installed CLIs run by bare name in `terminal`.                |
 | `oswald skills`      | Manage per-profile skills.                                                                |
 | `oswald runtime`     | Inspect and set runtime options (applies live).                                           |
+| `oswald retention`   | Inspect and set session inactivity and prune retention.                                   |
 | `oswald config`      | Inspect effective configuration and validate files; never writes.                         |
 | `oswald env`         | Manage the private per-profile `.env` (names only, never prints values).                  |
+| `oswald help`        | Show top-level CLI usage.                                                                 |
 
 ## Documentation
 
