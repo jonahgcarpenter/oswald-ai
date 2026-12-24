@@ -20,9 +20,11 @@ window. Reads take `--profile`; writes fence to the calling scope.
 - `provider` and `default` are **required** — startup fails without them, so
   `unset` rejects both (`use 'oswald model set …' to change it`). Only
   `context_length` is optional.
-- In-chat `/model <provider>/<model>` pins the conversation only; `--global`
-  performs this `set` through the mediated path and applies live on the next
-  watcher tick.
+- In-chat `/model <provider>/<model>` pins the conversation only (survives
+  `/new`; changed only by setting another model); `--global` performs this
+  `set` through the mediated path and applies live on the next watcher tick.
+  `/model <number>` pins a saved favorite; `/model fav list|add|remove`
+  manages up to five favorites.
 
 ## Effects
 

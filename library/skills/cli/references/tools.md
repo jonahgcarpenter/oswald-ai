@@ -19,8 +19,8 @@ scope.
 - `browser`: `--launch-command CMD`, `--endpoint-url URL`,
   `--command-timeout DUR`, `--snapshot-threshold N`,
   `--inactivity-timeout DUR`, `--record-sessions true|false`,
-  `--allow-private-urls true|false`, `--allow-insecure-urls true|false`,
-  `--restrict-evaluate true|false`.
+  `--persist-profile true|false`, `--allow-private-urls true|false`,
+  `--allow-insecure-urls true|false`, `--restrict-evaluate true|false`.
 - `terminal`: `--env-passthrough A,B` (comma-separated variable names
   forwarded into sandboxed children).
 
@@ -35,7 +35,7 @@ Backend changes are **restart-class** (tool backends are load-bearing).
 oswald tools show web-search
 oswald tools set web-search --brave-key '${BRAVE_KEY}'
 oswald tools set image --url http://127.0.0.1:8188 --generation-timeout 2m
-oswald tools set terminal --env-passthrough PATH,HOME
+oswald tools set terminal --env-passthrough EXAMPLE_API_KEY
 oswald tools unset web-search.brave-key
 ```
 

@@ -19,4 +19,4 @@
 ## Example
 
 User: `/help model`
-Assistant: `Show or set the model for this conversation` + `Use: /model [provider] | /model <provider>/<model> [--global]`
+Assistant: `Show or set the model for this conversation` + `Use: /model [provider] | /model <provider>/<model> [--global] | /model <number> | /model fav <list|add|remove>`

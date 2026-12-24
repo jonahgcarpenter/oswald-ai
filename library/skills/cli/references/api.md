@@ -16,8 +16,9 @@ writes fence to the calling scope.
 - `--key` accepts a credential literal or a `${VAR}` interpolation resolved
   against the profile environment at runtime. Prefer the reference form so
   the secret lives in the private `.env`, never in `config.yaml`.
-- The OpenAI gateway is text-only: no commands (a leading `/` is a client
-  `400`), no persistence, no attachments.
+- The OpenAI gateway is stateless: no stored conversations, no commands (a
+  leading `/` is a client `400`), and no generated attachments (`422`).
+  Current-turn image URLs are accepted; history is text-only.
 
 ## Effects
 
