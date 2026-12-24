@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -38,6 +41,7 @@ func discordSlashCommands() []map[string]any {
 		{"name": "approve", "description": "Approve the pending command in this conversation."},
 		{"name": "deny", "description": "Deny the pending command in this conversation."},
 		{"name": "compact", "description": "Compact this session into a markdown summary."},
+		{"name": "export", "description": "Export this session's history as a JSON file."},
 		{
 			"name":        "queue",
 			"description": "Queue a prompt for the next turn instead of steering the running turn.",
@@ -150,7 +154,7 @@ func discordSlashCommandRaw(name string, options []discordInteractionOption) (st
 			raw += " " + strings.TrimSpace(value)
 		}
 		return raw, true
-	case "new", "stop", "approve", "deny", "compact":
+	case "new", "stop", "approve", "deny", "compact", "export":
 		return "/" + name, true
 	case "queue":
 		prompt, ok := interactionOptionString(options, "prompt")
@@ -216,13 +220,19 @@ func (r *interactionResponder) SendFallback(text string) error {
 	return r.finish(text)
 }
 func (r *interactionResponder) SendCommandResponse(result commands.Result) error {
-	return r.finish(result.Text)
+	if err := result.ValidateAttachments(); err != nil {
+		return err
+	}
+	return r.gateway.editInteractionResult(r.interaction, result.Text, result.Attachments)
 }
 func (r *interactionResponder) SendAgentResponse(response *agent.Response) error {
 	if response == nil {
 		return nil
 	}
-	return r.finish(response.Response)
+	if err := (commands.Result{Attachments: response.Attachments}).ValidateAttachments(); err != nil {
+		return err
+	}
+	return r.gateway.editInteractionResult(r.interaction, response.Response, response.Attachments)
 }
 func (r *interactionResponder) SendAgentError(string) error {
 	return r.finish("Request could not be completed.")
@@ -230,11 +240,7 @@ func (r *interactionResponder) SendAgentError(string) error {
 func (r *interactionResponder) CancelAgentResponse() error { return nil }
 
 func (r *interactionResponder) finish(text string) error {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		text = "Command completed."
-	}
-	return r.gateway.editInteractionResponse(r.interaction, text)
+	return r.gateway.editInteractionResult(r.interaction, text, nil)
 }
 
 func (dg *Gateway) respondInteractionDeferred(interaction InteractionCreate) error {
@@ -242,6 +248,74 @@ func (dg *Gateway) respondInteractionDeferred(interaction InteractionCreate) err
 		"type": interactionResponseDeferredChannelMessage,
 		"data": map[string]any{"flags": interactionMessageFlagEphemeral},
 	})
+}
+
+func (dg *Gateway) editInteractionResult(interaction InteractionCreate, content string, attachments []commands.Attachment) error {
+	if len(attachments) == 0 {
+		content = strings.TrimSpace(content)
+		if content == "" {
+			content = "Command completed."
+		}
+		return dg.editInteractionResponse(interaction, content)
+	}
+	applicationID := strings.TrimSpace(interaction.ApplicationID)
+	if applicationID == "" {
+		applicationID = strings.TrimSpace(dg.BotID)
+	}
+	if applicationID == "" {
+		return fmt.Errorf("missing application id")
+	}
+	metadata := make([]map[string]any, 0, len(attachments))
+	for i, attachment := range attachments {
+		metadata = append(metadata, map[string]any{"id": i, "filename": attachment.Filename})
+	}
+	payload := map[string]any{
+		"content":     truncateDiscordText(content, discordToolStatusRenderLimit),
+		"attachments": metadata,
+	}
+	payloadJSON, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("payload_json", string(payloadJSON)); err != nil {
+		return err
+	}
+	for i, attachment := range attachments {
+		header := make(textproto.MIMEHeader)
+		header.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{"name": fmt.Sprintf("files[%d]", i), "filename": attachment.Filename}))
+		header.Set("Content-Type", attachment.MIMEType)
+		part, err := writer.CreatePart(header)
+		if err != nil {
+			return err
+		}
+		if _, err := part.Write(attachment.Data); err != nil {
+			return err
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	url := fmt.Sprintf("%s/webhooks/%s/%s/messages/@original", dg.apiBaseURL(), applicationID, interaction.Token)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, url, &body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bot "+dg.Token)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := dg.httpClient(15 * time.Second).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return discordHTTPError(resp.StatusCode)
+	}
+	return nil
 }
 
 func (dg *Gateway) editInteractionResponse(interaction InteractionCreate, content string) error {

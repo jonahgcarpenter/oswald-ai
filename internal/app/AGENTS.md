@@ -48,8 +48,8 @@ calling scope (`OSWALD_HOME` profile): reads (`show`, `get`, `list`,
 contradiction. Global mutations (`gateway` writes, `platforms`, `runtime`) and profile
 lifecycle (`profile create|rename|delete`) additionally require the default scope.
 `commands/` holds the `Definition/Request/Result/Handler` contract and
-`/name` parsing; `builtin/` registers the eight public handlers (`/help`, `/new`, `/stop`,
-`/approve`, `/deny`, `/compact`, `/queue`, `/model`).
+`/name` parsing; `builtin/` registers the nine public handlers (`/help`, `/new`, `/stop`,
+`/approve`, `/deny`, `/compact`, `/export`, `/queue`, `/model`).
 
 Command surface by gateway:
 
@@ -123,6 +123,11 @@ fires twice, so rapid successive writes coalesce.
 - `/compact` forces markdown summarization of the turns older than the 15K-token keep tail in-lane, flags
   them `compacted=1`, merges with the previous summary, and caches the result; the result applies to the next reply
   (no-op when history fits the keep tail). Auto compaction fires at 70% input pressure the same way, on the session's resolved model.
+- `/export` returns one versioned JSON attachment for the current session only: platform and session
+  metadata, the stored system prompt as the first message, delivered messages (including compacted
+  originals), and the cached compaction injection when present. It is read-only, never creates or
+  refreshes a session, excludes pending/failed exchanges and earlier generations, and fails explicitly
+  above the shared attachment limit without truncation.
 - Server binaries never import the `cli` tree.
 
 ## Tests

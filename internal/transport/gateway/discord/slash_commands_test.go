@@ -3,6 +3,9 @@ package discord
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -18,15 +21,15 @@ func TestDiscordSlashCommandRegistration(t *testing.T) {
 	dg := newInteractionTestGateway(t, ts.server.URL)
 	dg.registerSlashCommands()
 	commands := ts.registeredCommands()
-	if len(commands) != 8 {
-		t.Fatalf("registered commands=%d, want 8: %+v", len(commands), commands)
+	if len(commands) != 9 {
+		t.Fatalf("registered commands=%d, want 9: %+v", len(commands), commands)
 	}
 	names := make(map[string]map[string]any, len(commands))
 	for _, command := range commands {
 		name, _ := command["name"].(string)
 		names[name] = command
 	}
-	for _, want := range []string{"help", "new", "stop", "approve", "deny", "compact", "queue", "model"} {
+	for _, want := range []string{"help", "new", "stop", "approve", "deny", "compact", "export", "queue", "model"} {
 		if names[want] == nil {
 			t.Fatalf("missing slash command %q: %+v", want, commands)
 		}
@@ -60,6 +63,7 @@ func TestDiscordSlashCommandRawMapping(t *testing.T) {
 		{name: "approve", command: "approve", want: "/approve", ok: true},
 		{name: "deny", command: "deny", want: "/deny", ok: true},
 		{name: "compact", command: "compact", want: "/compact", ok: true},
+		{name: "export", command: "export", want: "/export", ok: true},
 		{name: "queue", command: "queue", options: []discordInteractionOption{stringOption("prompt", "synthetic prompt")}, want: "/queue synthetic prompt", ok: true},
 		{name: "queue missing prompt", command: "queue", ok: false},
 		{name: "model", command: "model", want: "/model", ok: true},
@@ -179,5 +183,52 @@ func TestDiscordSlashCommandRejectsMissingRequiredOption(t *testing.T) {
 	data, _ := callbacks[0]["data"].(map[string]any)
 	if data["flags"] != float64(interactionMessageFlagEphemeral) || !strings.Contains(data["content"].(string), "Unsupported") {
 		t.Fatalf("missing option rejection=%+v", data)
+	}
+}
+
+func TestDiscordSlashCommandDeliversAttachmentInMultipartFollowup(t *testing.T) {
+	var method, path, contentType, payloadJSON, filename, fileData string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path, contentType = r.Method, r.URL.Path, r.Header.Get("Content-Type")
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Errorf("parse multipart: %v", err)
+			return
+		}
+		payloadJSON = r.FormValue("payload_json")
+		file, header, err := r.FormFile("files[0]")
+		if err != nil {
+			t.Errorf("form file: %v", err)
+			return
+		}
+		defer file.Close()
+		data, _ := io.ReadAll(file)
+		filename, fileData = header.Filename, string(data)
+		_, _ = w.Write([]byte(`{"id":"original"}`))
+	}))
+	defer server.Close()
+	dg := &Gateway{Token: "token", APIBaseURL: server.URL, Log: config.NewLogger(config.LevelError)}
+	responder := &interactionResponder{gateway: dg, interaction: InteractionCreate{ApplicationID: "9001", Token: "interaction-token"}}
+	result := commands.Result{Attachments: []commands.Attachment{{
+		Filename: "oswald-session-req_123.json", MIMEType: "application/json", Data: []byte("{\"format\":\"oswald.session-export\"}\n"),
+	}}}
+	if err := responder.SendCommandResponse(result); err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodPatch || path != "/webhooks/9001/interaction-token/messages/@original" || !strings.HasPrefix(contentType, "multipart/form-data") {
+		t.Fatalf("request method=%q path=%q content_type=%q", method, path, contentType)
+	}
+	if filename != "oswald-session-req_123.json" || fileData != "{\"format\":\"oswald.session-export\"}\n" {
+		t.Fatalf("attachment filename=%q data=%q", filename, fileData)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
+		t.Fatalf("decode payload_json: %v", err)
+	}
+	if content, _ := payload["content"].(string); content != "" {
+		t.Fatalf("attachment-only followup content=%q", content)
+	}
+	attachments, _ := payload["attachments"].([]any)
+	if len(attachments) != 1 || attachments[0].(map[string]any)["filename"] != "oswald-session-req_123.json" {
+		t.Fatalf("payload attachments=%+v", attachments)
 	}
 }

@@ -461,7 +461,7 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		modelDefaults := modelcommands.DefaultsFunc(func(_ context.Context, provider, model string) error {
 			return config.SetModelSelection(cfg.ProfileRoot, name, provider, model)
 		})
-		commands, err := commandbuiltin.NewProfileService(delegateStarter, stopCanceler, profile.ProfileRoot, summarizers[name], store, requestBroker, modelRouter, store, modelDefaults, store)
+		commands, err := commandbuiltin.NewProfileService(delegateStarter, stopCanceler, profile.ProfileRoot, summarizers[name], store, store, requestBroker, modelRouter, store, modelDefaults, store)
 		if err != nil {
 			return &Error{Event: "app.commands.init_failed", Message: "failed to initialize profile commands", Cause: err}
 		}
