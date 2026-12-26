@@ -149,7 +149,10 @@ continues in the same loop. The ask surfaces while blocked as a persistent messa
 way to touch them; `write`/`submit` stdin is escape-scanned (confined-write, protected-read,
 and profile-scope env). Completed entries are retained 24h
 after creation, newest 64 per profile, pruned hourly; `StopAll` kills non-persistent entries before
-store close.
+store close. Output reads stay bounded: `Tail(n)` seeks to the final `n` bytes and `LogLines` streams
+offset/limit pagination without loading whole logs; preserve the same line-boundary and
+total-count semantics. Pre-execution scans hoist immutable regexes and share one normalized field
+scan across protected-root checks.
 
 `cronjob_manage` owns schedules end to end (`create|list|update|pause|resume|remove|run`), accepts
 the optional structured `model: {provider, model}` pin (live-validated; `no_agent` rejects it),

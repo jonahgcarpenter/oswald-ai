@@ -49,6 +49,12 @@ bubble ahead of the typed text); non-invoking parts stay in the prompt.
 never change sender ownership, and admission (bans first, then allow-list, then mention check)
 runs before attachment downloads and reply lookups.
 
+Reply, conversation-label, and contact caches prune expired entries at most once per minute;
+lookups still check per-entry expiry so an expired entry is always a miss even between prune ticks.
+Keep that pair together when changing cache behavior. Discord chunk/truncate helpers measure
+UTF-16 units directly and scan fence lines without intermediate rune/string slices; chunk
+boundaries and fence balancing remain the contract.
+
 Sessions derive from transport identity: Discord `discord:dm:<author>` vs
 `discord:<channel>:<author>`; iMessage `imessage:dm:<sender>` vs `imessage:<chat>:<sender>`;
 OpenAI `openai:<id>`, always stateless. Conversation labels fed to the system prompt are

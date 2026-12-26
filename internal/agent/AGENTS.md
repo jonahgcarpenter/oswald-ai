@@ -100,6 +100,11 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
 - **Skills never dangle.** The index and record-it guidance join trusted context only when
   `skill_manage` survives catalog gating for the request (restricted toolsets omit both);
   the memory paragraph's skills closer names no tool, so it holds unconditionally.
+- **Prompt-budget arithmetic is additive and precomputed once.** `AssemblePromptContext` computes
+  tool-schema tokens once (`budget.EstimateToolTokens`) and each turn's message tokens once, then
+  compares candidate sums with `EstimateRequestWithToolTokens`; message rendering, ordering, or
+  summary handling changes must keep those sums identical to `EstimateRequest` on the assembled
+  messages. Prompt-refresh logging must not evaluate estimates when debug is disabled.
 
 ## Images and retries
 
@@ -116,4 +121,5 @@ failures; Qwen parser failure retries the identical request once.
 
 Turn tests use fake model clients with scripted tool-call sequences. Assert budget fit/over-budget
 shapes, blocked-call correlation, retry exhaustion, ATTACHMENT resolution vs denial, and stateless
-non-persistence — not prompt text snapshots.
+non-persistence — not prompt text snapshots. `context_bench_test.go` exercises prompt assembly with
+synthetic multi-turn/tool fixtures and guards the precomputed-estimate path.

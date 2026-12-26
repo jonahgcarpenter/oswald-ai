@@ -23,7 +23,10 @@ keeps finding them.
 `/new` is bookkeeping, not deletion: it ends the open session and bumps the generation high-water
 mark in `conversation_generations`. Transcripts, summaries, locks, and receipts stay stored and
 searchable until the session is pruned. Maintenance has two bounded phases per pass (≤100 sessions
-each plus ≤100 timed-out exchanges, 15-minute pending timeout, passive WAL checkpoint):
+each plus ≤100 timed-out exchanges, 15-minute pending timeout, passive WAL checkpoint). Delivery and
+maintenance keep the hot SQL set-based: the session ledger refresh is one aggregate usage query,
+`state_meta` prefix cleanup uses primary-key range predicates (never `substr(key,1,?)` scans), and
+discovery joins turn metadata only when the requested role filter includes `tool`. The pass is:
 `session_retention.inactivity` (default 12h, sliding activity window) marks an open session ended
 without deleting its transcript; then any ended session (`expired` or `/new`) older than
 `session_retention.prune` (default 14d) measured from `ended_at` is deleted together with all of its
@@ -116,3 +119,4 @@ rows are ignored, never migrated or deleted.
 
 Cover pending/delivered/failed gating, late-repair invalidation, `/new` generation fencing, file-op
 atomicity under competing writers, claim/lease/publication races, and oversize-turn dead receipts.
+`tool_history_bench_test.go` covers tool-result projection fast paths.
