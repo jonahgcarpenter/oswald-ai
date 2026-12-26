@@ -124,28 +124,41 @@ func (dg *Gateway) getChatLabelJSON(url string, log *config.Logger, out interfac
 }
 
 func (dg *Gateway) cachedLabelName(key string) (string, bool) {
+	now := time.Now()
 	dg.labelMu.Lock()
 	defer dg.labelMu.Unlock()
-	dg.pruneLabelNamesLocked()
+	dg.pruneLabelNamesIfDueLocked(now)
 	entry, ok := dg.labelNames[key]
-	if !ok {
+	if !ok || !entry.ExpiresAt.After(now) {
 		return "", false
 	}
 	return entry.Name, true
 }
 
 func (dg *Gateway) cacheLabelName(key, name string) {
+	now := time.Now()
 	dg.labelMu.Lock()
 	defer dg.labelMu.Unlock()
 	if dg.labelNames == nil {
 		dg.labelNames = make(map[string]labelNameCacheEntry)
 	}
-	dg.pruneLabelNamesLocked()
-	dg.labelNames[key] = labelNameCacheEntry{Name: name, ExpiresAt: time.Now().Add(chatNameCacheTTL)}
+	dg.pruneLabelNamesIfDueLocked(now)
+	dg.labelNames[key] = labelNameCacheEntry{Name: name, ExpiresAt: now.Add(chatNameCacheTTL)}
+}
+
+func (dg *Gateway) pruneLabelNamesIfDueLocked(now time.Time) {
+	if !dg.labelPruneAt.IsZero() && now.Sub(dg.labelPruneAt) < time.Minute {
+		return
+	}
+	dg.pruneLabelNamesLockedAt(now)
+	dg.labelPruneAt = now
 }
 
 func (dg *Gateway) pruneLabelNamesLocked() {
-	now := time.Now()
+	dg.pruneLabelNamesLockedAt(time.Now())
+}
+
+func (dg *Gateway) pruneLabelNamesLockedAt(now time.Time) {
 	for key, entry := range dg.labelNames {
 		if !entry.ExpiresAt.After(now) {
 			delete(dg.labelNames, key)

@@ -6,6 +6,11 @@ import (
 	"strings"
 )
 
+var (
+	pyOpenWriteRE = regexp.MustCompile(`^,\s*["']([^"']*)["']`)
+	pyPathWriteRE = regexp.MustCompile(`\.(mkdir|touch|write_text|write_bytes|unlink|rmdir|rename|replace|symlink_to|hardlink_to|chmod)\s*\(`)
+)
+
 // Confined writes for shell and Python execution.
 //
 // File tools (read_file/write_file/patch/search_files) resolve every path
@@ -353,7 +358,7 @@ func pyWriteCall(seg, lit string) bool {
 		if !strings.HasPrefix(tail, ",") {
 			return false
 		}
-		if m := regexp.MustCompile(`^,\s*["']([^"']*)["']`).FindStringSubmatch(tail); m != nil {
+		if m := pyOpenWriteRE.FindStringSubmatch(tail); m != nil {
 			if strings.ContainsAny(m[1], "wax+") {
 				return true
 			}
@@ -366,7 +371,7 @@ func pyWriteCall(seg, lit string) bool {
 		if end := strings.IndexAny(rest, ";\n"); end >= 0 {
 			rest = rest[:end]
 		}
-		if regexp.MustCompile(`\.(mkdir|touch|write_text|write_bytes|unlink|rmdir|rename|replace|symlink_to|hardlink_to|chmod)\s*\(`).MatchString(rest) {
+		if pyPathWriteRE.MatchString(rest) {
 			return true
 		}
 	}

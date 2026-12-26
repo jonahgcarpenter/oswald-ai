@@ -108,7 +108,7 @@ func (b *LocalBackend) Snapshot(ctx context.Context, profile string, full bool) 
 	title, _ := pt.Evaluate(timeoutCtx, "document.title")
 	pageStatus, challengeReason := b.classifyChallenge(ctx, pt, trimQuotes(title), excerpt)
 	base := SnapshotData{ElementCount: len(elements), PendingDialogs: pendingList(pt), TextExcerpt: excerpt, PageStatus: pageStatus, ChallengeReason: challengeReason}
-	if len([]rune(rendered)) <= b.opts.SnapshotThreshold {
+	if utf8.RuneCountInString(rendered) <= b.opts.SnapshotThreshold {
 		base.Snapshot = rendered
 		return base, nil
 	}

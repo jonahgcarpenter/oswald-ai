@@ -180,11 +180,21 @@ var (
 // ScanUnrecoverable reports commands that never run, even with reviewer or
 // user approval. It operates on live-position text.
 func ScanUnrecoverable(live string) (string, bool) {
+	rmMatch := reRmRf.FindStringSubmatch(live)
+	var rmTargets []string
+	if rmMatch != nil {
+		rmTargets = strings.Fields(rmMatch[1])
+	}
+	findDelete := reFindDelete.MatchString(live)
+	var liveFields []string
+	if findDelete {
+		liveFields = strings.Fields(live)
+	}
 	for _, root := range protectedRoots {
-		if wipeMatches(live, root) {
+		if wipeTargetsRoot(rmTargets, root) {
 			return "wipe of " + root, true
 		}
-		if reFindDelete.MatchString(live) && touchesRoot(live, root) {
+		if findDelete && fieldsTouchRoot(liveFields, root) {
 			return "recursive delete of " + root, true
 		}
 	}
@@ -202,12 +212,8 @@ func ScanUnrecoverable(live string) (string, bool) {
 
 var reRmRf = regexp.MustCompile(`\brm\s+(?:-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+|-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*\s+|--recursive\s+--force\s+|--force\s+--recursive\s+)(.+)`)
 
-func wipeMatches(live, root string) bool {
-	match := reRmRf.FindStringSubmatch(live)
-	if match == nil {
-		return false
-	}
-	for _, target := range strings.Fields(match[1]) {
+func wipeTargetsRoot(targets []string, root string) bool {
+	for _, target := range targets {
 		target = strings.Trim(target, "\"'();")
 		if target == root || strings.HasPrefix(target, root+"/") {
 			return true
@@ -219,8 +225,8 @@ func wipeMatches(live, root string) bool {
 	return false
 }
 
-func touchesRoot(live, root string) bool {
-	for _, field := range strings.Fields(live) {
+func fieldsTouchRoot(fields []string, root string) bool {
+	for _, field := range fields {
 		field = strings.Trim(field, "\"'();")
 		if field == root || strings.HasPrefix(field, root+"/") {
 			return true

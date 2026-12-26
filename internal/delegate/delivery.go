@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
@@ -50,10 +51,11 @@ func deliveryTurn(unitID, goal string, res childResult) string {
 }
 
 func truncateRunes(s string, max int) string {
-	if r := []rune(s); len(r) > max {
-		return string(r[:max]) + "\n[…truncated]"
+	if len(s) <= max || utf8.RuneCountInString(s) <= max {
+		return s
 	}
-	return s
+	r := []rune(s)
+	return string(r[:max]) + "\n[…truncated]"
 }
 
 // deliveryLoop picks up terminal-but-undelivered rows and enqueues one lane
@@ -144,9 +146,11 @@ func (m *Manager) watchDelivery(unitID string, env dispatchEnvelope, respCh <-ch
 	go func() {
 		defer m.wg.Done()
 		var result broker.Result
+		timer := time.NewTimer(10 * time.Minute)
 		select {
 		case result = <-respCh:
-		case <-time.After(10 * time.Minute):
+			timer.Stop()
+		case <-timer.C:
 			m.log.Warn("delegate.delivery.send_timeout", "background follow-up timed out waiting for agent result", config.F("delegation_id", unitID), config.F("status", "degraded"))
 			return
 		}

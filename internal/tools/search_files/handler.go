@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
@@ -125,12 +126,25 @@ func searchSingleFile(ctx context.Context, ws *workspace.Workspace, abs, pattern
 	}
 }
 
+// walkEntryBlocked mirrors Resolve's protected-path refusal for entries
+// discovered under an already-resolved search root. WalkDir never follows
+// directory symlinks, so only symlink entries need a full resolution check.
+func walkEntryBlocked(ws *workspace.Workspace, d fs.DirEntry, path string) bool {
+	if d.Type()&fs.ModeSymlink != 0 {
+		_, _, err := ws.Resolve(path)
+		return err != nil
+	}
+	return workspace.Classify(path, ws.Root()) == workspace.GroupProtected
+}
+
 func searchFilenames(ctx context.Context, ws *workspace.Workspace, root, glob, order string, limit, offset int) (governance.Result, error) {
 	type entry struct {
 		rel     string
 		modTime int64
 	}
 	var found []entry
+	lowerGlob := strings.ToLower(glob)
+	hasGlobMeta := strings.ContainsAny(glob, "*?[")
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -143,24 +157,25 @@ func searchFilenames(ctx context.Context, ws *workspace.Workspace, root, glob, o
 			if name == ".git" || name == "node_modules" || name == "__pycache__" {
 				return filepath.SkipDir
 			}
-			if _, _, derr := ws.Resolve(path); derr != nil {
+			if walkEntryBlocked(ws, d, path) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if _, _, derr := ws.Resolve(path); derr != nil {
+		if walkEntryBlocked(ws, d, path) {
 			return nil
 		}
-		matched, merr := filepath.Match(glob, name)
-		if merr != nil {
-			// Fall back to substring on invalid glob.
-			matched = strings.Contains(strings.ToLower(name), strings.ToLower(glob))
-		} else if glob == "" {
-			matched = true
-		}
-		// Bare patterns without wildcards behave as substring filters.
-		if !strings.ContainsAny(glob, "*?[") && glob != "" {
-			matched = strings.Contains(strings.ToLower(name), strings.ToLower(glob))
+		matched := glob == ""
+		if !matched && !hasGlobMeta {
+			// Bare patterns without wildcards behave as substring filters.
+			matched = strings.Contains(strings.ToLower(name), lowerGlob)
+		} else if !matched {
+			var merr error
+			matched, merr = filepath.Match(glob, name)
+			if merr != nil {
+				// Fall back to substring on invalid glob.
+				matched = strings.Contains(strings.ToLower(name), lowerGlob)
+			}
 		}
 		if !matched {
 			return nil
@@ -224,7 +239,7 @@ func searchContents(ctx context.Context, ws *workspace.Workspace, root, pattern,
 			if name == ".git" || name == "node_modules" || name == "__pycache__" {
 				return filepath.SkipDir
 			}
-			if _, _, derr := ws.Resolve(path); derr != nil {
+			if walkEntryBlocked(ws, d, path) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -234,7 +249,7 @@ func searchContents(ctx context.Context, ws *workspace.Workspace, root, pattern,
 				return nil
 			}
 		}
-		if _, _, derr := ws.Resolve(path); derr != nil {
+		if walkEntryBlocked(ws, d, path) {
 			return nil
 		}
 		info, ierr := d.Info()
@@ -290,6 +305,28 @@ func searchContents(ctx context.Context, ws *workspace.Workspace, root, pattern,
 }
 
 func matchLines(content string, re *regexp.Regexp, contextLines int) []string {
+	if contextLines == 0 {
+		var out []string
+		lineNo := 1
+		for start := 0; start <= len(content); {
+			lineEnd := len(content)
+			next := -1
+			if i := strings.IndexByte(content[start:], '\n'); i >= 0 {
+				lineEnd = start + i
+				next = lineEnd + 1
+			}
+			line := content[start:lineEnd]
+			if strings.IndexByte(line, 0) < 0 && re.MatchString(line) {
+				out = append(out, strconv.Itoa(lineNo)+":"+workspace.TruncateRunes(line, 500))
+			}
+			if next < 0 {
+				break
+			}
+			start = next
+			lineNo++
+		}
+		return out
+	}
 	lines := strings.Split(content, "\n")
 	var out []string
 	for i, line := range lines {
@@ -299,10 +336,6 @@ func matchLines(content string, re *regexp.Regexp, contextLines int) []string {
 		}
 		loc := re.FindStringIndex(line)
 		if loc == nil {
-			continue
-		}
-		if contextLines == 0 {
-			out = append(out, fmt.Sprintf("%d:%s", i+1, workspace.TruncateRunes(line, 500)))
 			continue
 		}
 		start := i - contextLines
@@ -350,12 +383,15 @@ func resultOutcome(found bool) governance.Outcome {
 // its own small copies instead of a shared generic helper package.
 
 func rejectUnknown(args map[string]interface{}, allowed ...string) error {
-	keep := make(map[string]bool, len(allowed))
-	for _, k := range allowed {
-		keep[k] = true
-	}
 	for k := range args {
-		if !keep[k] {
+		known := false
+		for _, candidate := range allowed {
+			if k == candidate {
+				known = true
+				break
+			}
+		}
+		if !known {
 			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}

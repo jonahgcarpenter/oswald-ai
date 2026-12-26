@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"io"
 	"math"
 	"strings"
 	"time"
@@ -70,7 +71,7 @@ func displayIdentity(role string, content *string, timestamp float64, toolCallID
 		}
 		binary.BigEndian.PutUint32(length[:], uint32(len(*text)))
 		sum.Write(length[:])
-		sum.Write([]byte(*text))
+		_, _ = io.WriteString(sum, *text)
 	}
 	writeField(&role)
 	writeField(content)

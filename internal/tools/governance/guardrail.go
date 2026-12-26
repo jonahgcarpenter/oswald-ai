@@ -261,7 +261,8 @@ func (g *Governor) ObserveCall(name string, args map[string]interface{}, content
 	}
 	g.history = append(g.history, historyEntry{sig: fp, hash: hash, repeatable: repeatable})
 	if len(g.history) > CycleHistory {
-		g.history = append([]historyEntry(nil), g.history[len(g.history)-CycleHistory:]...)
+		copy(g.history, g.history[len(g.history)-CycleHistory:])
+		g.history = g.history[:CycleHistory]
 	}
 
 	var out ObserveResult
@@ -347,12 +348,14 @@ func resultHash(tool, content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+var volatileResultKeys = []string{"duration_ms", "durationMs", "execution_count", "executionCount", "elapsed_ms", "elapsedMs"}
+
 func stripVolatile(value interface{}) {
 	obj, ok := value.(map[string]interface{})
 	if !ok {
 		return
 	}
-	for _, key := range []string{"duration_ms", "durationMs", "execution_count", "executionCount", "elapsed_ms", "elapsedMs"} {
+	for _, key := range volatileResultKeys {
 		delete(obj, key)
 	}
 	for _, nested := range obj {
@@ -441,9 +444,9 @@ func argsPreview(args map[string]interface{}) string {
 	if err != nil {
 		return "{unencodable}"
 	}
-	runes := []rune(string(encoded))
-	if len(runes) > StubArgsPreviewRunes {
-		return string(runes[:StubArgsPreviewRunes]) + "\u2026"
+	if len(encoded) <= StubArgsPreviewRunes || utf8.RuneCount(encoded) <= StubArgsPreviewRunes {
+		return string(encoded)
 	}
-	return string(runes)
+	runes := []rune(string(encoded))
+	return string(runes[:StubArgsPreviewRunes]) + "\u2026"
 }

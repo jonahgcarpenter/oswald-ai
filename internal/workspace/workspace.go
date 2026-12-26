@@ -289,7 +289,15 @@ func ReadRegularFile(abs string) ([]byte, error) {
 	}
 	// Bound single reads at 8 MiB; pagination handles the rest.
 	const maxBytes = 8 << 20
-	buf := make([]byte, 0, 64<<10)
+	capacity := 64 << 10
+	if info.Size() > 0 {
+		if info.Size() > maxBytes+1 {
+			capacity = maxBytes + 1
+		} else {
+			capacity = int(info.Size()) + 1
+		}
+	}
+	buf := make([]byte, 0, capacity)
 	chunk := make([]byte, 32<<10)
 	for {
 		n, err := f.Read(chunk)

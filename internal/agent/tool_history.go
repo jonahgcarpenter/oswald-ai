@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	"github.com/jonahgcarpenter/oswald-ai/internal/session/memory"
@@ -63,11 +64,11 @@ func persistedToolCall(tc llm.ToolCall, policy governance.HistoryPolicy, decisio
 		call.Arguments = map[string]interface{}{}
 		call.ArgumentsTruncated = true
 	}
-	runes := []rune(call.Result)
-	if len(runes) > policy.MaxResultRunes {
+	if utf8.RuneCountInString(call.Result) > policy.MaxResultRunes {
 		if call.ResultName != "" {
 			call.Result = governance.BoundResultText(call.Result, policy.MaxResultRunes)
 		} else {
+			runes := []rune(call.Result)
 			notice := []rune("\n[Historical result truncated.]")
 			keep := policy.MaxResultRunes - len(notice)
 			if keep > 0 {

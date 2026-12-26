@@ -27,6 +27,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -225,7 +226,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 		reqLog.Warn("agent.soul.read_failed", "failed to read soul file", config.F("status", "error"), config.F("duration_ms", time.Since(soulStarted).Milliseconds()), config.ErrorField(soulErr))
 		return nil, fmt.Errorf("read user soul: %w", soulErr)
 	}
-	reqLog.Debug("agent.soul.loaded", "loaded private soul file", config.F("duration_ms", time.Since(soulStarted).Milliseconds()), config.F("soul_chars", len([]rune(soulContent))))
+	reqLog.Debug("agent.soul.loaded", "loaded private soul file", config.F("duration_ms", time.Since(soulStarted).Milliseconds()), config.F("soul_chars", utf8.RuneCountInString(soulContent)))
 
 	// The session-bound memory snapshot joins the operator soul in the system message.
 	// Code-owned operating directives sit between the soul and the memory blocks.
@@ -296,7 +297,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 		contextBlock = renderFileMemory(userContent, memoryContent)
 		fileMemoryBlock = contextBlock
 		fileUserContent, fileMemoryContent = userContent, memoryContent
-		reqLog.Debug("agent.memory.files.loaded", "loaded private memory files", config.F("user_chars", len([]rune(userContent))), config.F("memory_chars", len([]rune(memoryContent))), config.F("is_session_snapshot", a.userMemory != nil && !request.Stateless && sessionGeneration > 0), config.F("duration_ms", time.Since(filesStarted).Milliseconds()))
+		reqLog.Debug("agent.memory.files.loaded", "loaded private memory files", config.F("user_chars", utf8.RuneCountInString(userContent)), config.F("memory_chars", utf8.RuneCountInString(memoryContent)), config.F("is_session_snapshot", a.userMemory != nil && !request.Stateless && sessionGeneration > 0), config.F("duration_ms", time.Since(filesStarted).Milliseconds()))
 	}
 	appendContext := func(block string) {
 		if block == "" {
@@ -458,7 +459,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				dropIDs = append(dropIDs, turn.ID)
 			}
 			dropCount++
-			freed += tokenbudget.EstimateRequest(memory.SessionTurnMessages(turn), nil)
+			freed += tokenbudget.EstimateMessagesTokens(memory.SessionTurnMessages(turn))
 		}
 		if dropCount > 0 {
 			if len(dropIDs) > 0 {
@@ -486,7 +487,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	// resolved target (issue #295), so mid-session model switches and
 	// large->small swaps take effect on the next turn. A trim in the same turn
 	// forces the compaction below even if the estimate landed just under the line.
-	_, candidates := compaction.SplitKeepTail(recentTurns, tokenbudget.KeepTokens)
+	candidates := recentTurns[len(kept):]
 	if !request.Stateless && a.summarizer != nil && sessionGeneration > 0 && len(candidates) > 0 &&
 		(promptContext.EstimatedBefore*100 >= inputLimit*tokenbudget.CompactionTriggerPercent || trimmed) {
 		if streamCallback != nil {
@@ -710,12 +711,14 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				messages[0].Content = dynamicSystemPrompt + "\n\n" + contextBlock
 			}
 		}
-		reqLog.Debug("agent.context.refreshed", "refreshed system prompt mid-turn",
-			config.F("soul_chars", len([]rune(soulContent))),
-			config.F("user_chars", len([]rune(fileUserContent))),
-			config.F("memory_chars", len([]rune(fileMemoryContent))),
-			config.F("skill_chars", len([]rune(skillBlocks))),
-			config.F("estimated", tokenbudget.EstimateRequest(messages, tools)))
+		if reqLog.Level() <= config.LevelDebug {
+			reqLog.Debug("agent.context.refreshed", "refreshed system prompt mid-turn",
+				config.F("soul_chars", utf8.RuneCountInString(soulContent)),
+				config.F("user_chars", utf8.RuneCountInString(fileUserContent)),
+				config.F("memory_chars", utf8.RuneCountInString(fileMemoryContent)),
+				config.F("skill_chars", utf8.RuneCountInString(skillBlocks)),
+				config.F("estimated", tokenbudget.EstimateRequest(messages, tools)))
+		}
 	}
 
 	var lastResp *llm.ChatResponse
@@ -921,7 +924,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 				return nil, ctxErr
 			}
 			if llm.IsContextLengthExceededError(err) && !request.Stateless && a.summarizer != nil && sessionGeneration > 0 && len(recentTurns) > 0 {
-				if _, candidates := compaction.SplitKeepTail(recentTurns, tokenbudget.KeepTokens); len(candidates) > 0 {
+				if len(candidates) > 0 {
 					if streamCallback != nil {
 						streamCallback(StreamChunk{Type: ChunkStatus, Text: "Compacting context..."})
 					}
@@ -932,8 +935,7 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 								config.F("status", "degraded"), config.ErrorField(markErr))
 						}
 						a.recordChatUsage(ctx, reqLog, senderID, sessionKey, sessionGeneration, usage, target.Model, target.Provider, target.BillingBaseURL)
-						keepTail, _ := compaction.SplitKeepTail(recentTurns, tokenbudget.KeepTokens)
-						rebuilt := AssemblePromptContext(dynamicSystemPrompt, contextBlock, modelUserPrompt, userImages, markdown, len(keepTail), recentTurns, req.Tools, inputLimit)
+						rebuilt := AssemblePromptContext(dynamicSystemPrompt, contextBlock, modelUserPrompt, userImages, markdown, len(kept), recentTurns, req.Tools, inputLimit)
 						messages = rebuilt.Messages
 						if emptyConsecutive > 0 && (len(messages) == 0 || messages[len(messages)-1].Content != emptyResponseRetryPrompt) {
 							messages = append(messages, llm.ChatMessage{Role: "user", Content: emptyResponseRetryPrompt})

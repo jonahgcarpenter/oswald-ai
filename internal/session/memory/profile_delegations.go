@@ -286,19 +286,20 @@ func (s *ProfileStore) ReapOrphanedDelegations(ctx context.Context, alive func(p
 	if s == nil || s.db == nil {
 		return 0, errDelegationStore
 	}
-	rows, err := s.db.SQL().QueryContext(ctx, `SELECT delegation_id,origin_session,origin_ui_session_id,COALESCE(parent_session_id,''),state,dispatched_at,completed_at,updated_at,COALESCE(event_json,''),COALESCE(result_json,''),delivery_state,delivery_attempts,delivered_at,owner_pid,owner_started_at,COALESCE(task_json,''),delivery_claim,delivery_claimed_at,origin_session_id FROM async_delegations WHERE state=?`, DelegationRunning)
+	rows, err := s.db.SQL().QueryContext(ctx, `SELECT delegation_id,owner_pid FROM async_delegations WHERE state=?`, DelegationRunning)
 	if err != nil {
 		return 0, err
 	}
 	var ids []string
 	for rows.Next() {
-		row, err := scanDelegationRow(rows)
-		if err != nil {
+		var id string
+		var ownerPID sql.NullInt64
+		if err := rows.Scan(&id, &ownerPID); err != nil {
 			rows.Close()
 			return 0, err
 		}
-		if !row.HasOwner || !alive(row.OwnerPID) {
-			ids = append(ids, row.ID)
+		if !ownerPID.Valid || ownerPID.Int64 == 0 || !alive(ownerPID.Int64) {
+			ids = append(ids, id)
 		}
 	}
 	rows.Close()

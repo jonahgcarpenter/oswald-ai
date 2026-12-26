@@ -20,26 +20,45 @@ func RenderIndex(skills []Skill) string {
 	if len(skills) == 0 {
 		return ""
 	}
-	byCategory := make(map[string][]Skill, len(skills))
-	for _, skill := range skills {
-		byCategory[skill.Category] = append(byCategory[skill.Category], skill)
-	}
-	categories := make([]string, 0, len(byCategory))
-	for category := range byCategory {
-		categories = append(categories, category)
-	}
-	sort.Strings(categories)
 	var rows []string
-	for _, category := range categories {
-		members := byCategory[category]
-		sort.Slice(members, func(i, j int) bool { return members[i].LoadName < members[j].LoadName })
-		if len(members) == 1 && members[0].Category == "general" {
-			rows = append(rows, skillRow(members[0]))
-			continue
+	if skillsSorted(skills) {
+		for start := 0; start < len(skills); {
+			end := start + 1
+			for end < len(skills) && skills[end].Category == skills[start].Category {
+				end++
+			}
+			category := skills[start].Category
+			if end-start == 1 && category == "general" {
+				rows = append(rows, skillRow(skills[start]))
+			} else {
+				rows = append(rows, "  "+category+":")
+				for _, skill := range skills[start:end] {
+					rows = append(rows, "    "+skillRow(skill))
+				}
+			}
+			start = end
 		}
-		rows = append(rows, "  "+category+":")
-		for _, skill := range members {
-			rows = append(rows, "    "+skillRow(skill))
+	} else {
+		byCategory := make(map[string][]Skill, len(skills))
+		for _, skill := range skills {
+			byCategory[skill.Category] = append(byCategory[skill.Category], skill)
+		}
+		categories := make([]string, 0, len(byCategory))
+		for category := range byCategory {
+			categories = append(categories, category)
+		}
+		sort.Strings(categories)
+		for _, category := range categories {
+			members := byCategory[category]
+			sort.Slice(members, func(i, j int) bool { return members[i].LoadName < members[j].LoadName })
+			if len(members) == 1 && members[0].Category == "general" {
+				rows = append(rows, skillRow(members[0]))
+				continue
+			}
+			rows = append(rows, "  "+category+":")
+			for _, skill := range members {
+				rows = append(rows, "    "+skillRow(skill))
+			}
 		}
 	}
 	block := "## Skills\n" +
@@ -55,12 +74,22 @@ func RenderIndex(skills []Skill) string {
 	return clipIndex(block)
 }
 
+func skillsSorted(skills []Skill) bool {
+	for i := 1; i < len(skills); i++ {
+		prev, cur := skills[i-1], skills[i]
+		if prev.Category > cur.Category || (prev.Category == cur.Category && prev.LoadName > cur.LoadName) {
+			return false
+		}
+	}
+	return true
+}
+
 // skillRow renders one "- load_name: description" row.
 func skillRow(skill Skill) string {
 	if skill.Description == "" {
-		return fmt.Sprintf("- %s", skill.LoadName)
+		return "- " + skill.LoadName
 	}
-	return fmt.Sprintf("- %s: %s", skill.LoadName, skill.Description)
+	return "- " + skill.LoadName + ": " + skill.Description
 }
 
 // clipIndex trims whole rows from the tail when the block exceeds its

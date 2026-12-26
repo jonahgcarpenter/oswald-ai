@@ -42,6 +42,9 @@ const (
 // tail (exit codes and error tails live at the end) with an explicit marker
 // carrying the omitted count.
 func ProjectToolResult(result string) string {
+	if len(result) <= ToolResultProjectionRunes {
+		return result
+	}
 	runes := []rune(result)
 	if len(runes) <= ToolResultProjectionRunes {
 		return result

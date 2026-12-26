@@ -10,6 +10,7 @@
 package process
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -393,10 +394,31 @@ func (m *Manager) Tail(id string, n int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "output.log"))
+	f, err := os.Open(filepath.Join(dir, "output.log"))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if n > 0 {
+		if info, statErr := f.Stat(); statErr == nil && info.Size() > int64(n) {
+			if _, err := f.Seek(info.Size()-int64(n), io.SeekStart); err != nil {
+				return "", err
+			}
+			data, err := io.ReadAll(io.LimitReader(f, int64(n)))
+			if err != nil {
+				return "", err
+			}
+			// Cut to a line boundary.
+			if i := indexByte(data, '\n'); i >= 0 && i < 512 {
+				data = data[i+1:]
+			}
+			return string(data), nil
+		}
+	}
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return "", err
 	}
@@ -420,22 +442,48 @@ func (m *Manager) LogLines(id string, offset, limit int) ([]string, int, error) 
 	if err != nil {
 		return nil, 0, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "output.log"))
+	f, err := os.Open(filepath.Join(dir, "output.log"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, 0, nil
 	}
 	if err != nil {
 		return nil, 0, err
 	}
-	lines := splitLines(string(data))
-	if offset >= len(lines) {
-		return nil, len(lines), nil
+	defer f.Close()
+	return readLogLines(f, offset, limit)
+}
+
+func readLogLines(r io.Reader, offset, limit int) ([]string, int, error) {
+	reader := bufio.NewReader(r)
+	var selected []string
+	total := 0
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			if strings.HasSuffix(line, "\n") {
+				line = line[:len(line)-1]
+				if total >= offset && len(selected) < limit {
+					selected = append(selected, line)
+				}
+				total++
+			} else if err == io.EOF {
+				if total >= offset && len(selected) < limit {
+					selected = append(selected, line)
+				}
+				total++
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, 0, err
+		}
 	}
-	end := offset + limit
-	if end > len(lines) {
-		end = len(lines)
+	if offset >= total {
+		return nil, total, nil
 	}
-	return lines[offset:end], len(lines), nil
+	return selected, total, nil
 }
 
 // Wait blocks until completion or timeout seconds.

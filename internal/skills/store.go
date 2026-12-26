@@ -36,13 +36,14 @@ func (s *Store) BindPlugin(key, dir string) {
 	if s == nil || strings.TrimSpace(key) == "" || strings.TrimSpace(dir) == "" {
 		return
 	}
-	for i, bound := range s.plugins {
-		if bound.Key == key {
-			s.plugins[i].Dir = dir
-			return
-		}
+	i := sort.Search(len(s.plugins), func(i int) bool { return s.plugins[i].Key >= key })
+	if i < len(s.plugins) && s.plugins[i].Key == key {
+		s.plugins[i].Dir = dir
+		return
 	}
-	s.plugins = append(s.plugins, PluginRoot{Key: key, Dir: dir})
+	s.plugins = append(s.plugins, PluginRoot{})
+	copy(s.plugins[i+1:], s.plugins[i:])
+	s.plugins[i] = PluginRoot{Key: key, Dir: dir}
 }
 
 // catalog merges the managed tree with bound plugin roots. Plugin skills load
@@ -53,9 +54,7 @@ func (s *Store) catalog(platform string) []Skill {
 		return nil
 	}
 	out := resolveCatalog(scanRoots(s.managed), platform)
-	bound := append([]PluginRoot(nil), s.plugins...)
-	sort.Slice(bound, func(i, j int) bool { return bound[i].Key < bound[j].Key })
-	for _, root := range bound {
+	for _, root := range s.plugins {
 		for _, skill := range resolveCatalog(scanRoots(root.Dir), platform) {
 			skill.LoadName = root.Key + "/" + skill.LoadName
 			skill.Category = "plugin " + root.Key
@@ -296,10 +295,7 @@ func (s *Store) Update(name, oldText, newContent string) (Skill, error) {
 	if resolved.Source != "" {
 		return Skill{}, fmt.Errorf("skill %q is bundled with plugin %q and read-only: %w", resolved.LoadName, resolved.Source, errReadOnly)
 	}
-	view, err := View(scanRoots(s.managed), name, "", "")
-	if err != nil {
-		return Skill{}, err
-	}
+	view := resolved
 	raw, err := os.ReadFile(view.File)
 	if err != nil {
 		return Skill{}, errStoreDown

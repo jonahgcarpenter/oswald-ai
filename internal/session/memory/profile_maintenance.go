@@ -93,7 +93,7 @@ func (s *ProfileStore) SweepProfile(ctx context.Context) (resultErr error) {
 		}
 		deletedMessages += deleted
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT v.key,v.value FROM messages m JOIN state_meta v ON v.key=('oswald:v1:turn:'||m.session_id||':'||m.id) JOIN sessions s ON s.id=m.session_id WHERE s.profile_name=? AND m.timestamp<=? AND json_extract(v.value,'$.delivery')='pending' ORDER BY m.id LIMIT 100`, s.profile, now-900)
+	rows, err = tx.QueryContext(ctx, `SELECT v.key,v.value FROM messages m JOIN state_meta v ON v.key=('oswald:v1:turn:'||m.session_id||':'||m.id) JOIN sessions s ON s.id=m.session_id WHERE s.profile_name=? AND m.role='assistant' AND m.timestamp<=? AND json_extract(v.value,'$.delivery')='pending' ORDER BY m.id LIMIT 100`, s.profile, now-900)
 	if err != nil {
 		return err
 	}
@@ -160,7 +160,7 @@ func pruneSession(ctx context.Context, tx *sql.Tx, id string) (int64, error) {
 		return 0, err
 	}
 	for _, prefix := range []string{"oswald:v1:turn:", "oswald:v1:compression:", "oswald:v1:campaign:"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM state_meta WHERE substr(key,1,?)=?`, len(prefix+id+":"), prefix+id+":"); err != nil {
+		if _, err := deleteStateMetaPrefix(ctx, tx, prefix+id+":"); err != nil {
 			return 0, err
 		}
 	}
@@ -195,4 +195,18 @@ func (s *ProfileStore) StartMaintenance() func() {
 		}
 	}()
 	return func() { cancel(); <-done }
+}
+
+// deleteStateMetaPrefix deletes every key beginning with the ASCII prefix
+// using an index range over the primary key.
+func deleteStateMetaPrefix(ctx context.Context, tx *sql.Tx, prefix string) (int64, error) {
+	if prefix == "" {
+		return 0, nil
+	}
+	upper := prefix[:len(prefix)-1] + string(prefix[len(prefix)-1]+1)
+	result, err := tx.ExecContext(ctx, `DELETE FROM state_meta WHERE key>=? AND key<?`, prefix, upper)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

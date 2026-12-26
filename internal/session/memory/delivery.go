@@ -42,13 +42,13 @@ func (s *ProfileStore) markDelivery(ctx context.Context, owner string, turnID in
 		if _, err := tx.ExecContext(ctx, `DELETE FROM state_meta WHERE key=? AND json_extract(value,'$.summary.CoveredThroughTurnID')>=?`, profileSummaryKey(id), turnID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM state_meta WHERE substr(key,1,?)=?`, len("oswald:v1:compression:"+id+":"), "oswald:v1:compression:"+id+":"); err != nil {
+		if _, err := deleteStateMetaPrefix(ctx, tx, "oswald:v1:compression:"+id+":"); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM compression_locks WHERE session_id=?`, id); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM state_meta WHERE substr(key,1,?)=?`, len("oswald:v1:campaign:"+id+":"), "oswald:v1:campaign:"+id+":"); err != nil {
+		if _, err := deleteStateMetaPrefix(ctx, tx, "oswald:v1:campaign:"+id+":"); err != nil {
 			return err
 		}
 	}

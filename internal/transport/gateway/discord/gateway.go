@@ -85,8 +85,10 @@ type Gateway struct {
 	MediaCache                   *docache.Cache
 	replyMu                      sync.RWMutex
 	replyIndex                   map[string]replyContext
+	replyPruneAt                 time.Time
 	labelMu                      sync.RWMutex
 	labelNames                   map[string]labelNameCacheEntry
+	labelPruneAt                 time.Time
 	sessionMu                    sync.RWMutex
 	sessionID                    string
 	resumeURL                    string

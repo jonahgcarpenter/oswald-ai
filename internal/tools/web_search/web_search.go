@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
@@ -82,21 +83,39 @@ func DecodeToolResponse(raw string) (web.SearchResponse, error) {
 func boundToolResponse(response web.SearchResponse) (web.SearchResponse, bool, error) {
 	// Keep complete source-ordered records that fit the wrapper and JSON envelope.
 	allResults := response.Results
-	response.Results = make([]web.SearchResult, 0, len(allResults))
-	truncated := false
-	for _, result := range allResults {
-		response.Results = append(response.Results, result)
-		encoded, err := renderToolResponse(response.Results)
+	if len(allResults) == 0 {
+		response.Results = make([]web.SearchResult, 0)
+		return response, false, nil
+	}
+	allEncoded, err := renderToolResponse(allResults)
+	if err != nil {
+		return web.SearchResponse{}, false, fmt.Errorf("encode web search tool response: %w", err)
+	}
+	if len(allEncoded) <= maxToolResponseBytes {
+		return response, false, nil
+	}
+	// Encoded size grows monotonically as records are appended, so binary
+	// search the largest complete prefix that fits.
+	best := -1
+	lo, hi := 0, len(allResults)-1
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		encoded, err := renderToolResponse(allResults[:mid])
 		if err != nil {
 			return web.SearchResponse{}, false, fmt.Errorf("encode web search tool response: %w", err)
 		}
-		if len(encoded) > maxToolResponseBytes {
-			response.Results = response.Results[:len(response.Results)-1]
-			truncated = true
-			break
+		if len(encoded) <= maxToolResponseBytes {
+			best = mid
+			lo = mid + 1
+		} else {
+			hi = mid - 1
 		}
 	}
-	return response, truncated, nil
+	if best < 0 {
+		best = 0
+	}
+	response.Results = append(make([]web.SearchResult, 0, best), allResults[:best]...)
+	return response, true, nil
 }
 
 func encodeToolResponse(response web.SearchResponse) (string, error) {
@@ -173,7 +192,7 @@ func NewHandler(searcher web.Searcher, log *config.Logger) func(ctx context.Cont
 			"agent.tool.web.search.start",
 			"starting web search tool",
 			config.F("tool_name", Name),
-			config.F("query_chars", len([]rune(query))),
+			config.F("query_chars", utf8.RuneCountInString(query)),
 		)
 
 		if err := ctx.Err(); err != nil {

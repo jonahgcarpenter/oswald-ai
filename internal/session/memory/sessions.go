@@ -291,14 +291,21 @@ func (s *ProfileStore) mergeSessionOrigin(ctx context.Context, tx *sql.Tx, id, o
 // tool-set hash from durable rows, so late delivery repairs the aggregates.
 // Only the main chat task feeds the token counters, matching operator data.
 func (s *ProfileStore) refreshSessionLedger(ctx context.Context, tx *sql.Tx, id string) error {
+	var inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, apiCallCount int64
+	if err := tx.QueryRowContext(ctx, `SELECT
+ COALESCE(SUM(input_tokens),0),
+ COALESCE(SUM(output_tokens),0),
+ COALESCE(SUM(cache_read_tokens),0),
+ COALESCE(SUM(cache_write_tokens),0),
+ COALESCE(SUM(reasoning_tokens),0),
+ COALESCE(SUM(api_call_count),0)
+ FROM session_model_usage WHERE session_id=? AND task=''`, id).Scan(
+		&inputTokens, &outputTokens, &cacheReadTokens, &cacheWriteTokens, &reasoningTokens, &apiCallCount); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET
- input_tokens=COALESCE((SELECT SUM(input_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
- output_tokens=COALESCE((SELECT SUM(output_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
- cache_read_tokens=COALESCE((SELECT SUM(cache_read_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
- cache_write_tokens=COALESCE((SELECT SUM(cache_write_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
- reasoning_tokens=COALESCE((SELECT SUM(reasoning_tokens) FROM session_model_usage WHERE session_id=? AND task=''),0),
- api_call_count=COALESCE((SELECT SUM(api_call_count) FROM session_model_usage WHERE session_id=? AND task=''),0)
- WHERE id=?`, id, id, id, id, id, id, id); err != nil {
+ input_tokens=?, output_tokens=?, cache_read_tokens=?, cache_write_tokens=?, reasoning_tokens=?, api_call_count=?
+ WHERE id=?`, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, apiCallCount, id); err != nil {
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT tool_name FROM messages WHERE session_id=? AND role='tool' AND tool_name IS NOT NULL AND tool_name<>'' ORDER BY tool_name`, id)

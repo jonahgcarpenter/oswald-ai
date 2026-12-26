@@ -28,7 +28,11 @@ import (
 // token, and whitespace between the colon and the path is tolerated because
 // models frequently emit "ATTACHMENT: /path" with a space.
 // Only absolute paths match; relative paths and bare words are left alone.
-var attachmentTokenPattern = regexp.MustCompile(`ATTACHMENTS?:\s*(/\S+)`)
+var (
+	attachmentTokenPattern = regexp.MustCompile(`ATTACHMENTS?:\s*(/\S+)`)
+	strippedMultiSpaceRE   = regexp.MustCompile(`[ \t]{2,}`)
+	strippedMultiNewlineRE = regexp.MustCompile(`\n{3,}`)
+)
 
 // hasAttachmentToken reports whether content contains at least one attachment
 // delivery token in any accepted spelling.
@@ -39,8 +43,8 @@ func hasAttachmentToken(content string) bool {
 // collapseStrippedWhitespace tidies text left behind by removed ATTACHMENT tokens
 // without reflowing the model's own paragraphs.
 func collapseStrippedWhitespace(content string) string {
-	collapsed := regexp.MustCompile(`[ \t]{2,}`).ReplaceAllString(content, " ")
-	collapsed = regexp.MustCompile(`\n{3,}`).ReplaceAllString(collapsed, "\n\n")
+	collapsed := strippedMultiSpaceRE.ReplaceAllString(content, " ")
+	collapsed = strippedMultiNewlineRE.ReplaceAllString(collapsed, "\n\n")
 	return strings.TrimSpace(collapsed)
 }
 
@@ -71,8 +75,17 @@ func trimTokenPunctuation(path string) string {
 // within media.ValidateOutputAttachments; overflow and filename collisions
 // are dropped. Dedupe is shared by absolute path in textual order.
 func (a *Agent) resolveResponseAttachments(ctx context.Context, log *config.Logger, gateway, senderID, content string, existing []media.OutputAttachment) (string, []media.OutputAttachment) {
-	ordered := attachmentTokenPattern.FindAllStringSubmatch(content, -1)
-	stripped := collapseStrippedWhitespace(attachmentTokenPattern.ReplaceAllString(content, ""))
+	matches := attachmentTokenPattern.FindAllStringSubmatchIndex(content, -1)
+	ordered := make([][]string, 0, len(matches))
+	var strippedContent strings.Builder
+	last := 0
+	for _, idx := range matches {
+		strippedContent.WriteString(content[last:idx[0]])
+		ordered = append(ordered, []string{content[idx[0]:idx[1]], content[idx[2]:idx[3]]})
+		last = idx[1]
+	}
+	strippedContent.WriteString(content[last:])
+	stripped := collapseStrippedWhitespace(strippedContent.String())
 	if len(ordered) == 0 || gateway == "openai" || (a.imageCache == nil && a.mediaCache == nil && strings.TrimSpace(a.workspaceRoot) == "") {
 		return stripped, nil
 	}
@@ -267,7 +280,20 @@ func validateCWDImage(data []byte, path string) (string, error) {
 	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > 8192 || cfg.Height > 8192 {
 		return "", errAttachmentImageType
 	}
-	if format != map[string]string{".png": "png", ".jpg": "jpeg", ".gif": "gif", ".webp": "webp"}[ext] {
+	var wantFormat string
+	switch ext {
+	case ".png":
+		wantFormat = "png"
+	case ".jpg":
+		wantFormat = "jpeg"
+	case ".gif":
+		wantFormat = "gif"
+	case ".webp":
+		wantFormat = "webp"
+	default:
+		return "", errAttachmentImageType
+	}
+	if format != wantFormat {
 		return "", errAttachmentImageType
 	}
 	return mimeType, nil

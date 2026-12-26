@@ -157,8 +157,9 @@ func cleanEnv() []string {
 		"CLAUDE_CODE_USE_VERTEX": true, "CLAUDE_CODE_USE_FOUNDRY": true,
 		"CLAUDE_CODE_ENTRYPOINT": true,
 	}
-	out := make([]string, 0, len(os.Environ()))
-	for _, kv := range os.Environ() {
+	environ := os.Environ()
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
 		name := kv
 		if i := strings.Index(kv, "="); i >= 0 {
 			name = kv[:i]
@@ -213,17 +214,19 @@ func parseStreamJSON(out string) string {
 		if line == "" {
 			continue
 		}
-		var evt map[string]json.RawMessage
+		var evt struct {
+			Type    string          `json:"type"`
+			Result  json.RawMessage `json:"result"`
+			Message json.RawMessage `json:"message"`
+		}
 		if err := json.Unmarshal([]byte(line), &evt); err != nil {
 			continue
 		}
-		var typ string
-		_ = json.Unmarshal(evt["type"], &typ)
-		if typ == "result" {
+		if evt.Type == "result" {
 			var payload struct {
 				Result string `json:"result"`
 			}
-			if err := json.Unmarshal([]byte(line), &payload); err == nil && strings.TrimSpace(payload.Result) != "" {
+			if err := json.Unmarshal(evt.Result, &payload.Result); err == nil && strings.TrimSpace(payload.Result) != "" {
 				result = payload.Result
 			}
 			continue
@@ -236,7 +239,7 @@ func parseStreamJSON(out string) string {
 				} `json:"content"`
 			} `json:"message"`
 		}
-		if err := json.Unmarshal([]byte(line), &msg); err != nil {
+		if err := json.Unmarshal(evt.Message, &msg.Message); err != nil {
 			continue
 		}
 		for _, part := range msg.Message.Content {

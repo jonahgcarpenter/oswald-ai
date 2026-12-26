@@ -2,8 +2,6 @@ package writefile
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -70,12 +68,11 @@ func NewWriteFileHandler(ws *workspace.Workspace) func(context.Context, map[stri
 		if err != nil {
 			return governance.Result{}, errFileDown
 		}
-		sum := sha256.Sum256(data)
-		verified := hex.EncodeToString(sum[:])
-		if workspace.FileHash([]byte(content)) != workspace.FileHash(data) {
+		verified := workspace.FileHash(data)
+		if workspace.FileHash([]byte(content)) != verified {
 			return governance.Result{}, errVerifyFailed
 		}
-		ws.NoteWrite(reqID, abs, workspace.FileHash(data))
+		ws.NoteWrite(reqID, abs, verified)
 		return governance.Result{
 			Content: fmt.Sprintf("Wrote %s (%d bytes, verified:%s)", rel, len(data), verified[:12]),
 			Outcome: governance.OutcomeProductive,
@@ -87,12 +84,15 @@ func NewWriteFileHandler(ws *workspace.Workspace) func(context.Context, map[stri
 // its own small copies instead of a shared generic helper package.
 
 func rejectUnknown(args map[string]interface{}, allowed ...string) error {
-	keep := make(map[string]bool, len(allowed))
-	for _, k := range allowed {
-		keep[k] = true
-	}
 	for k := range args {
-		if !keep[k] {
+		known := false
+		for _, candidate := range allowed {
+			if k == candidate {
+				known = true
+				break
+			}
+		}
+		if !known {
 			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}

@@ -173,12 +173,15 @@ func profileFromContext(ctx context.Context) (string, error) {
 }
 
 func rejectUnknownArgs(args map[string]interface{}, allowed ...string) error {
-	allowedSet := map[string]bool{}
-	for _, key := range allowed {
-		allowedSet[key] = true
-	}
 	for key := range args {
-		if !allowedSet[key] {
+		known := false
+		for _, candidate := range allowed {
+			if key == candidate {
+				known = true
+				break
+			}
+		}
+		if !known {
 			return fmt.Errorf("unsupported browser argument %q: %w", key, errUnknownArg)
 		}
 	}
@@ -237,23 +240,23 @@ func navigateHandler(deps Deps) registry.Handler {
 		}
 		rawURL, ok := stringArg(args, "url")
 		if !ok || strings.TrimSpace(rawURL) == "" || !utf8.ValidString(rawURL) || len(rawURL) > 2048 {
-			completed("rejected", "rejected", 0, 0, len([]rune(rawURL)))
+			completed("rejected", "rejected", 0, 0, utf8.RuneCountInString(rawURL))
 			return governance.Result{}, errURLShape
 		}
 		profile, err := profileFromContext(ctx)
 		if err != nil {
-			completed("rejected", "rejected", 0, 0, len([]rune(rawURL)))
+			completed("rejected", "rejected", 0, 0, utf8.RuneCountInString(rawURL))
 			return governance.Result{}, err
 		}
 		agentLog.Debug("agent.tool.browser.navigate.start", "starting browser navigate",
-			config.F("tool_name", NavigateName), config.F("url_chars", len([]rune(rawURL))))
+			config.F("tool_name", NavigateName), config.F("url_chars", utf8.RuneCountInString(rawURL)))
 		data, err := deps.Backend.Navigate(ctx, profile, rawURL)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				completed("error", "error", 0, 0, len([]rune(rawURL)))
+				completed("error", "error", 0, 0, utf8.RuneCountInString(rawURL))
 				return governance.Result{}, fmt.Errorf("browser navigate canceled: %w", ctxErr)
 			}
-			completed("error", "error", 0, 0, len([]rune(rawURL)))
+			completed("error", "error", 0, 0, utf8.RuneCountInString(rawURL))
 			return governance.Result{}, err
 		}
 		extra := map[string]interface{}{"url": data.URL, "title": data.Title}
@@ -273,7 +276,7 @@ func navigateHandler(deps Deps) registry.Handler {
 		}
 		content, err := boundSnapshotExtra(NavigateName, data.Snapshot, data.ElementCount, "", data.PendingDialogs, extra)
 		if err != nil {
-			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)), len([]rune(rawURL)))
+			completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot), utf8.RuneCountInString(rawURL))
 			return governance.Result{}, err
 		}
 		outcome := governance.OutcomeProductive
@@ -284,7 +287,7 @@ func navigateHandler(deps Deps) registry.Handler {
 			outcomeLabel = "unproductive"
 			reason = "bot_challenge"
 		}
-		completed("ok", outcomeLabel, data.ElementCount, len([]rune(data.Snapshot)), len([]rune(rawURL)))
+		completed("ok", outcomeLabel, data.ElementCount, utf8.RuneCountInString(data.Snapshot), utf8.RuneCountInString(rawURL))
 		result := governance.Result{Content: content, Outcome: outcome, ReasonCode: reason}
 		if data.Partial {
 			result.IsDegraded = true
@@ -358,7 +361,7 @@ func snapshotHandler(deps Deps) registry.Handler {
 		if includeImages {
 			images, imgErr := deps.Backend.Images(ctx, profile)
 			if imgErr != nil {
-				completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+				completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 				return governance.Result{}, imgErr
 			}
 			extra["images"] = images.Images
@@ -367,7 +370,7 @@ func snapshotHandler(deps Deps) registry.Handler {
 		if includeConsole {
 			console, conErr := deps.Backend.Console(ctx, profile, false)
 			if conErr != nil {
-				completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+				completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 				return governance.Result{}, conErr
 			}
 			extra["console_messages"] = console.Messages
@@ -375,7 +378,7 @@ func snapshotHandler(deps Deps) registry.Handler {
 		}
 		content, err := boundSnapshotExtra(SnapshotName, data.Snapshot, data.ElementCount, data.Path, data.PendingDialogs, extra)
 		if err != nil {
-			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+			completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 			return governance.Result{}, err
 		}
 		outcome := governance.OutcomeProductive
@@ -384,7 +387,7 @@ func snapshotHandler(deps Deps) registry.Handler {
 			outcome = governance.OutcomeUnproductive
 			reason = "bot_challenge"
 		}
-		completed("ok", string(outcome), data.ElementCount, len([]rune(data.Snapshot)))
+		completed("ok", string(outcome), data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 		return governance.Result{Content: content, Outcome: outcome, ReasonCode: reason}, nil
 	}
 }
@@ -431,10 +434,10 @@ func clickHandler(deps Deps) registry.Handler {
 		}
 		content, err := snapshotEnvelope(ClickName, data)
 		if err != nil {
-			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+			completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 			return governance.Result{}, err
 		}
-		completed("ok", "ok", data.ElementCount, len([]rune(data.Snapshot)))
+		completed("ok", "ok", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 		return governance.Result{Content: content, Outcome: governance.OutcomeProductive}, nil
 	}
 }
@@ -475,7 +478,7 @@ func typeHandler(deps Deps) registry.Handler {
 			return governance.Result{}, err
 		}
 		agentLog.Debug("agent.tool.browser.type.start", "starting browser type",
-			config.F("tool_name", TypeName), config.F("text_chars", len([]rune(text))))
+			config.F("tool_name", TypeName), config.F("text_chars", utf8.RuneCountInString(text)))
 		data, err := deps.Backend.Fill(ctx, profile, ref, text)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -487,10 +490,10 @@ func typeHandler(deps Deps) registry.Handler {
 		}
 		content, err := snapshotEnvelope(TypeName, data)
 		if err != nil {
-			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+			completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 			return governance.Result{}, err
 		}
-		completed("ok", "ok", data.ElementCount, len([]rune(data.Snapshot)))
+		completed("ok", "ok", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 		return governance.Result{Content: content, Outcome: governance.OutcomeProductive}, nil
 	}
 }
@@ -537,10 +540,10 @@ func scrollHandler(deps Deps) registry.Handler {
 		}
 		content, err := snapshotEnvelope(ScrollName, data)
 		if err != nil {
-			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+			completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 			return governance.Result{}, err
 		}
-		completed("ok", "ok", data.ElementCount, len([]rune(data.Snapshot)))
+		completed("ok", "ok", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 		return governance.Result{Content: content, Outcome: governance.OutcomeProductive}, nil
 	}
 }
@@ -594,7 +597,7 @@ func backHandler(deps Deps) registry.Handler {
 		}
 		content, err := boundSnapshotExtra(BackName, data.Snapshot, data.ElementCount, "", data.PendingDialogs, extra)
 		if err != nil {
-			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+			completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 			return governance.Result{}, err
 		}
 		outcome := governance.OutcomeProductive
@@ -603,7 +606,7 @@ func backHandler(deps Deps) registry.Handler {
 			outcome = governance.OutcomeUnproductive
 			reason = "bot_challenge"
 		}
-		completed("ok", string(outcome), data.ElementCount, len([]rune(data.Snapshot)))
+		completed("ok", string(outcome), data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 		result := governance.Result{Content: content, Outcome: outcome, ReasonCode: reason}
 		if data.Partial {
 			result.IsDegraded = true
@@ -657,10 +660,10 @@ func pressHandler(deps Deps) registry.Handler {
 		}
 		content, err := snapshotEnvelope(PressName, data)
 		if err != nil {
-			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+			completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 			return governance.Result{}, err
 		}
-		completed("ok", "ok", data.ElementCount, len([]rune(data.Snapshot)))
+		completed("ok", "ok", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 		return governance.Result{Content: content, Outcome: governance.OutcomeProductive}, nil
 	}
 }
@@ -755,7 +758,7 @@ func visionHandler(deps Deps) registry.Handler {
 		}
 		question, ok := stringArg(args, "question")
 		question = strings.TrimSpace(question)
-		if !ok || question == "" || !utf8.ValidString(question) || len([]rune(question)) > 2000 {
+		if !ok || question == "" || !utf8.ValidString(question) || utf8.RuneCountInString(question) > 2000 {
 			completed("rejected", "rejected", 0)
 			return governance.Result{}, errQuestionLength
 		}
@@ -770,7 +773,7 @@ func visionHandler(deps Deps) registry.Handler {
 			return governance.Result{}, err
 		}
 		agentLog.Debug("agent.tool.browser.vision.start", "starting browser vision",
-			config.F("tool_name", VisionName), config.F("question_chars", len([]rune(question))))
+			config.F("tool_name", VisionName), config.F("question_chars", utf8.RuneCountInString(question)))
 		shot, err := deps.Backend.Screenshot(ctx, profile, annotate)
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
@@ -862,10 +865,10 @@ func dialogHandler(deps Deps) registry.Handler {
 		}
 		content, err := snapshotEnvelope(DialogName, data)
 		if err != nil {
-			completed("error", "error", data.ElementCount, len([]rune(data.Snapshot)))
+			completed("error", "error", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 			return governance.Result{}, err
 		}
-		completed("ok", "ok", data.ElementCount, len([]rune(data.Snapshot)))
+		completed("ok", "ok", data.ElementCount, utf8.RuneCountInString(data.Snapshot))
 		return governance.Result{Content: content, Outcome: governance.OutcomeProductive}, nil
 	}
 }

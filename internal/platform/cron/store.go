@@ -217,6 +217,14 @@ func (s *Store) Resolve(ref string) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
+	return resolveJob(ref, jobs)
+}
+
+func resolveJob(ref string, jobs []Job) (Job, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return Job{}, errJobID
+	}
 	for _, job := range jobs {
 		if job.ID == ref {
 			return job, nil
@@ -252,11 +260,31 @@ func (s *Store) Resolve(ref string) (Job, error) {
 // Mutate applies an update function atomically (first failure wins per
 // field order enforced by the caller building the updated job).
 func (s *Store) Mutate(id string, fn func(*Job) error) (Job, error) {
-	job, err := s.Resolve(id)
+	unlock := s.lockJobs()
+	defer unlock()
+	jobs, err := s.loadJobs()
 	if err != nil {
 		return Job{}, err
 	}
-	return s.mutateID(job.ID, fn)
+	job, err := resolveJob(id, jobs)
+	if err != nil {
+		return Job{}, err
+	}
+	for i := range jobs {
+		if jobs[i].ID != job.ID {
+			continue
+		}
+		updated := jobs[i]
+		if err := fn(&updated); err != nil {
+			return Job{}, err
+		}
+		jobs[i] = updated
+		if err := s.saveJobs(jobs); err != nil {
+			return Job{}, err
+		}
+		return updated, nil
+	}
+	return Job{}, errUnknownJob
 }
 
 func (s *Store) mutateID(id string, fn func(*Job) error) (Job, error) {
@@ -285,13 +313,13 @@ func (s *Store) mutateID(id string, fn func(*Job) error) (Job, error) {
 
 // Remove deletes a job.
 func (s *Store) Remove(id string) error {
-	job, err := s.Resolve(id)
-	if err != nil {
-		return err
-	}
 	unlock := s.lockJobs()
 	defer unlock()
 	stored, err := s.loadJobs()
+	if err != nil {
+		return err
+	}
+	job, err := resolveJob(id, stored)
 	if err != nil {
 		return err
 	}
@@ -426,19 +454,22 @@ func (s *Store) finishRun(id, status, deliveryErr string, failed bool) bool {
 	return autoPaused
 }
 
-// ledgerCompleted reports whether an execution row completed that exact
-// scheduled instant. Failed or unknown rows never count.
-func (s *Store) ledgerCompleted(jobID string, instant int64) bool {
-	if instant <= 0 {
-		return false
-	}
+type ledgerSlot struct {
+	jobID   string
+	instant int64
+}
+
+// completedLedger reads the execution ledger once into a set of completed
+// (job, instant) slots. Failed or unknown rows never count.
+func (s *Store) completedLedger() map[ledgerSlot]struct{} {
+	completed := make(map[ledgerSlot]struct{})
 	dir, err := s.dir()
 	if err != nil {
-		return false
+		return completed
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "executions.jsonl"))
 	if err != nil {
-		return false
+		return completed
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
@@ -449,15 +480,15 @@ func (s *Store) ledgerCompleted(jobID string, instant int64) bool {
 		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			continue
 		}
-		if entry.JobID != jobID || entry.Instant != instant {
+		if entry.Instant <= 0 {
 			continue
 		}
 		switch entry.Status {
 		case "completed_script", "completed_local", "completed_silent", "agent_completed", "script_error":
-			return true
+			completed[ledgerSlot{jobID: entry.JobID, instant: entry.Instant}] = struct{}{}
 		}
 	}
-	return false
+	return completed
 }
 
 func (s *Store) appendLedger(e Execution) {
@@ -548,6 +579,7 @@ func (s *Store) ClaimDue(now time.Time) []Job {
 	s.mu.Unlock()
 	changed := false
 	var due []Job
+	var completed map[ledgerSlot]struct{}
 	for i := range jobs {
 		job := &jobs[i]
 		if job.State == StateCompleted {
@@ -577,7 +609,10 @@ func (s *Store) ClaimDue(now time.Time) []Job {
 		slot := next.Unix()
 		// Already fired never refires: a completed ledger row for this
 		// exact instant suppresses the slot.
-		if s.ledgerCompleted(job.ID, slot) {
+		if completed == nil {
+			completed = s.completedLedger()
+		}
+		if _, ok := completed[ledgerSlot{jobID: job.ID, instant: slot}]; ok {
 			if job.Schedule.IsRepeat() {
 				if advance, perr := ScheduleNext(job.Schedule, now); perr == nil {
 					at := utcISO(advance)
