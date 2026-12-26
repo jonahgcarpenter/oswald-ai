@@ -227,6 +227,7 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 		if count != 1 || version <= 0 || version > ProfileSchemaVersion {
 			return nil, ErrIncompatibleSchema
 		}
+		migrated := false
 		if version < ProfileSchemaVersion {
 			if err := applySchemaMigrations(ctx, tx, version, ProfileSchemaVersion); err != nil {
 				return nil, err
@@ -234,14 +235,17 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 			if _, err := tx.ExecContext(ctx, `UPDATE schema_version SET version=?`, ProfileSchemaVersion); err != nil {
 				return nil, err
 			}
+			migrated = true
 		}
 		expected, err := expectedObjects()
 		if err != nil {
 			return nil, err
 		}
-		objects, err = schemaObjects(ctx, tx)
-		if err != nil {
-			return nil, err
+		if migrated {
+			objects, err = schemaObjects(ctx, tx)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if !reflect.DeepEqual(objects, expected) {
 			return nil, ErrIncompatibleSchema

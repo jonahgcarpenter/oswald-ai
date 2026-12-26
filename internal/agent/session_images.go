@@ -15,12 +15,23 @@ import (
 )
 
 func promptWithAttachedImages(prompt string, images []requestctx.InputImage) string {
+	var paths []string
 	for _, image := range images {
 		if image.Path != "" {
-			prompt += "\n\n[Image attached at: " + image.Path + "]"
+			paths = append(paths, image.Path)
 		}
 	}
-	return prompt
+	if len(paths) == 0 {
+		return prompt
+	}
+	var sb strings.Builder
+	sb.WriteString(prompt)
+	for _, path := range paths {
+		sb.WriteString("\n\n[Image attached at: ")
+		sb.WriteString(path)
+		sb.WriteByte(']')
+	}
+	return sb.String()
 }
 
 // steerImagesOverflow reports whether draining pending steers would push the

@@ -79,24 +79,38 @@ func (g *Gateway) fetchChatName(chatGUID string, scoped ...*config.Logger) strin
 }
 
 func (g *Gateway) cachedChatName(chatGUID string) (string, bool) {
+	now := time.Now()
 	g.chatNameMu.Lock()
 	defer g.chatNameMu.Unlock()
-	g.pruneChatNamesLocked()
+	g.pruneChatNamesIfDueLocked(now)
 	entry, ok := g.chatNames[chatGUID]
-	if !ok {
+	if !ok || !entry.ExpiresAt.After(now) {
 		return "", false
 	}
 	return entry.Name, true
 }
 
 func (g *Gateway) cacheChatName(chatGUID, name string) {
+	now := time.Now()
 	g.chatNameMu.Lock()
 	defer g.chatNameMu.Unlock()
 	if g.chatNames == nil {
 		g.chatNames = make(map[string]chatNameCacheEntry)
 	}
-	g.pruneChatNamesLocked()
-	g.chatNames[chatGUID] = chatNameCacheEntry{Name: name, ExpiresAt: time.Now().Add(chatNameCacheTTL)}
+	g.pruneChatNamesIfDueLocked(now)
+	g.chatNames[chatGUID] = chatNameCacheEntry{Name: name, ExpiresAt: now.Add(chatNameCacheTTL)}
+}
+
+func (g *Gateway) pruneChatNamesIfDueLocked(now time.Time) {
+	if !g.chatNamePruneAt.IsZero() && now.Sub(g.chatNamePruneAt) < time.Minute {
+		return
+	}
+	for chatGUID, entry := range g.chatNames {
+		if !entry.ExpiresAt.After(now) {
+			delete(g.chatNames, chatGUID)
+		}
+	}
+	g.chatNamePruneAt = now
 }
 
 func (g *Gateway) pruneChatNamesLocked() {

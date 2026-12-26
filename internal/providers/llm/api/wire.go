@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 )
@@ -106,42 +107,43 @@ type gatewayChatResponse struct {
 // emit: {"error":{"message":...}}, {"error":"..."}, {"detail":"..."},
 // {"message":"..."} — all collapse to Error with Message set.
 func (r *gatewayChatResponse) UnmarshalJSON(data []byte) error {
-	type plain gatewayChatResponse
-	var v plain
-	if err := json.Unmarshal(data, &v); err != nil {
+	type wireResponse struct {
+		ID      string          `json:"id,omitempty"`
+		Model   string          `json:"model,omitempty"`
+		Choices []gatewayChoice `json:"choices"`
+		Usage   gatewayUsage    `json:"usage,omitempty"`
+		Error   json.RawMessage `json:"error"`
+		Detail  json.RawMessage `json:"detail"`
+		Message json.RawMessage `json:"message"`
+	}
+	var wire wireResponse
+	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	*r = gatewayChatResponse(v)
-	if r.Error != nil && r.Error.Message != "" {
-		return nil
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return nil
-	}
-	if raw, ok := fields["error"]; ok && len(raw) > 0 && string(raw) != "null" {
-		var s string
-		if err := json.Unmarshal(raw, &s); err == nil && s != "" {
-			if r.Error == nil {
-				r.Error = &gatewayErrorResponse{}
-			}
-			if r.Error.Message == "" {
-				r.Error.Message = s
-			}
+	*r = gatewayChatResponse{ID: wire.ID, Model: wire.Model, Choices: wire.Choices, Usage: wire.Usage}
+	if len(wire.Error) > 0 && string(wire.Error) != "null" {
+		var object gatewayErrorResponse
+		if err := json.Unmarshal(wire.Error, &object); err != nil {
+			return err
+		}
+		r.Error = &object
+		if object.Message != "" {
 			return nil
 		}
 	}
 	if r.Error != nil {
 		return nil
 	}
-	for _, key := range []string{"detail", "message"} {
-		if raw, ok := fields[key]; ok && len(raw) > 0 && string(raw) != "null" {
-			var s string
-			if err := json.Unmarshal(raw, &s); err == nil && s != "" {
-				r.Error = &gatewayErrorResponse{Message: s}
-				return nil
-			}
+	for _, raw := range []json.RawMessage{wire.Detail, wire.Message} {
+		if len(raw) == 0 || string(raw) == "null" {
+			continue
 		}
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil || s == "" {
+			continue
+		}
+		r.Error = &gatewayErrorResponse{Message: s}
+		return nil
 	}
 	return nil
 }
@@ -176,12 +178,18 @@ func (u *gatewayUsage) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*u = gatewayUsage(value)
-	for key, reported := range map[string]*bool{"prompt_tokens": &u.promptReported, "completion_tokens": &u.completionReported, "total_tokens": &u.totalReported, "reasoning_tokens": &u.reasoningReported, "cache_read_tokens": &u.cacheReadReported, "cache_write_tokens": &u.cacheWriteReported} {
+	markReported := func(key string, reported *bool) {
 		if raw, ok := fields[key]; ok && string(raw) != "null" {
 			*reported = true
 			u.reported = true
 		}
 	}
+	markReported("prompt_tokens", &u.promptReported)
+	markReported("completion_tokens", &u.completionReported)
+	markReported("total_tokens", &u.totalReported)
+	markReported("reasoning_tokens", &u.reasoningReported)
+	markReported("cache_read_tokens", &u.cacheReadReported)
+	markReported("cache_write_tokens", &u.cacheWriteReported)
 	// OpenAI-compatible providers may nest reasoning tokens under
 	// completion_tokens_details instead of a top-level field. Some nest
 	// under output_tokens_details instead.
@@ -266,7 +274,7 @@ func (e *gatewayErrorResponse) UnmarshalJSON(data []byte) error {
 type gatewayStreamToolCall struct {
 	ID        string
 	Name      string
-	Arguments string
+	Arguments strings.Builder
 }
 
 type gatewayEmbeddingRequest struct {

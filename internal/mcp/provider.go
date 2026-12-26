@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
@@ -240,16 +241,19 @@ func (p *Provider) deferredCatalog(ctx context.Context, userID string) ([]regist
 
 func embeddedToolListing(catalog []registry.CatalogEntry) string {
 	var builder strings.Builder
+	totalRunes := 0
 	for _, entry := range catalog {
 		segment := entry.Name
 		if description := strings.TrimSpace(entry.Description); description != "" {
 			segment += " (" + description + ")"
 		}
 		segment += "; "
-		if len([]rune(builder.String()+segment)) > maxEmbeddedListingRunes {
+		segmentRunes := utf8.RuneCountInString(segment)
+		if totalRunes+segmentRunes > maxEmbeddedListingRunes {
 			return ""
 		}
 		builder.WriteString(segment)
+		totalRunes += segmentRunes
 	}
 	return strings.TrimSuffix(strings.TrimSpace(builder.String()), ";")
 }
@@ -368,7 +372,7 @@ func truncateSearchData(data bridgeSearchData) bridgeSearchData {
 				delete(data.Tools, name)
 			}
 		}
-		if encoded, err := json.Marshal(data); err == nil && len([]rune(string(encoded))) <= maxBridgeResultChars {
+		if encoded, err := json.Marshal(data); err == nil && utf8.RuneCount(encoded) <= maxBridgeResultChars {
 			break
 		}
 	}
@@ -596,7 +600,7 @@ func (p *Provider) call(ctx context.Context, principal identity.Principal, args 
 }
 
 func encodeBoundedCallResult(data bridgeCallData, outcome governance.Outcome, reason string) (governance.Result, error) {
-	if encoded, err := json.Marshal(data); err == nil && len([]rune(string(encoded))) <= maxBridgeResultChars {
+	if encoded, err := json.Marshal(data); err == nil && utf8.RuneCount(encoded) <= maxBridgeResultChars {
 		return governance.Result{Content: string(encoded), Outcome: outcome, ReasonCode: reason}, nil
 	}
 	for {
@@ -610,7 +614,7 @@ func encodeBoundedCallResult(data bridgeCallData, outcome governance.Outcome, re
 			break
 		}
 		data.Results[largest].Content = governance.BoundResultText(data.Results[largest].Content, size/2)
-		if encoded := encodeBridgeData(data, true); len([]rune(encoded)) <= maxBridgeResultChars {
+		if encoded := encodeBridgeData(data, true); utf8.RuneCountInString(encoded) <= maxBridgeResultChars {
 			return governance.Result{Content: encoded, Outcome: outcome, ReasonCode: reason}, nil
 		}
 	}
@@ -691,7 +695,7 @@ func encodeBridgeData(data any, truncated bool) string {
 }
 
 func encodeBoundedResult[T any](data T, truncate func(T) T, matched bool) (governance.Result, error) {
-	if encoded, err := json.Marshal(data); err == nil && len([]rune(string(encoded))) <= maxBridgeResultChars {
+	if encoded, err := json.Marshal(data); err == nil && utf8.RuneCount(encoded) <= maxBridgeResultChars {
 		if matched {
 			return governance.Result{Content: string(encoded), Outcome: governance.OutcomeProductive}, nil
 		}
@@ -699,7 +703,7 @@ func encodeBoundedResult[T any](data T, truncate func(T) T, matched bool) (gover
 	}
 	data = truncate(data)
 	encoded := encodeBridgeData(data, true)
-	if len([]rune(encoded)) > maxBridgeResultChars {
+	if utf8.RuneCountInString(encoded) > maxBridgeResultChars {
 		return governance.Result{}, errSearchResultLimit
 	}
 	if matched {
@@ -712,7 +716,7 @@ func encodeDescribeResult(data bridgeDescribeData) string {
 	truncated := false
 	for {
 		encoded := encodeBridgeData(data, truncated)
-		if len([]rune(encoded)) <= maxBridgeResultChars {
+		if utf8.RuneCountInString(encoded) <= maxBridgeResultChars {
 			return encoded
 		}
 		// Never advertise a partial schema. Omit the largest complete schema

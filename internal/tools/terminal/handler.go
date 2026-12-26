@@ -115,12 +115,15 @@ func NewTerminalHandler(ws *workspace.Workspace, pm *process.Manager) func(conte
 // its own small copies instead of a shared generic helper package.
 
 func rejectUnknown(args map[string]interface{}, allowed ...string) error {
-	keep := make(map[string]bool, len(allowed))
-	for _, k := range allowed {
-		keep[k] = true
-	}
 	for k := range args {
-		if !keep[k] {
+		known := false
+		for _, candidate := range allowed {
+			if k == candidate {
+				known = true
+				break
+			}
+		}
+		if !known {
 			return fmt.Errorf("unknown argument %q: %w", k, errUnknownArg)
 		}
 	}

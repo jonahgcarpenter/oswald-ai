@@ -713,6 +713,7 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 
 	var final llm.ChatResponse
 	final.Model = model
+	var thinkingBuf, contentBuf strings.Builder
 	toolParts := map[int]*gatewayStreamToolCall{}
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
@@ -773,12 +774,12 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 		}
 		if thinking != "" {
 			final.Message.Role = "assistant"
-			final.Message.Thinking += thinking
+			thinkingBuf.WriteString(thinking)
 			chatStreamCallback(llm.ChatMessage{Role: "assistant", Thinking: thinking})
 		}
 		if content != "" {
 			final.Message.Role = "assistant"
-			final.Message.Content += content
+			contentBuf.WriteString(content)
 			chatStreamCallback(llm.ChatMessage{Role: "assistant", Content: content})
 		}
 		for _, tc := range choice.Delta.ToolCalls {
@@ -799,7 +800,7 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 			if tc.Function.Name != "" {
 				part.Name = tc.Function.Name
 			}
-			part.Arguments += tc.Function.Arguments
+			part.Arguments.WriteString(tc.Function.Arguments)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -819,9 +820,12 @@ func (c *Client) readChatStream(ctx context.Context, resp *http.Response, model 
 			if part == nil || strings.TrimSpace(part.Name) == "" {
 				return nil, &llm.RetryableStreamError{Message: "LLM gateway chat stream tool call is missing name"}
 			}
-			final.Message.ToolCalls = append(final.Message.ToolCalls, llm.ToolCall{ID: firstNonEmpty(part.ID, fmt.Sprintf("call_stream_%d", i+1)), Function: llm.ToolFunction{Name: part.Name, Arguments: decodeToolArguments(part.Arguments), RawArguments: part.Arguments}})
+			rawArguments := part.Arguments.String()
+			final.Message.ToolCalls = append(final.Message.ToolCalls, llm.ToolCall{ID: firstNonEmpty(part.ID, fmt.Sprintf("call_stream_%d", i+1)), Function: llm.ToolFunction{Name: part.Name, Arguments: decodeToolArguments(rawArguments), RawArguments: rawArguments}})
 		}
 	}
+	final.Message.Thinking = thinkingBuf.String()
+	final.Message.Content = contentBuf.String()
 	if m.invalidUsage {
 		final.UsageReported = false
 		final.UsageComplete = false

@@ -667,9 +667,8 @@ func (c *Client) readCodexStream(ctx context.Context, body io.Reader, cb func(ll
 		cb = func(llm.ChatMessage) {}
 	}
 	var (
-		contentBuf strings.Builder
-		event      string
-		data       []string
+		event string
+		data  []string
 	)
 	flush := func() {
 		defer func() { event = ""; data = nil }()
@@ -681,7 +680,10 @@ func (c *Client) readCodexStream(ctx context.Context, body io.Reader, cb func(ll
 			return
 		}
 		var envelope struct {
-			Type string `json:"type"`
+			Type     string          `json:"type"`
+			Delta    string          `json:"delta"`
+			Response json.RawMessage `json:"response"`
+			Error    json.RawMessage `json:"error"`
 		}
 		if err := json.Unmarshal([]byte(payload), &envelope); err != nil {
 			malformed++
@@ -689,41 +691,35 @@ func (c *Client) readCodexStream(ctx context.Context, body io.Reader, cb func(ll
 		}
 		switch envelope.Type {
 		case "response.output_text.delta":
-			var chunk struct {
-				Delta string `json:"delta"`
-			}
-			if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
-				malformed++
-				return
-			}
-			if chunk.Delta != "" {
-				contentBuf.WriteString(chunk.Delta)
-				cb(llm.ChatMessage{Role: "assistant", Content: chunk.Delta})
+			if envelope.Delta != "" {
+				cb(llm.ChatMessage{Role: "assistant", Content: envelope.Delta})
 			}
 		case "response.completed":
-			var done struct {
-				Response codexCompleted `json:"response"`
-			}
-			if err := json.Unmarshal([]byte(payload), &done); err != nil {
+			var response codexCompleted
+			if err := json.Unmarshal(envelope.Response, &response); err != nil {
 				malformed++
 				return
 			}
-			completed = done.Response
+			completed = response
 		case "response.failed":
-			var failed struct {
-				Response codexCompleted    `json:"response"`
-				Error    *codexErrorDetail `json:"error"`
-			}
-			if err := json.Unmarshal([]byte(payload), &failed); err != nil {
+			var response codexCompleted
+			if err := json.Unmarshal(envelope.Response, &response); err != nil {
 				malformed++
 				return
 			}
-			completed = failed.Response
+			completed = response
 			if completed.Status == "" {
 				completed.Status = "failed"
 			}
-			if failed.Error != nil && completed.Error == nil {
-				completed.Error = failed.Error
+			if len(envelope.Error) > 0 && string(envelope.Error) != "null" {
+				var failedError codexErrorDetail
+				if err := json.Unmarshal(envelope.Error, &failedError); err != nil {
+					malformed++
+					return
+				}
+				if completed.Error == nil {
+					completed.Error = &failedError
+				}
 			}
 		}
 		_ = event

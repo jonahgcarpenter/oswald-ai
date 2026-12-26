@@ -81,6 +81,9 @@ replaces them.
 
 ## Bounds that bite
 
+Streaming clients accumulate text/thinking/tool arguments in builders (no growing `+=`), and the
+gateway/ChatGPT/Claude stream readers decode each wire payload once before dispatching event types;
+preserve the existing delta callbacks and error/malformed counting when editing those readers.
 Queries: ≤400 runes, ≤50 words, valid UTF-8, no control chars. Provider bodies ≤2 MiB; the first
 50 candidates normalize to at most 50 results, max 2 per hostname, 16 KiB model envelope, with
 localhost/private/link-local destinations dropped and tracking params stripped. Retry once for

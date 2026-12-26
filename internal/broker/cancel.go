@@ -176,6 +176,7 @@ func (b *Broker) complete(completed *work) {
 	completed.state = workCompleted
 	lane := b.lanes[completed.key]
 	if len(lane) > 0 {
+		lane[0] = nil
 		lane = lane[1:]
 	}
 	b.outstanding--

@@ -34,6 +34,7 @@ go build -tags sqlite_fts5 ./...
 go test -tags sqlite_fts5 ./...
 go test -race -tags sqlite_fts5 ./...
 go vet -tags sqlite_fts5 ./...
+go test -tags sqlite_fts5 ./... -run '^$' -bench . -benchmem
 git diff --check
 ```
 
@@ -46,6 +47,8 @@ go test -tags sqlite_fts5 ./internal/broker/ -run TestName
 `air` at the repo root rebuilds both binaries with the tag into `./tmp/` for the dev loop.
 `GOTOOLCHAIN=go1.25.7` overrides a different installed toolchain. CI runs
 `go test -tags sqlite_fts5 ./...`; run the remaining checks locally before opening a PR.
+Hot-path changes should add or update a package benchmark and include before/after `-benchmem`
+numbers in the PR description; compare against the base branch rather than guessing.
 
 ## Codebase rules
 
@@ -196,3 +199,4 @@ propagate it with `%w`; never log raw error text.
 - Use fake clients, transports, and local HTTP handlers; never live services or credentials.
 - Use explicit clocks and joined goroutines for time/background behavior.
 - Test behavior contracts: state transitions, bounds, error codes, and rollback/replay paths.
+- Keep hot-path benchmarks synthetic, deterministic, and in the package they measure.

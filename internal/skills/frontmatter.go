@@ -34,22 +34,39 @@ const maxRequiredEnvVars = 32
 // falls back to the directory name at scan time. An unclosed fence fails
 // closed: the file is skipped by returning ok=false.
 func parseFrontmatter(content string) (front parsedSkill, body string, ok bool) {
-	lines := strings.Split(content, "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+	firstEnd := strings.IndexByte(content, '\n')
+	first := content
+	if firstEnd >= 0 {
+		first = content[:firstEnd]
+	}
+	if strings.TrimSpace(first) != "---" {
 		return parsedSkill{}, strings.TrimSpace(content), true
 	}
-	end := -1
-	for i := 1; i < len(lines); i++ {
-		if strings.TrimSpace(lines[i]) == "---" {
-			end = i
-			break
-		}
-	}
-	if end < 0 {
+	if firstEnd < 0 {
 		return parsedSkill{}, "", false
 	}
-	front = parseFrontmatterKeys(lines[1:end])
-	return front, strings.TrimSpace(strings.Join(lines[end+1:], "\n")), true
+	frontStart := firstEnd + 1
+	for lineStart := frontStart; lineStart <= len(content); {
+		lineEnd := len(content)
+		hasNewline := false
+		if i := strings.IndexByte(content[lineStart:], '\n'); i >= 0 {
+			lineEnd = lineStart + i
+			hasNewline = true
+		}
+		if strings.TrimSpace(content[lineStart:lineEnd]) == "---" {
+			front = parseFrontmatterKeys(content[frontStart:lineStart])
+			next := lineEnd
+			if hasNewline {
+				next++
+			}
+			return front, strings.TrimSpace(content[next:]), true
+		}
+		if !hasNewline {
+			break
+		}
+		lineStart = lineEnd + 1
+	}
+	return parsedSkill{}, "", false
 }
 
 // parseFrontmatterKeys reads flat top-level "key: value" pairs for name,
@@ -58,32 +75,39 @@ func parseFrontmatter(content string) (front parsedSkill, body string, ok bool) 
 // ignored entirely. Values may be bare or single/double quoted; full-line "#"
 // comments and trailing comments outside quotes are dropped. required_env
 // accepts a comma-separated list with optional surrounding brackets.
-func parseFrontmatterKeys(lines []string) parsedSkill {
+func parseFrontmatterKeys(content string) parsedSkill {
 	var out parsedSkill
-	for _, line := range lines {
-		if line == "" || line[0] == ' ' || line[0] == '\t' {
-			continue
+	for start := 0; start <= len(content); {
+		lineEnd := len(content)
+		next := -1
+		if i := strings.IndexByte(content[start:], '\n'); i >= 0 {
+			lineEnd = start + i
+			next = lineEnd + 1
 		}
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
+		line := content[start:lineEnd]
+		if line != "" && line[0] != ' ' && line[0] != '\t' {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+				if key, value, found := strings.Cut(trimmed, ":"); found {
+					key = strings.ToLower(strings.TrimSpace(key))
+					value = unquote(strings.TrimSpace(cutComment(value)))
+					switch key {
+					case "name":
+						out.name = value
+					case "description":
+						out.description = value
+					case "version":
+						out.version = value
+					case "required_env":
+						out.requiredEnv = parseEnvList(value)
+					}
+				}
+			}
 		}
-		key, value, found := strings.Cut(trimmed, ":")
-		if !found {
-			continue
+		if next < 0 {
+			break
 		}
-		key = strings.ToLower(strings.TrimSpace(key))
-		value = unquote(strings.TrimSpace(cutComment(value)))
-		switch key {
-		case "name":
-			out.name = value
-		case "description":
-			out.description = value
-		case "version":
-			out.version = value
-		case "required_env":
-			out.requiredEnv = parseEnvList(value)
-		}
+		start = next
 	}
 	return out
 }

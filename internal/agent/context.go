@@ -105,6 +105,9 @@ func sessionMemoryUserContent(prompt string, images []requestctx.InputImage) str
 
 // truncate returns s shortened to at most max runes, appending "..." if cut.
 func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
 	r := []rune(s)
 	if len(r) <= max {
 		return s
@@ -375,17 +378,41 @@ func AssemblePromptContext(
 	}
 	required = append(required, current)
 
+	toolTokens := tokenbudget.EstimateToolTokens(tools)
+	requiredTokens := tokenbudget.EstimateRequestWithToolTokens(required, toolTokens)
 	result := PromptContext{
 		InputLimit:       inputLimit,
-		RequiredEstimate: tokenbudget.EstimateRequest(required, tools),
+		RequiredEstimate: requiredTokens,
 	}
 	summaryBlock := compaction.RenderMarkdownSummary(summaryMarkdown)
-	allMessages := messagesWithSummaryAndTurns(required, summaryBlock, recentTurns)
-	result.EstimatedBefore = tokenbudget.EstimateRequest(allMessages, tools)
+	summaryBlockTokens := 0
+	if summaryBlock != "" {
+		summaryBlockTokens = tokenbudget.EstimateMessageTokens(llm.ChatMessage{Role: "user", Content: summaryBlock})
+	}
+	fullTurnTokens := make([]int, len(recentTurns))
+	compactTurnTokens := make([]int, len(recentTurns))
+	for i := range compactTurnTokens {
+		compactTurnTokens[i] = -1
+	}
+	allTurnTokens := 0
+	for i, turn := range recentTurns {
+		fullTurnTokens[i] = tokenbudget.EstimateMessagesTokens(memory.SessionTurnMessages(turn))
+		allTurnTokens += fullTurnTokens[i]
+	}
+	result.EstimatedBefore = requiredTokens + summaryBlockTokens + allTurnTokens
 	result.RequiredOverBudget = result.RequiredEstimate > inputLimit
 
+	compactTurnTokensAt := func(index int) int {
+		if compactTurnTokens[index] < 0 {
+			compactTurnTokens[index] = tokenbudget.EstimateMessagesTokens(memory.SessionTurnMessages(withoutToolHistory(recentTurns[index])))
+		}
+		return compactTurnTokens[index]
+	}
+
 	selectedNewestFirst := make([]memory.SessionTurn, 0, len(recentTurns))
+	selectedTokens := 0
 	selectedSummary := ""
+	selectedSummaryTokens := 0
 	if !result.RequiredOverBudget {
 		if minimumTail < 0 {
 			minimumTail = 0
@@ -393,40 +420,46 @@ func AssemblePromptContext(
 		if minimumTail > len(recentTurns) {
 			minimumTail = len(recentTurns)
 		}
-		for _, turn := range recentTurns[:minimumTail] {
-			candidate := append(selectedNewestFirst, turn)
-			candidateMessages := messagesWithSummaryAndTurns(required, "", candidate)
-			if tokenbudget.EstimateRequest(candidateMessages, tools) > inputLimit {
-				compact := withoutToolHistory(turn)
-				candidate = append(selectedNewestFirst, compact)
-				candidateMessages = messagesWithSummaryAndTurns(required, "", candidate)
-				if tokenbudget.EstimateRequest(candidateMessages, tools) > inputLimit {
+		for i := 0; i < minimumTail; i++ {
+			turn := recentTurns[i]
+			if requiredTokens+selectedTokens+fullTurnTokens[i] > inputLimit {
+				compactTokens := compactTurnTokensAt(i)
+				if requiredTokens+selectedTokens+compactTokens > inputLimit {
 					break
 				}
+				selectedNewestFirst = append(selectedNewestFirst, withoutToolHistory(turn))
+				selectedTokens += compactTokens
+				continue
 			}
-			selectedNewestFirst = candidate
+			selectedNewestFirst = append(selectedNewestFirst, turn)
+			selectedTokens += fullTurnTokens[i]
 		}
-		if summaryBlock != "" && tokenbudget.EstimateRequest(messagesWithSummaryAndTurns(required, summaryBlock, selectedNewestFirst), tools) <= inputLimit {
+		if summaryBlock != "" && requiredTokens+selectedSummaryTokens+selectedTokens+summaryBlockTokens <= inputLimit {
 			selectedSummary = summaryBlock
+			selectedSummaryTokens = summaryBlockTokens
 		}
 	}
 	result.MinimumTailCount = len(selectedNewestFirst)
 	result.SummaryIncluded = selectedSummary != ""
-	result.SummaryChars = len([]rune(selectedSummary))
+	result.SummaryChars = utf8.RuneCountInString(selectedSummary)
 
 	// Once a session has been compacted, the summary replaces older history.
 	// Backfilling them while budget remains would undo the compaction, so only
 	// the verbatim tail is kept alongside the summary.
 	if !result.RequiredOverBudget && summaryBlock == "" {
-		for _, turn := range recentTurns[len(selectedNewestFirst):] {
-			candidate := append(selectedNewestFirst, turn)
-			if tokenbudget.EstimateRequest(messagesWithSummaryAndTurns(required, selectedSummary, candidate), tools) > inputLimit {
-				candidate = append(selectedNewestFirst, withoutToolHistory(turn))
-				if tokenbudget.EstimateRequest(messagesWithSummaryAndTurns(required, selectedSummary, candidate), tools) > inputLimit {
+		for i := len(selectedNewestFirst); i < len(recentTurns); i++ {
+			turn := recentTurns[i]
+			if requiredTokens+selectedSummaryTokens+selectedTokens+fullTurnTokens[i] > inputLimit {
+				compactTokens := compactTurnTokensAt(i)
+				if requiredTokens+selectedSummaryTokens+selectedTokens+compactTokens > inputLimit {
 					break
 				}
+				selectedNewestFirst = append(selectedNewestFirst, withoutToolHistory(turn))
+				selectedTokens += compactTokens
+				continue
 			}
-			selectedNewestFirst = candidate
+			selectedNewestFirst = append(selectedNewestFirst, turn)
+			selectedTokens += fullTurnTokens[i]
 		}
 	}
 
@@ -435,7 +468,7 @@ func AssemblePromptContext(
 	result.SelectedToolNames = selectedToolNames(result.SelectedTurns)
 	result.SelectedTurnCount = len(result.SelectedTurns)
 	result.OmittedTurnCount = len(recentTurns) - result.SelectedTurnCount
-	result.EstimatedAfter = tokenbudget.EstimateRequest(result.Messages, tools)
+	result.EstimatedAfter = requiredTokens + selectedSummaryTokens + selectedTokens
 	return result
 }
 
@@ -444,9 +477,8 @@ func prepareHistoricalTurns(turns []memory.SessionTurn, tools []llm.Tool) []memo
 	// read-time projections. Budget oversize still falls back per-turn via
 	// withoutToolHistory in AssemblePromptContext; persistence keeps full
 	// per-call content in message rows and compact metadata under its envelope.
-	prepared := append([]memory.SessionTurn(nil), turns...)
 	_ = tools
-	return prepared
+	return turns
 }
 
 func withoutToolHistory(turn memory.SessionTurn) memory.SessionTurn {
@@ -463,10 +495,6 @@ func turnIDs(turns []memory.SessionTurn) []int64 {
 		}
 	}
 	return ids
-}
-
-func messagesWithSummaryAndTurns(required []llm.ChatMessage, summary string, newestFirst []memory.SessionTurn) []llm.ChatMessage {
-	return messagesWithSummaryAndChronologicalTurns(required, summary, reverseTurns(newestFirst))
 }
 
 func messagesWithSummaryAndChronologicalTurns(required []llm.ChatMessage, summary string, chronological []memory.SessionTurn) []llm.ChatMessage {

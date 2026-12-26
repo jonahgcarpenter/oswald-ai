@@ -2,7 +2,6 @@ package discord
 
 import (
 	"strings"
-	"unicode/utf16"
 )
 
 type discordFenceState struct {
@@ -137,16 +136,26 @@ func discordSplitIndex(runes []rune, limit int) int {
 }
 
 func scanDiscordFenceState(text string, state discordFenceState) discordFenceState {
-	for _, line := range strings.Split(text, "\n") {
+	for start := 0; start <= len(text); {
+		lineEnd := len(text)
+		next := -1
+		if i := strings.IndexByte(text[start:], '\n'); i >= 0 {
+			lineEnd = start + i
+			next = lineEnd + 1
+		}
+		line := text[start:lineEnd]
 		trimmed := strings.TrimLeft(line, " \t")
-		if !strings.HasPrefix(trimmed, "```") {
-			continue
+		if strings.HasPrefix(trimmed, "```") {
+			if state.open {
+				state = discordFenceState{}
+			} else {
+				state = discordFenceState{open: true, opener: strings.TrimSpace(trimmed)}
+			}
 		}
-		if state.open {
-			state = discordFenceState{}
-			continue
+		if next < 0 {
+			break
 		}
-		state = discordFenceState{open: true, opener: strings.TrimSpace(trimmed)}
+		start = next
 	}
 	return state
 }
@@ -172,7 +181,15 @@ func discordTruncateRunes(value string, limit int) string {
 }
 
 func discordContentLength(value string) int {
-	return len(utf16.Encode([]rune(value)))
+	units := 0
+	for _, r := range value {
+		if r > 0xffff {
+			units += 2
+		} else {
+			units++
+		}
+	}
+	return units
 }
 
 func discordPrefixRuneCount(runes []rune, limit int) int {

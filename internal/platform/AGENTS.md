@@ -67,7 +67,9 @@ NORMAL, a 5s busy timeout, immediate transactions, and a 1,000-page checkpoint; 
 Maintenance runs immediately then hourly: at most 100 expired sessions, 100 ended sessions pruned
 with all messages/metadata, and 100 timed-out pending exchanges per transaction; configurable
 `session_retention.inactivity` (12h default sliding window) and `session_retention.prune` (14d
-default from `ended_at`), 15-minute pending timeout, passive WAL checkpoint.
+default from `ended_at`), 15-minute pending timeout, passive WAL checkpoint. Existing up-to-date
+databases reuse the first schema-object read instead of re-reading before verification; profile
+ownership checks stop at the first foreign row (`LIMIT 1`).
 
 ## Routing and identity (`profiles/`, `identity/`, `approvals/`)
 
@@ -111,6 +113,8 @@ migration). Deliver targets are also liveness-checked at create/update time agai
 transport (imessage group GUIDs and guild/channel membership via BlueBubbles/Discord lookups;
 DMs validate handle shape, never existence) — unverifiable targets are rejected, never scheduled. `ClaimDue` advances `next_run_at` before dispatch with exact-instant ledger dedupe
 (skipped duplicates stay silent), restore-once for orphaned runs, and one-shot grace retire;
+it reads/parses `executions.jsonl` once per due scan (completed slots keyed by job and instant),
+and job mutations resolve and save inside one locked load;
 unparsable schedules record `blocked_config` instead of running. Job turns run the explicit `model` when set (stale references fail the tick, no fallback to default or session routing) and the profile default otherwise. A per-profile 30s ticker with
 re-arm wake drives dispatch at a 30m ceiling — `[SILENT]` suppresses, and nothing mirrors into
 history.

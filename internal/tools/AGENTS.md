@@ -17,6 +17,10 @@ visibility; `output/` strips ANSI and redacts secrets (`bearer`, api keys, `sk-`
 `github_pat_`, `xox[baprs]-`). `toolsets.go` bundles code-owned sets — `core` (memory, skill_manage, search,
 web, vision, image, browser, vault, plus file tools), `terminal`, `code_execution`, `cronjob` —
 which gateways map to and the API intersects with caller `named`/`allowed_tools`.
+Registry sorted-name caching invalidates on every definition registration; `search_files` walk
+classification avoids per-entry `Workspace.Resolve` syscall walks but still full-resolves symlink
+entries; `web_search` bounds the envelope by binary-searching the largest fitting complete result
+prefix. Keep those invariants when touching the walkers, registry, or response encoders.
 
 ## Per-tool contracts
 

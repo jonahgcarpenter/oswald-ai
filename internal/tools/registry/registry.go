@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
@@ -50,6 +51,8 @@ type Registry struct {
 	handlers    map[string]Handler
 	policies    map[string]governance.ToolPolicy
 	disabled    map[string]bool
+	namesMu     sync.Mutex
+	sortedNames []string
 	// closers release profile-scoped resources (browser sessions) at
 	// shutdown; sweepers reap them on the hourly prune tick.
 	closers  []func()
@@ -91,6 +94,9 @@ func (r *Registry) RegisterDefinition(def llm.ToolDefinition) error {
 		return fmt.Errorf("tool definition %q already registered: %w", def.Name, errDupDefinition)
 	}
 	r.definitions[def.Name] = def
+	r.namesMu.Lock()
+	r.sortedNames = nil
+	r.namesMu.Unlock()
 	r.log.Debug("tool.registry.definition_registered", "registered tool definition", config.F("tool_name", def.Name))
 	return nil
 }
@@ -167,7 +173,7 @@ func (r *Registry) LLMTools() []llm.Tool {
 // ChatRequest.Tools, excluding disabled and request-hidden builtins.
 func (r *Registry) LLMToolsForVisibility(visibility ToolVisibility) []llm.Tool {
 	tools := make([]llm.Tool, 0, len(r.definitions))
-	for _, name := range r.Names() {
+	for _, name := range r.sortedDefinitionNames() {
 		if r.disabled[name] || visibility.HiddenBuiltins[name] {
 			continue
 		}
@@ -264,10 +270,20 @@ func (r *Registry) Count() int {
 
 // Names returns registered tool names in stable sorted order.
 func (r *Registry) Names() []string {
+	return append([]string(nil), r.sortedDefinitionNames()...)
+}
+
+func (r *Registry) sortedDefinitionNames() []string {
+	r.namesMu.Lock()
+	defer r.namesMu.Unlock()
+	if r.sortedNames != nil {
+		return r.sortedNames
+	}
 	names := make([]string, 0, len(r.definitions))
 	for name := range r.definitions {
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	r.sortedNames = names
 	return names
 }

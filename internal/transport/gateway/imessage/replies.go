@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -469,7 +470,8 @@ func (g *Gateway) rememberMessage(messageGUID string, ctx messageContext) {
 	}
 	g.messageMu.Lock()
 	defer g.messageMu.Unlock()
-	g.pruneMessageIndexLocked()
+	now := time.Now()
+	g.pruneMessageIndexIfDueLocked(now)
 	g.messageIndex[messageGUID] = ctx
 	g.evictMessageIndexLocked()
 }
@@ -479,11 +481,28 @@ func (g *Gateway) lookupMessage(messageGUID string) (messageContext, bool) {
 	if messageGUID == "" {
 		return messageContext{}, false
 	}
+	now := time.Now()
 	g.messageMu.Lock()
 	defer g.messageMu.Unlock()
-	g.pruneMessageIndexLocked()
+	g.pruneMessageIndexIfDueLocked(now)
 	ctx, ok := g.messageIndex[messageGUID]
+	if ok && ctx.CreatedAt.Before(now.Add(-messageIndexTTL)) {
+		ok = false
+	}
 	return ctx, ok
+}
+
+func (g *Gateway) pruneMessageIndexIfDueLocked(now time.Time) {
+	if !g.messagePruneAt.IsZero() && now.Sub(g.messagePruneAt) < time.Minute {
+		return
+	}
+	cutoff := now.Add(-messageIndexTTL)
+	for guid, ctx := range g.messageIndex {
+		if ctx.CreatedAt.Before(cutoff) {
+			delete(g.messageIndex, guid)
+		}
+	}
+	g.messagePruneAt = now
 }
 
 // isCachedBotMessage reports whether the outbound fast-path cache holds the
@@ -526,26 +545,34 @@ func messageContextSize(messageGUID string, ctx messageContext) int {
 // exceeds its byte budget. The just-stored entry carries the newest
 // timestamp, so it survives unless it alone exceeds the budget.
 func (g *Gateway) evictMessageIndexLocked() {
-	for len(g.messageIndex) > 0 {
-		total := 0
-		for guid, ctx := range g.messageIndex {
-			total += messageContextSize(guid, ctx)
-		}
+	if len(g.messageIndex) == 0 {
+		return
+	}
+	total := 0
+	entries := make([]struct {
+		guid string
+		at   time.Time
+		size int
+	}, 0, len(g.messageIndex))
+	for guid, ctx := range g.messageIndex {
+		size := messageContextSize(guid, ctx)
+		total += size
+		entries = append(entries, struct {
+			guid string
+			at   time.Time
+			size int
+		}{guid: guid, at: ctx.CreatedAt, size: size})
+	}
+	if total <= messageIndexMaxBytes {
+		return
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].at.Before(entries[j].at) })
+	for _, entry := range entries {
 		if total <= messageIndexMaxBytes {
 			return
 		}
-		oldest := ""
-		var oldestAt time.Time
-		first := true
-		for guid, ctx := range g.messageIndex {
-			if first || ctx.CreatedAt.Before(oldestAt) {
-				oldest, oldestAt, first = guid, ctx.CreatedAt, false
-			}
-		}
-		if oldest == "" {
-			return
-		}
-		delete(g.messageIndex, oldest)
+		delete(g.messageIndex, entry.guid)
+		total -= entry.size
 	}
 }
 

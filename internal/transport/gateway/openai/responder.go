@@ -31,7 +31,7 @@ type responseWriter struct {
 	// the terminal response only sends the unstreamed remainder instead of
 	// repeating the full answer. streamedTools counts oswald_tool_calls
 	// entries already flushed live for the same dedup purpose.
-	streamedContent string
+	streamedContent strings.Builder
 	streamedTools   int
 }
 
@@ -82,7 +82,7 @@ func (r *responseWriter) Stream(chunk agent.StreamChunk) {
 		}
 	case agent.ChunkContent:
 		if chunk.Text != "" {
-			r.streamedContent += chunk.Text
+			r.streamedContent.WriteString(chunk.Text)
 			r.streamErr = r.sendChoice(map[string]any{"content": chunk.Text}, nil)
 		}
 	case agent.ChunkToolCall:
@@ -252,11 +252,12 @@ func (r *responseWriter) sendOswaldTimeline(events []agent.OswaldToolEvent) erro
 // final answer no longer starts with them the full text is sent so nothing
 // is lost.
 func (r *responseWriter) unstreamedContent(final string) string {
-	if r.streamedContent == "" || final == "" {
+	streamed := r.streamedContent.String()
+	if streamed == "" || final == "" {
 		return final
 	}
-	if strings.HasPrefix(final, r.streamedContent) {
-		return final[len(r.streamedContent):]
+	if strings.HasPrefix(final, streamed) {
+		return final[len(streamed):]
 	}
 	return final
 }
@@ -337,7 +338,7 @@ func (r *responseWriter) SendAgentResponse(response *agent.Response) error {
 			if err := r.sendChoice(map[string]any{"content": remainder}, nil); err != nil {
 				return err
 			}
-		} else if r.streamedTools == 0 && len(response.OswaldTools) == 0 && r.streamedContent == "" && response.Response == "" {
+		} else if r.streamedTools == 0 && len(response.OswaldTools) == 0 && r.streamedContent.Len() == 0 && response.Response == "" {
 			if err := r.sendChoice(map[string]any{"content": ""}, nil); err != nil {
 				return err
 			}

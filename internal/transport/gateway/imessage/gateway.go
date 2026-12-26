@@ -106,10 +106,13 @@ type Gateway struct {
 	helperConnected     bool
 	messageMu           sync.RWMutex
 	messageIndex        map[string]messageContext
+	messagePruneAt      time.Time
 	contactMu           sync.RWMutex
 	contactNames        map[string]contactNameCacheEntry
+	contactPruneAt      time.Time
 	chatNameMu          sync.RWMutex
 	chatNames           map[string]chatNameCacheEntry
+	chatNamePruneAt     time.Time
 	coalesceMu          sync.Mutex
 	coalesceBatches     map[string]*coalesceBatch
 	coalesceQuiet       time.Duration

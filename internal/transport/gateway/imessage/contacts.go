@@ -76,24 +76,41 @@ func chooseContactDisplayName(contacts []contactRecord) string {
 }
 
 func (g *Gateway) cachedContactDisplayName(normalizedSenderID string) (string, bool) {
+	now := time.Now()
 	g.contactMu.Lock()
 	defer g.contactMu.Unlock()
-	g.pruneContactNamesLocked()
+	g.pruneContactNamesIfDueLocked(now)
 	entry, ok := g.contactNames[normalizedSenderID]
-	if !ok {
+	if !ok || !entry.ExpiresAt.After(now) {
 		return "", false
 	}
 	return entry.DisplayName, true
 }
 
 func (g *Gateway) cacheContactDisplayName(normalizedSenderID, displayName string) {
+	now := time.Now()
 	g.contactMu.Lock()
 	defer g.contactMu.Unlock()
-	g.pruneContactNamesLocked()
+	g.pruneContactNamesIfDueLocked(now)
+	if g.contactNames == nil {
+		g.contactNames = make(map[string]contactNameCacheEntry)
+	}
 	g.contactNames[normalizedSenderID] = contactNameCacheEntry{
 		DisplayName: displayName,
-		ExpiresAt:   time.Now().Add(contactCacheTTL),
+		ExpiresAt:   now.Add(contactCacheTTL),
 	}
+}
+
+func (g *Gateway) pruneContactNamesIfDueLocked(now time.Time) {
+	if !g.contactPruneAt.IsZero() && now.Sub(g.contactPruneAt) < time.Minute {
+		return
+	}
+	for senderID, entry := range g.contactNames {
+		if !entry.ExpiresAt.After(now) {
+			delete(g.contactNames, senderID)
+		}
+	}
+	g.contactPruneAt = now
 }
 
 func (g *Gateway) pruneContactNamesLocked() {

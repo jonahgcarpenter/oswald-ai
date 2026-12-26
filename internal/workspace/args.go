@@ -26,11 +26,10 @@ func CheckSyntax(path, oldContent, newContent string) error {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".json":
-		oldOK := json.Valid([]byte(oldContent))
 		if json.Valid([]byte(newContent)) {
 			return nil
 		}
-		if !oldOK {
+		if !json.Valid([]byte(oldContent)) {
 			return nil
 		}
 		var v interface{}
@@ -39,10 +38,10 @@ func CheckSyntax(path, oldContent, newContent string) error {
 		}
 		return errJSONSyntax
 	case ".yaml", ".yml":
-		var oldV interface{}
-		oldErr := yaml.Unmarshal([]byte(oldContent), &oldV)
 		var newV interface{}
 		if err := yaml.Unmarshal([]byte(newContent), &newV); err != nil {
+			var oldV interface{}
+			oldErr := yaml.Unmarshal([]byte(oldContent), &oldV)
 			if oldErr != nil || (strings.TrimSpace(oldContent) != "" && oldV == nil) {
 				return nil
 			}
@@ -59,17 +58,12 @@ func CheckSyntax(path, oldContent, newContent string) error {
 }
 
 func checkPythonSyntax(oldContent, newContent string) error {
-	newOK := pythonCompiles(newContent)
-	if newOK {
+	msg := pythonCompileError(newContent)
+	if msg == "" {
 		return nil
 	}
 	if !pythonCompiles(oldContent) && strings.TrimSpace(oldContent) != "" {
 		return nil
-	}
-	// Re-run once to capture the message for the new content.
-	msg := pythonCompileError(newContent)
-	if msg == "" {
-		return errPythonSyntax
 	}
 	return fmt.Errorf("python syntax error: %s: %w", TruncateRunes(msg, 500), errPythonSyntaxDetail)
 }
@@ -114,10 +108,10 @@ func pythonCompileError(src string) string {
 }
 
 func TruncateRunes(s string, max int) string {
-	r := []rune(s)
-	if len(r) <= max {
+	if len(s) <= max || utf8.RuneCountInString(s) <= max {
 		return s
 	}
+	r := []rune(s)
 	return string(r[:max]) + "..."
 }
 

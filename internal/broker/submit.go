@@ -187,11 +187,6 @@ func (b *Broker) buildAgentWork(req *Request) *work {
 			b.settleSteers(w, nil, cause)
 			return nil
 		}
-		if cause := context.Cause(w.ctx); cause != nil {
-			deliver(Result{Principal: req.Principal, Err: cause, ExecutionComplete: true})
-			b.settleSteers(w, nil, cause)
-			return nil
-		}
 		b.mu.Lock()
 		w.processStartedAt = time.Now()
 		b.mu.Unlock()

@@ -34,6 +34,11 @@ run `oswald skills install <absolute-path>/library/skills/<name>` explicitly.
 
 ## Catalog contract
 
+Metadata scans parse the frontmatter prefix directly without splitting or rejoining the full body;
+`RenderIndex` fast-paths an already category/load-name sorted catalog while preserving identical
+ordering, rows, and rune budget behavior. These are allocation optimizations only — the fresh-scan,
+no-cache contract above is unchanged.
+
 `resolveCatalog` performs no platform gating (the platform argument is accepted
 but ignored: every skill is visible on every gateway), then settles each declared name: unique names
 load by name, same-named copies load by exact path relative to the skills root
@@ -67,7 +72,8 @@ supporting files never bump `version:`.
 
 ## Tests
 
-Synthetic temp dirs only, never live profiles. Cover frontmatter fallbacks (dir-name
+Synthetic temp dirs only, never live profiles. `parse_bench_test.go` guards metadata parsing and
+sorted-index rendering. Cover frontmatter fallbacks (dir-name
 name, first-body-line description) and foreign-key tolerance, scan skips, precedence/relpath/platform/category
 resolution, index bounds and coaching presence, view matching/ambiguity/confinement,
 create/update validation, file-scoped create/update/remove (bounds, plugin-root

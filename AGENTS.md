@@ -72,12 +72,15 @@ go build -tags sqlite_fts5 ./...
 go test -tags sqlite_fts5 ./...
 go test -race -tags sqlite_fts5 ./...
 go vet -tags sqlite_fts5 ./...
+go test -tags sqlite_fts5 ./... -run '^$' -bench . -benchmem
 git diff --check
 ```
 
 Single package or test: `go test -tags sqlite_fts5 ./internal/broker/ -run TestName`. `air` at the
 repo root rebuilds both binaries with the tag into `./tmp/` for the dev loop. `GOTOOLCHAIN=go1.25.7`
-overrides a different installed toolchain.
+overrides a different installed toolchain. Hot-path changes carry before/after `-benchmem` results
+for the affected package benchmarks, kept alongside their code; benchmarks use the same synthetic
+fixtures as tests and never require live services or secrets.
 
 Tests use synthetic principals, temporary approved-schema databases/files, fake model
 clients/transports, local HTTP handlers, explicit clocks, and joined goroutines. They must not need

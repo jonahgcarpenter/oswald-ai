@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/database"
@@ -134,13 +135,14 @@ func NewProfileStore(ctx context.Context, root, profile string, log *config.Logg
 		return nil, err
 	}
 	var incompatible int
-	if err := db.SQL().QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE profile_name IS NULL OR profile_name<>?`, profile).Scan(&incompatible); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if incompatible != 0 {
+	err = db.SQL().QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE profile_name IS NULL OR profile_name<>? LIMIT 1`, profile).Scan(&incompatible)
+	if err == nil {
 		db.Close()
 		return nil, errStoreOwnership
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		db.Close()
+		return nil, err
 	}
 	return &ProfileStore{db: db, profile: profile, log: log, now: time.Now, cache: imagecache.NewProfileCache(root, profile)}, nil
 }

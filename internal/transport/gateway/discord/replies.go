@@ -11,7 +11,10 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 )
 
-const replyIndexTTL = time.Hour
+const (
+	replyIndexTTL        = time.Hour
+	replyIndexPruneEvery = time.Minute
+)
 
 func (dg *Gateway) rememberReply(messageID string, ctx replyContext) {
 	if messageID == "" {
@@ -22,7 +25,8 @@ func (dg *Gateway) rememberReply(messageID string, ctx replyContext) {
 	if dg.replyIndex == nil {
 		dg.replyIndex = make(map[string]replyContext)
 	}
-	dg.pruneReplyIndexLocked()
+	now := time.Now()
+	dg.pruneReplyIndexIfDueLocked(now)
 	dg.replyIndex[messageID] = ctx
 	dg.replyMu.Unlock()
 }
@@ -32,16 +36,32 @@ func (dg *Gateway) lookupReply(messageID string) (replyContext, bool) {
 		return replyContext{}, false
 	}
 
+	now := time.Now()
 	dg.replyMu.Lock()
-	dg.pruneReplyIndexLocked()
+	dg.pruneReplyIndexIfDueLocked(now)
 	ctx, ok := dg.replyIndex[messageID]
+	if ok && ctx.CreatedAt.Before(now.Add(-replyIndexTTL)) {
+		ok = false
+	}
 	dg.replyMu.Unlock()
 
 	return ctx, ok
 }
 
+func (dg *Gateway) pruneReplyIndexIfDueLocked(now time.Time) {
+	if !dg.replyPruneAt.IsZero() && now.Sub(dg.replyPruneAt) < replyIndexPruneEvery {
+		return
+	}
+	dg.pruneReplyIndexLockedAt(now)
+	dg.replyPruneAt = now
+}
+
 func (dg *Gateway) pruneReplyIndexLocked() int {
-	cutoff := time.Now().Add(-replyIndexTTL)
+	return dg.pruneReplyIndexLockedAt(time.Now())
+}
+
+func (dg *Gateway) pruneReplyIndexLockedAt(now time.Time) int {
+	cutoff := now.Add(-replyIndexTTL)
 	pruned := 0
 	for id, ctx := range dg.replyIndex {
 		if ctx.CreatedAt.Before(cutoff) {

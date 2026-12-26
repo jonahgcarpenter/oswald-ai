@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -50,7 +51,7 @@ func NewSummarizer(client llm.Chatter, model string) (*Summarizer, error) {
 }
 
 func summarizerCacheKey(userID, sessionID string, generation int) string {
-	return userID + "\x00" + sessionID + "\x00" + fmt.Sprint(generation)
+	return userID + "\x00" + sessionID + "\x00" + strconv.Itoa(generation)
 }
 
 // Get returns cached markdown for one session generation, or "".
@@ -97,15 +98,11 @@ func SplitKeepTail(turns []memory.SessionTurn, keepTokens int) (kept, candidates
 	}
 	total := 0
 	for i, turn := range turns {
-		if i > 0 {
-			size := tokenbudget.EstimateRequest(memory.SessionTurnMessages(turn), nil)
-			if total+size > keepTokens {
-				return turns[:i], turns[i:]
-			}
-			total += size
-		} else {
-			total += tokenbudget.EstimateRequest(memory.SessionTurnMessages(turn), nil)
+		size := tokenbudget.EstimateMessagesTokens(memory.SessionTurnMessages(turn))
+		if i > 0 && total+size > keepTokens {
+			return turns[:i], turns[i:]
 		}
+		total += size
 	}
 	return turns, nil
 }

@@ -119,9 +119,15 @@ func (s *ProfileStore) populateRecall(ctx context.Context, index *sql.DB, owner 
 	if roles == nil {
 		roles = map[string]bool{"user": true, "assistant": true}
 	}
-	query := `SELECT m.session_id,m.id,m.role,COALESCE(m.content,''),COALESCE(m.tool_name,''),COALESCE(m.tool_calls,''),COALESCE(m.tool_call_id,''),COALESCE(m.reasoning,''),COALESCE(m.finish_reason,''),m.timestamp,s.started_at,COALESCE(s.title,''),COALESCE(s.display_name,''),COALESCE(s.session_key,''),COALESCE(json_extract(s.origin_json,'$.chat_name'),''),COALESCE(v.value,'')
-FROM messages m JOIN sessions s ON s.id=m.session_id
-LEFT JOIN state_meta v ON m.role='assistant' AND v.key=('oswald:v1:turn:'||m.session_id||':'||m.id)
+	encodedSelect := `''`
+	stateJoin := ``
+	if roles["tool"] {
+		encodedSelect = `COALESCE(v.value,'')`
+		stateJoin = `
+LEFT JOIN state_meta v ON m.role='assistant' AND v.key=('oswald:v1:turn:'||m.session_id||':'||m.id)`
+	}
+	query := `SELECT m.session_id,m.id,m.role,COALESCE(m.content,''),COALESCE(m.tool_name,''),COALESCE(m.tool_calls,''),COALESCE(m.tool_call_id,''),COALESCE(m.reasoning,''),COALESCE(m.finish_reason,''),m.timestamp,s.started_at,COALESCE(s.title,''),COALESCE(s.display_name,''),COALESCE(s.session_key,''),COALESCE(json_extract(s.origin_json,'$.chat_name'),''),` + encodedSelect + `
+FROM messages m JOIN sessions s ON s.id=m.session_id` + stateJoin + `
 WHERE ` + searchEligible + ` AND s.source IN ('discord','imessage')`
 	args := []any{owner}
 	if filter.GroupSource != "" && filter.GroupID != "" {
@@ -264,7 +270,8 @@ func (s *ProfileStore) searchLineageRoots(ctx context.Context, owner string) (ma
 
 // escapeLikePrefix escapes LIKE metacharacters so a group scope prefix matches
 // literally before the trailing wildcard.
+var likePrefixReplacer = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func escapeLikePrefix(value string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return replacer.Replace(value)
+	return likePrefixReplacer.Replace(value)
 }

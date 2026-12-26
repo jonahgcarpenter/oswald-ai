@@ -13,6 +13,11 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 )
 
+var (
+	mentionTokenRE = regexp.MustCompile(`<@!?(\d+)>`)
+	customEmojiRE  = regexp.MustCompile(`<a?:([^:]+):\d+>`)
+)
+
 // resolveMentions replaces every <@ID> and <@!ID> token in text with @username.
 func resolveMentions(text string, mentions []struct {
 	ID       string `json:"id"`
@@ -23,9 +28,8 @@ func resolveMentions(text string, mentions []struct {
 		lookup[m.ID] = m.Username
 	}
 
-	re := regexp.MustCompile(`<@!?(\d+)>`)
-	return re.ReplaceAllStringFunc(text, func(match string) string {
-		sub := re.FindStringSubmatch(match)
+	return mentionTokenRE.ReplaceAllStringFunc(text, func(match string) string {
+		sub := mentionTokenRE.FindStringSubmatch(match)
 		if len(sub) < 2 {
 			return match
 		}
@@ -78,7 +82,6 @@ func (dg *Gateway) handleReceivedMessage(msg MessageCreate, requestID string, re
 	}
 
 	publicUserText := msg.Content
-	re := regexp.MustCompile(`<a?:([^:]+):\d+>`)
 	// Strip only the leading invocation mention; later mentions and plain
 	// "Oswald" references stay in the prompt.
 	text := trimmedContent
@@ -88,7 +91,7 @@ func (dg *Gateway) handleReceivedMessage(msg MessageCreate, requestID string, re
 		text = strings.TrimPrefix(text, mention2)
 	}
 	text = strings.TrimSpace(text)
-	text = re.ReplaceAllString(text, ":$1:")
+	text = customEmojiRE.ReplaceAllString(text, ":$1:")
 	text = resolveMentions(text, msg.Mentions)
 	preflight := routing.Preflight(routing.PreflightInput{
 		IsGroup:       msg.GuildID != "",
@@ -166,7 +169,7 @@ func (dg *Gateway) handleReceivedMessage(msg MessageCreate, requestID string, re
 
 	var reply *routing.ReplyContext
 	if msg.ReferencedMessage != nil {
-		reply = dg.resolveReplyContext(msg, re, images, requestID, principal.CanonicalUserID)
+		reply = dg.resolveReplyContext(msg, customEmojiRE, images, requestID, principal.CanonicalUserID)
 	}
 	dg.rememberReply(msg.ID, replyContext{
 		SessionKey:  sessionKey,

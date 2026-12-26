@@ -209,11 +209,11 @@ func CleanContextText(value string) string {
 }
 
 func truncateRunes(value string, limit int) string {
-	runes := []rune(value)
-	if len(runes) > limit {
-		return string(runes[:limit])
+	if len(value) <= limit || utf8.RuneCountInString(value) <= limit {
+		return value
 	}
-	return value
+	runes := []rune(value)
+	return string(runes[:limit])
 }
 
 func mergeNames(existing, incoming []string, limit int) []string {
