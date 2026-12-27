@@ -51,7 +51,9 @@ runs before attachment downloads and reply lookups.
 
 Reply, conversation-label, and contact caches prune expired entries at most once per minute;
 lookups still check per-entry expiry so an expired entry is always a miss even between prune ticks.
-Keep that pair together when changing cache behavior. Discord chunk/truncate helpers measure
+Keep that pair together when changing cache behavior. Discord outbound attachment bubbles cache
+filename metadata only; reply resolution rehydrates missing attachment URLs from the referenced
+payload or a message fetch before classifying the attachment unsupported. Discord chunk/truncate helpers measure
 UTF-16 units directly and scan fence lines without intermediate rune/string slices; chunk
 boundaries and fence balancing remain the contract.
 

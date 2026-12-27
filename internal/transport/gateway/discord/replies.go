@@ -72,6 +72,67 @@ func (dg *Gateway) pruneReplyIndexLockedAt(now time.Time) int {
 	return pruned
 }
 
+// responseAttachmentsMissingURL reports whether any cached attachment still
+// needs Discord-supplied fetch metadata before it can be downloaded.
+func responseAttachmentsMissingURL(attachments []Attachment) bool {
+	for _, attachment := range attachments {
+		if strings.TrimSpace(attachment.URL) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeReplyAttachments fills missing attachment metadata from a resolved
+// Discord message while keeping cached labels for the reply display.
+func mergeReplyAttachments(cached, resolved []Attachment) []Attachment {
+	if len(cached) == 0 || len(resolved) == 0 {
+		return cached
+	}
+	merged := append([]Attachment(nil), cached...)
+	used := make([]bool, len(resolved))
+	for i := range merged {
+		match := -1
+		for j, candidate := range resolved {
+			if used[j] {
+				continue
+			}
+			if merged[i].ID != "" && candidate.ID == merged[i].ID {
+				match = j
+				break
+			}
+			if merged[i].Filename != "" && candidate.Filename == merged[i].Filename {
+				match = j
+				break
+			}
+		}
+		if match < 0 {
+			continue
+		}
+		used[match] = true
+		found := resolved[match]
+		if merged[i].ID == "" {
+			merged[i].ID = found.ID
+		}
+		if merged[i].URL == "" {
+			merged[i].URL = found.URL
+		}
+		if merged[i].ProxyURL == "" {
+			merged[i].ProxyURL = found.ProxyURL
+		}
+		if merged[i].Filename == "" {
+			merged[i].Filename = found.Filename
+		}
+		if merged[i].ContentType == "" {
+			merged[i].ContentType = found.ContentType
+		}
+		if merged[i].Size == 0 {
+			merged[i].Size = found.Size
+		}
+	}
+	return merged
+}
+
 func (dg *Gateway) resolveReplyContext(msg MessageCreate, emojiRE *regexp.Regexp, currentImages []llm.InputImage, requestID, userID string) *routing.ReplyContext {
 	log := dg.log().With(config.F("request_id", requestID))
 	referenced := msg.ReferencedMessage
@@ -89,13 +150,22 @@ func (dg *Gateway) resolveReplyContext(msg MessageCreate, emojiRE *regexp.Regexp
 			reply.SenderName = "Oswald"
 		}
 		if len(cached.Attachments) > 0 {
+			attachments := cached.Attachments
+			if responseAttachmentsMissingURL(attachments) {
+				attachments = mergeReplyAttachments(attachments, referenced.Attachments)
+				if responseAttachmentsMissingURL(attachments) {
+					if fetched, ok := dg.fetchMessage(msg.ChannelID, referenced.ID, requestID); ok {
+						attachments = mergeReplyAttachments(attachments, fetched.Attachments)
+					}
+				}
+			}
 			remainingImageSlots := media.MaxImagesPerRequest - len(currentImages)
 			if remainingImageSlots > 0 {
-				reply.Images, reply.Unsupported = dg.loadImagesLimit(cached.Attachments, remainingImageSlots, log)
+				reply.Images, reply.Unsupported = dg.loadImagesLimit(attachments, remainingImageSlots, log)
 			} else {
-				reply.Unsupported = unsupportedImageLabels(cached.Attachments)
+				reply.Unsupported = unsupportedImageLabels(attachments)
 			}
-			if mediaRefs, mediaUnsupported := dg.loadMedia(cached.Attachments, userID, log); len(mediaRefs) > 0 || len(mediaUnsupported) > 0 {
+			if mediaRefs, mediaUnsupported := dg.loadMedia(attachments, userID, log); len(mediaRefs) > 0 || len(mediaUnsupported) > 0 {
 				reply.Documents = append(reply.Documents, mediaRefs...)
 				reply.Unsupported = append(reply.Unsupported, mediaUnsupported...)
 			}
