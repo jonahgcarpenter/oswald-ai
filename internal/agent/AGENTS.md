@@ -75,7 +75,9 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
   `ATTACHMENT:/absolute/path` token in its final response for any file
   (resolved against the managed image then media cache, then raw absolute paths under the file
   groups with media-first validation and generic file fallback); at most 4 logical images per request. The outbound attachment cap is 25 MiB per file,
-  80 MiB aggregate. Previews ride tool results;
+  80 MiB aggregate. Visible response text strips the token, while resolved turns persist the
+  assistant's raw text so later context keeps a successful attachment example; unresolved tokens
+  are stripped before persistence, and replay never triggers delivery. Previews ride tool results;
   follow-ups replay text only. Turn persistence skips unreadable image refs without dropping the
   transcript and logs only a warning count (`agent.images.persist_skipped`).
 - **Reasoning is persisted on assistant rows but never replayed** in model-visible conversation or

@@ -55,12 +55,24 @@ func trimTokenPunctuation(path string) string {
 	return strings.TrimRight(path, `.,;:!?)]}'"`)
 }
 
+// stripAttachmentTokens removes delivery directives from text without
+// resolving them. Visible-text comparisons such as reply quote dedupe use it
+// when stored assistant text retains a resolved directive.
+func stripAttachmentTokens(content string) string {
+	if !hasAttachmentToken(content) {
+		return content
+	}
+	return collapseStrippedWhitespace(attachmentTokenPattern.ReplaceAllString(content, ""))
+}
+
 // resolveResponseAttachments extracts ATTACHMENT:/absolute/path
 // tokens from final model text, resolves each against the sender's unexpired
 // managed image and media caches first, then against raw absolute paths
 // inside the profile working directory, and returns stripped text plus
-// deliverable attachments. Tokens are delivery directives, not message
-// content: they never survive into stored history.
+// deliverable attachments. Tokens are delivery directives, not visible message
+// content: they are stripped from response text, while callers may persist the
+// raw assistant text when at least one attachment resolves so later model turns
+// keep a successful delivery example. History replay never re-resolves tokens.
 //
 // Cache resolution is confined by imagecache.Resolve to regular, private,
 // unexpired cache files owned by senderID. The CWD fallback resolves raw

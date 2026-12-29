@@ -83,17 +83,54 @@ func TestAttachmentTokenAttachesOwnedImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantPersisted := "Here it is ATTACHMENT:" + path + " let me know"
+	foundPersisted := false
 	for _, message := range transcript {
-		if strings.Contains(message.Content, "ATTACHMENT:") {
-			t.Fatalf("token persisted into history: %q", message.Content)
+		if message.Role == "assistant" {
+			foundPersisted = true
+			if message.Content != wantPersisted {
+				t.Fatalf("resolved attachment transcript = %q, want %q", message.Content, wantPersisted)
+			}
 		}
+	}
+	if !foundPersisted {
+		t.Fatal("resolved attachment assistant message was not persisted")
+	}
+}
+
+func TestPersistedAttachmentTokenReplaysInContextWithoutRedelivery(t *testing.T) {
+	chat := &fakeChatter{}
+	a, _ := newTestAgent(t, chat, nil, nil)
+	path, _ := attachmentTestImage(t, a, "user-1")
+	raw := "Here it is ATTACHMENT:" + path
+	chat.responses = []*llm.ChatResponse{{Message: llm.ChatMessage{Role: "assistant", Content: raw}}}
+	if _, err := processAgent(a, "first", "discord", "discord:dm:123", "user-1", "User", "Send it", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	chat.responses = []*llm.ChatResponse{{Message: llm.ChatMessage{Role: "assistant", Content: "plain follow-up"}}}
+	response, err := processAgent(a, "second", "discord", "discord:dm:123", "user-1", "User", "Follow up", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Attachments) != 0 || strings.Contains(response.Response, "ATTACHMENT:") {
+		t.Fatalf("replayed history re-delivered attachment: %+v", response)
+	}
+	foundReplayed := false
+	for _, message := range chat.requests[len(chat.requests)-1].Messages {
+		if message.Role == "assistant" && message.Content == raw {
+			foundReplayed = true
+			break
+		}
+	}
+	if !foundReplayed {
+		t.Fatal("persisted attachment token was not replayed to the model")
 	}
 }
 
 func TestAttachmentTokenRejectsForeignAndProtectedPaths(t *testing.T) {
 	chat := &fakeChatter{}
 	reg := registry.New(config.NewLogger(config.LevelError))
-	a, _ := newTestAgent(t, chat, nil, reg)
+	a, fixture := newTestAgent(t, chat, nil, reg)
 	owned, _ := attachmentTestImage(t, a, "user-1")
 	chat.responses = []*llm.ChatResponse{{Message: llm.ChatMessage{Role: "assistant", Content: "Yours ATTACHMENT:" + owned + " mine"}}}
 	response, err := processAgent(a, "req-1", "discord", "discord:dm:123", "user-2", "User", "Send it", nil, nil)
@@ -111,6 +148,15 @@ func TestAttachmentTokenRejectsForeignAndProtectedPaths(t *testing.T) {
 	}
 	if len(response.Attachments) != 0 || strings.Contains(response.Response, "ATTACHMENT:") {
 		t.Fatalf("protected path attached: %+v", response)
+	}
+	transcript, _, _, err := fixture.stores["user-1"].SessionTranscript(context.Background(), "user-1", sessionKeyToID(t, fixture.stores["user-1"], "user-1", "discord:dm:123"), 20, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, message := range transcript {
+		if strings.Contains(message.Content, "ATTACHMENT:") {
+			t.Fatalf("unresolved token persisted into history: %q", message.Content)
+		}
 	}
 }
 
@@ -145,7 +191,7 @@ func TestAttachmentTokenAttachesCWDImage(t *testing.T) {
 func TestAttachmentTokenAttachesCWDFile(t *testing.T) {
 	chat := &fakeChatter{}
 	reg := registry.New(config.NewLogger(config.LevelError))
-	a, _ := newTestAgent(t, chat, nil, reg)
+	a, fixture := newTestAgent(t, chat, nil, reg)
 	ws := t.TempDir()
 	a.SetWorkspace(ws)
 	content := []byte("hello file world")
@@ -153,7 +199,8 @@ func TestAttachmentTokenAttachesCWDFile(t *testing.T) {
 	if err := os.WriteFile(filePath, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	chat.responses = []*llm.ChatResponse{{Message: llm.ChatMessage{Role: "assistant", Content: "Here it is ATTACHMENT:" + filePath + " enjoy"}}}
+	raw := "Here it is ATTACHMENT:" + filePath + " enjoy"
+	chat.responses = []*llm.ChatResponse{{Message: llm.ChatMessage{Role: "assistant", Content: raw}}}
 	response, err := processAgent(a, "req-1", "discord", "discord:dm:123", "user-1", "User", "Send it", nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -161,8 +208,24 @@ func TestAttachmentTokenAttachesCWDFile(t *testing.T) {
 	if len(response.Attachments) != 1 || string(response.Attachments[0].Data) != string(content) {
 		t.Fatalf("attachments=%d", len(response.Attachments))
 	}
-	if strings.Contains(response.Response, "ATTACHMENT:") {
-		t.Fatalf("token leaked into response: %q", response.Response)
+	if response.Response != "Here it is enjoy" {
+		t.Fatalf("visible response = %q", response.Response)
+	}
+	transcript, _, _, err := fixture.stores["user-1"].SessionTranscript(context.Background(), "user-1", sessionKeyToID(t, fixture.stores["user-1"], "user-1", "discord:dm:123"), 20, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundPersisted := false
+	for _, message := range transcript {
+		if message.Role == "assistant" {
+			foundPersisted = true
+			if message.Content != raw {
+				t.Fatalf("resolved file attachment transcript = %q, want %q", message.Content, raw)
+			}
+		}
+	}
+	if !foundPersisted {
+		t.Fatal("resolved file attachment assistant message was not persisted")
 	}
 }
 

@@ -48,7 +48,9 @@ after 24h and are never reconstructed from SQLite.
    profile's file groups, rejecting protected files and validating media/generic
    file types.
 3. Outbound limits: up to 10 files / 80 MiB total, 25 MiB per file. Tokens are
-   stripped from stored history. The OpenAI API strips tokens and rejects
+   stripped from the visible reply; resolved turns keep the assistant's raw
+   token line in stored history as a future delivery example, while replay
+   itself never re-delivers it. The OpenAI API strips tokens and rejects
    generated attachments (`unsupported_response`).
 
 ## Procedure
