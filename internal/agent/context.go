@@ -76,7 +76,7 @@ func replyQuoteMatchesAssistant(quote, assistant string) bool {
 	if quote == "" {
 		return false
 	}
-	return normalizeReplyText(quote) == normalizeReplyText(assistant)
+	return normalizeReplyText(quote) == normalizeReplyText(stripAttachmentTokens(assistant))
 }
 
 func normalizeReplyText(text string) string {

@@ -1725,15 +1725,26 @@ finalize:
 	}
 	// ATTACHMENT:/absolute/path tokens in final model text
 	// are delivery directives: resolve them against the sender's managed
-	// caches and workspace files, attach what resolves,
-	// and persist the stripped text so tokens never re-fire. Generated images
-	// have no automatic delivery; they attach only through ATTACHMENT tokens.
+	// caches and workspace files, attach what resolves, and strip them from the
+	// visible response. Resolved directives stay in the persisted assistant
+	// transcript so later turns see successful attachment examples; unresolved
+	// tokens are stripped from history too. History replay never re-resolves
+	// tokens, and generated images have no automatic delivery; they attach only
+	// through ATTACHMENT tokens in a new final response.
+	persistedContent := finalContent
 	if hasAttachmentToken(finalContent) {
+		rawFinalContent := finalContent
 		stripped, newAttachments := a.resolveResponseAttachments(ctx, reqLog, gateway, senderID, finalContent, outputAttachments)
 		finalContent = stripped
 		outputAttachments = append(outputAttachments, newAttachments...)
+		if len(newAttachments) > 0 {
+			persistedContent = rawFinalContent
+		} else {
+			persistedContent = finalContent
+		}
 		if strings.TrimSpace(finalContent) == "" && len(newAttachments) == 0 {
 			finalContent = emptyResponseFallback
+			persistedContent = finalContent
 			if streamCallback != nil {
 				streamCallback(StreamChunk{Type: ChunkContent, Text: finalContent})
 			}
@@ -1812,7 +1823,7 @@ finalize:
 	// persist so delivery gating and history stay consistent.
 	if (finalContent != "" || len(outputAttachments) > 0) && a.userMemory != nil && sessionGeneration > 0 && !request.Stateless {
 		persistenceStatus = "failed"
-		storedReplay := memory.SessionTurn{UserText: userMemoryContent, AssistantText: finalContent, ToolNames: uniqueToolNames(toolAnnotations), ToolHistory: toolHistory}
+		storedReplay := memory.SessionTurn{UserText: userMemoryContent, AssistantText: persistedContent, ToolNames: uniqueToolNames(toolAnnotations), ToolHistory: toolHistory}
 		completedPressure := tokenbudget.EstimateCompletedRequest(promptContext.EstimatedBefore, storedReplay.UserText, memory.SessionTurnMessages(storedReplay))
 		finishReason := llm.FinishStop
 		completionTokens := 0
@@ -1830,7 +1841,7 @@ finalize:
 			agentStopReason = strings.TrimSpace(toolGovernanceStopReason)
 		}
 		var err error
-		storedTurn, err = a.userMemory.AppendPendingSessionTurn(ctx, memory.SessionTurnWrite{SessionID: sessionKey, UserID: senderID, Generation: sessionGeneration, UserText: userMemoryContent, AssistantText: finalContent, GroupGateway: meta.GroupGateway, GroupChatID: meta.GroupChatID, PublicUserText: meta.PublicUserText, ToolNames: toolAnnotations, History: toolHistory, Images: imagesForStorage, TTL: sessionTurnTTL, AssistantFinishReason: finishReason, AssistantAgentStopReason: agentStopReason, AssistantReasoning: finalThinking, AssistantTokenCount: completionTokens, UserPlatformMessageID: request.PlatformMessageID, Model: sessionModel, BillingProvider: strings.TrimSpace(target.Provider), BillingBaseURL: strings.TrimSpace(target.BillingBaseURL), ModelConfig: string(modelConfig), ChatID: strings.TrimSpace(request.ChatID), ChatType: chatType, ChatDisplayName: strings.TrimSpace(request.ChatDisplayName), Platform: strings.TrimSpace(gateway), TransportProfile: strings.TrimSpace(request.TransportProfile), PlatformUserID: strings.TrimSpace(request.Principal.ExternalID), PlatformDisplayName: strings.TrimSpace(displayName), SystemPromptHash: systemPromptHash, SystemPromptText: systemPromptText, ActivityDescription: responseKind, Pressure: memory.SessionPromptPressure{Tokens: completedPressure, Limit: promptContext.InputLimit, Version: promptPressureVersion(target.Model, promptContext.InputLimit)}})
+		storedTurn, err = a.userMemory.AppendPendingSessionTurn(ctx, memory.SessionTurnWrite{SessionID: sessionKey, UserID: senderID, Generation: sessionGeneration, UserText: userMemoryContent, AssistantText: persistedContent, GroupGateway: meta.GroupGateway, GroupChatID: meta.GroupChatID, PublicUserText: meta.PublicUserText, ToolNames: toolAnnotations, History: toolHistory, Images: imagesForStorage, TTL: sessionTurnTTL, AssistantFinishReason: finishReason, AssistantAgentStopReason: agentStopReason, AssistantReasoning: finalThinking, AssistantTokenCount: completionTokens, UserPlatformMessageID: request.PlatformMessageID, Model: sessionModel, BillingProvider: strings.TrimSpace(target.Provider), BillingBaseURL: strings.TrimSpace(target.BillingBaseURL), ModelConfig: string(modelConfig), ChatID: strings.TrimSpace(request.ChatID), ChatType: chatType, ChatDisplayName: strings.TrimSpace(request.ChatDisplayName), Platform: strings.TrimSpace(gateway), TransportProfile: strings.TrimSpace(request.TransportProfile), PlatformUserID: strings.TrimSpace(request.Principal.ExternalID), PlatformDisplayName: strings.TrimSpace(displayName), SystemPromptHash: systemPromptHash, SystemPromptText: systemPromptText, ActivityDescription: responseKind, Pressure: memory.SessionPromptPressure{Tokens: completedPressure, Limit: promptContext.InputLimit, Version: promptPressureVersion(target.Model, promptContext.InputLimit)}})
 		if err != nil {
 			reqLog.Warn("agent.session_memory.write_failed", "failed to append session memory after turn", config.F("status", "degraded"), config.ErrorField(err))
 			if len(generatedImages) > 0 {

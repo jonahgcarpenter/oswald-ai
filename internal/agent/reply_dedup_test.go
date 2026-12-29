@@ -53,6 +53,33 @@ func TestProcessOmitsDuplicateReplyQuoteForDirectFollowUp(t *testing.T) {
 	}
 }
 
+func TestProcessOmitsDuplicateReplyQuoteWhenPersistedAssistantKeptAttachmentToken(t *testing.T) {
+	chat := &fakeChatter{}
+	a, store := newTestAgent(t, chat, nil, nil)
+	path, _ := attachmentTestImage(t, a, "user-1")
+	raw := "synthetic lineup caption ATTACHMENT:" + path
+	chat.responses = []*llm.ChatResponse{{Model: "test-model", Message: llm.ChatMessage{Role: "assistant", Content: raw}}}
+	if _, err := processAgent(a, "seed", "imessage", "session", "user-1", "User", "initial question", nil, nil); err != nil {
+		t.Fatalf("seed prior attachment turn: %v", err)
+	}
+	turns, err := store.RecentSessionTurns("user-1", "session", 1, 10)
+	if err != nil || len(turns) == 0 || turns[0].AssistantText != raw {
+		t.Fatalf("seed turn did not persist raw attachment token: turns=%+v err=%v", turns, err)
+	}
+
+	chat.responses = []*llm.ChatResponse{{Model: "test-model", Message: llm.ChatMessage{Role: "assistant", Content: "synthetic follow-up answer"}}}
+	processWithReplyQuote(t, a, "session", "[Replying to Oswald: \"synthetic lineup caption\"]\n\nnames dude", "synthetic lineup caption")
+
+	messages := chat.requests[len(chat.requests)-1].Messages
+	if len(messages) < 2 || messages[len(messages)-2].Role != "assistant" || messages[len(messages)-2].Content != raw || messages[len(messages)-1].Role != "user" || messages[len(messages)-1].Content != "names dude" {
+		t.Fatalf("follow-up prompt was not reduced to the bare follow-up: %+v", messages)
+	}
+	turns, err = store.RecentSessionTurns("user-1", "session", 1, 10)
+	if err != nil || len(turns) < 2 || turns[0].UserText != "names dude" {
+		t.Fatalf("stored follow-up kept the duplicate quote: turns=%+v err=%v", turns, err)
+	}
+}
+
 func TestProcessOmitsReplyQuoteAcrossLineEndingAndOuterWhitespace(t *testing.T) {
 	chat := &fakeChatter{responses: []*llm.ChatResponse{{Model: "test-model", Message: llm.ChatMessage{Role: "assistant", Content: "first line\nsecond line"}}}}
 	a, _ := newTestAgent(t, chat, nil, nil)
