@@ -59,12 +59,12 @@ func TestConnectStdioRoundTrip(t *testing.T) {
 	cfg := ServerConfig{Name: "local", Transport: TransportStdio, Command: helper.Path, Args: helper.Args[1:], Env: map[string]string{"OSWALD_TEST_STDIO_HELPER": "1"}, Enabled: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	session, closeFn, err := connectStdio(ctx, cfg, "")
+	session, elicit, closeFn, err := connectStdio(ctx, cfg, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeFn()
-	specs, err := loadToolSpecs(ctx, cfg, session, config.NewLogger(config.LevelError))
+	specs, err := loadToolSpecs(ctx, cfg, session, elicit, config.NewLogger(config.LevelError))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestConnectStdioRoundTrip(t *testing.T) {
 func TestConnectStdioRejectsMissingCommand(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, _, err := connectStdio(ctx, ServerConfig{Name: "local", Command: "oswald-definitely-missing-binary"}, "")
+	_, _, _, err := connectStdio(ctx, ServerConfig{Name: "local", Command: "oswald-definitely-missing-binary"}, "")
 	if err == nil {
 		t.Fatal("missing stdio command accepted")
 	}
@@ -100,7 +100,7 @@ func TestConnectStdioRejectsMissingCommand(t *testing.T) {
 	if !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("missing stdio error must wrap exec.ErrNotFound: %v", err)
 	}
-	if _, _, err := connectStdio(ctx, ServerConfig{Name: "local"}, ""); err == nil {
+	if _, _, _, err := connectStdio(ctx, ServerConfig{Name: "local"}, ""); err == nil {
 		t.Fatal("empty stdio command accepted")
 	}
 }
@@ -117,7 +117,7 @@ func TestConnectStdioPrefersProfileLocalBin(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_, _, err := connectStdio(ctx, ServerConfig{Name: "local", Command: "synth-exit-server"}, profile)
+	_, _, _, err := connectStdio(ctx, ServerConfig{Name: "local", Command: "synth-exit-server"}, profile)
 	if err == nil {
 		t.Fatal("expected connect failure from immediate-exit server")
 	}
@@ -133,12 +133,12 @@ func TestConnectSSERoundTrip(t *testing.T) {
 	cfg := ServerConfig{Name: "sse", Transport: TransportSSE, URL: server.URL, Enabled: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	session, closeFn, err := connectSSE(ctx, cfg)
+	session, elicit, closeFn, err := connectSSE(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeFn()
-	specs, err := loadToolSpecs(ctx, cfg, session, config.NewLogger(config.LevelError))
+	specs, err := loadToolSpecs(ctx, cfg, session, elicit, config.NewLogger(config.LevelError))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,12 +157,12 @@ func TestLoadToolSpecsHonorsIncludeExclude(t *testing.T) {
 	load := func(include, exclude []string) []string {
 		t.Helper()
 		cfg := ServerConfig{Name: "filtered", Transport: TransportSSE, URL: server.URL, Include: include, Exclude: exclude, Enabled: true}
-		session, closeFn, err := connectSSE(ctx, cfg)
+		session, elicit, closeFn, err := connectSSE(ctx, cfg)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer closeFn()
-		specs, err := loadToolSpecs(ctx, cfg, session, log)
+		specs, err := loadToolSpecs(ctx, cfg, session, elicit, log)
 		if err != nil {
 			t.Fatal(err)
 		}

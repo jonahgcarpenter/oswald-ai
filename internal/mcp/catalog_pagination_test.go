@@ -45,6 +45,11 @@ func TestLoadToolSpecsPaginatesSDKAndDiscardsCanceledPartialCatalog(t *testing.T
 					w.WriteHeader(http.StatusAccepted)
 					return
 				}
+				if request.Method == "server/discover" {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}`, request.ID)
+					return
+				}
 				result := `{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"test","version":"1"}}`
 				if request.Method == "tools/list" {
 					mu.Lock()
@@ -79,7 +84,7 @@ func TestLoadToolSpecsPaginatesSDKAndDiscardsCanceledPartialCatalog(t *testing.T
 			defer close(release)
 			cfg := ServerConfig{Name: "test", URL: server.URL}
 			manager := newManager(testStore(t), config.NewLogger(config.LevelError))
-			session, closeSession, err := manager.connectStreamableHTTP(ctx, cfg)
+			session, elicit, closeSession, err := manager.connectStreamableHTTP(ctx, cfg)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,7 +95,7 @@ func TestLoadToolSpecsPaginatesSDKAndDiscardsCanceledPartialCatalog(t *testing.T
 			}
 			done := make(chan catalogResult, 1)
 			go func() {
-				specs, err := loadToolSpecs(ctx, cfg, session, config.NewLogger(config.LevelError))
+				specs, err := loadToolSpecs(ctx, cfg, session, elicit, config.NewLogger(config.LevelError))
 				done <- catalogResult{specs, err}
 			}()
 			if cancelLater {

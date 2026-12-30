@@ -487,6 +487,7 @@ func Execute(req Request, deps Dependencies, responder Responder) (outcome Outco
 		StreamFunc:              req.StreamFunc,
 		EscalationNotify:        req.EscalationNotify,
 		ClarifyAsk:              req.ClarifyAsk,
+		MCPElicit:               req.MCPElicit,
 		ResponseChan:            make(chan broker.Result, 1),
 	}
 	submitErr := deps.Broker.Submit(brokerReq)

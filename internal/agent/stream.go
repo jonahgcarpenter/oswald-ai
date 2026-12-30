@@ -77,8 +77,9 @@ type ToolStreamPayload struct {
 type AskKind string
 
 const (
-	AskApproval AskKind = "approval"
-	AskClarify  AskKind = "clarify"
+	AskApproval    AskKind = "approval"
+	AskClarify     AskKind = "clarify"
+	AskElicitation AskKind = "elicitation"
 )
 
 // AskNotice carries structured metadata for gateways that render interactive

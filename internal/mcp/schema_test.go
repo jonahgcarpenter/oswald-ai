@@ -104,12 +104,12 @@ func TestSchemaToParamsNormalizesDescriptionsAndBoundsEnums(t *testing.T) {
 
 func TestToolSpecRejectsInvalidRemoteNamesBeforeConstruction(t *testing.T) {
 	for _, name := range []string{"bad name", "9tool", "nested.tool", "tool/escape", strings.Repeat("a", maxProviderIdentifierBytes)} {
-		_, err := toolSpec(ServerConfig{Name: "server_name"}, &gomcp.Tool{Name: name, InputSchema: map[string]interface{}{"type": "object"}}, nil, config.NewLogger(config.LevelError))
+		_, err := toolSpec(ServerConfig{Name: "server_name"}, &gomcp.Tool{Name: name, InputSchema: map[string]interface{}{"type": "object"}}, nil, nil, config.NewLogger(config.LevelError))
 		if err == nil {
 			t.Fatalf("invalid remote tool name %q accepted", name)
 		}
 	}
-	if _, err := toolSpec(ServerConfig{Name: "home"}, &gomcp.Tool{Name: "read_status", InputSchema: map[string]interface{}{"type": "object"}}, nil, config.NewLogger(config.LevelError)); err != nil {
+	if _, err := toolSpec(ServerConfig{Name: "home"}, &gomcp.Tool{Name: "read_status", InputSchema: map[string]interface{}{"type": "object"}}, nil, nil, config.NewLogger(config.LevelError)); err != nil {
 		t.Fatalf("valid remote tool name rejected: %v", err)
 	}
 }
@@ -119,7 +119,7 @@ func TestToolSpecNormalizesCatalogDescription(t *testing.T) {
 		Name:        "read_status",
 		Description: "  Read\nlive\x00 status  ",
 		InputSchema: map[string]interface{}{"type": "object"},
-	}, nil, config.NewLogger(config.LevelError))
+	}, nil, nil, config.NewLogger(config.LevelError))
 	if err != nil {
 		t.Fatal(err)
 	}

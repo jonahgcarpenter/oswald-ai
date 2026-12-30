@@ -251,9 +251,10 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 	}
 	phase = "connect"
 	var session *gomcp.ClientSession
+	var elicit *elicitationRuntime
 	var closeFn func() error
 	if strings.TrimSpace(cfg.Command) != "" {
-		session, closeFn, err = connectStdio(ctx, cfg, m.profileRoot)
+		session, elicit, closeFn, err = connectStdio(ctx, cfg, m.profileRoot)
 	} else {
 		if _, err := parseAndValidateURL(ctx, cfg.URL, m.resolver); err != nil {
 			m.rememberError(key, cfg, generation, err)
@@ -261,9 +262,9 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 		}
 		switch cfg.Transport {
 		case TransportStreamableHTTP, "":
-			session, closeFn, err = m.connectStreamableHTTP(ctx, cfg)
+			session, elicit, closeFn, err = m.connectStreamableHTTP(ctx, cfg)
 		case TransportSSE:
-			session, closeFn, err = connectSSE(ctx, cfg)
+			session, elicit, closeFn, err = connectSSE(ctx, cfg)
 		default:
 			err = fmt.Errorf("MCP transport %q is not implemented: %w", cfg.Transport, errTransportImpl)
 		}
@@ -273,7 +274,7 @@ func (m *Manager) ensureConnected(ctx context.Context, cfg ServerConfig) (_ *ser
 		return nil, err
 	}
 	phase = "catalog"
-	tools, err := loadToolSpecs(ctx, cfg, session, m.log)
+	tools, err := loadToolSpecs(ctx, cfg, session, elicit, m.log)
 	if err != nil {
 		m.closeSession(closeFn)
 		m.rememberError(key, cfg, generation, err)
@@ -319,7 +320,7 @@ func (m *Manager) rememberError(key string, cfg ServerConfig, generation uint64,
 	m.sessions[key] = &server{config: cfg, reason: config.SafeErrorText(err)}
 }
 
-func (m *Manager) connectStreamableHTTP(ctx context.Context, cfg ServerConfig) (*gomcp.ClientSession, func() error, error) {
+func (m *Manager) connectStreamableHTTP(ctx context.Context, cfg ServerConfig) (*gomcp.ClientSession, *elicitationRuntime, func() error, error) {
 	httpClient := &http.Client{
 		Timeout: 30 * time.Second,
 		Transport: &headerTransport{
@@ -327,12 +328,13 @@ func (m *Manager) connectStreamableHTTP(ctx context.Context, cfg ServerConfig) (
 			headers: cfg.Headers,
 		},
 	}
-	client := gomcp.NewClient(&gomcp.Implementation{Name: "oswald-ai", Version: "1.0.0"}, &gomcp.ClientOptions{Capabilities: &gomcp.ClientCapabilities{}})
+	elicit := newElicitationRuntime()
+	client := newMCPClient(elicit)
 	transport := &gomcp.StreamableClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient, DisableStandaloneSSE: true}
 	if cfg.OAuth != nil {
 		handler, err := newOAuthRuntime(m.profileRoot, cfg)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		transport.OAuthHandler = handler
 	}
@@ -340,12 +342,12 @@ func (m *Manager) connectStreamableHTTP(ctx context.Context, cfg ServerConfig) (
 	defer cancel()
 	session, err := client.Connect(connectCtx, transport, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("connect MCP session: %w", err)
+		return nil, nil, nil, fmt.Errorf("connect MCP session: %w", err)
 	}
-	return session, session.Close, nil
+	return session, elicit, session.Close, nil
 }
 
-func connectSSE(ctx context.Context, cfg ServerConfig) (*gomcp.ClientSession, func() error, error) {
+func connectSSE(ctx context.Context, cfg ServerConfig) (*gomcp.ClientSession, *elicitationRuntime, func() error, error) {
 	// The SSE hanging GET stream is bound to the Connect context: canceling
 	// it terminates the session. Scope the stream to the session lifetime and
 	// stop it only on close. Handshake phases are bounded by transport
@@ -365,25 +367,26 @@ func connectSSE(ctx context.Context, cfg ServerConfig) (*gomcp.ClientSession, fu
 			headers: cfg.Headers,
 		},
 	}
-	client := gomcp.NewClient(&gomcp.Implementation{Name: "oswald-ai", Version: "1.0.0"}, &gomcp.ClientOptions{Capabilities: &gomcp.ClientCapabilities{}})
+	elicit := newElicitationRuntime()
+	client := newMCPClient(elicit)
 	transport := &gomcp.SSEClientTransport{Endpoint: cfg.URL, HTTPClient: httpClient}
 	session, err := client.Connect(streamCtx, transport, nil)
 	if err != nil {
 		stopStream()
-		return nil, nil, fmt.Errorf("connect MCP session: %w", err)
+		return nil, nil, nil, fmt.Errorf("connect MCP session: %w", err)
 	}
 	closeFn := func() error {
 		defer stopStream()
 		defer base.CloseIdleConnections()
 		return session.Close()
 	}
-	return session, closeFn, nil
+	return session, elicit, closeFn, nil
 }
 
-func connectStdio(ctx context.Context, cfg ServerConfig, profileRoot string) (*gomcp.ClientSession, func() error, error) {
+func connectStdio(ctx context.Context, cfg ServerConfig, profileRoot string) (*gomcp.ClientSession, *elicitationRuntime, func() error, error) {
 	command := strings.TrimSpace(cfg.Command)
 	if command == "" {
-		return nil, nil, fmt.Errorf("MCP stdio server %q has no command: %w", cfg.Name, errStdioNoCmd)
+		return nil, nil, nil, fmt.Errorf("MCP stdio server %q has no command: %w", cfg.Name, errStdioNoCmd)
 	}
 	stdioArgs := cfg.Args
 	// A cached npx package spawns its binary directly instead of keeping an
@@ -398,7 +401,7 @@ func connectStdio(ctx context.Context, cfg ServerConfig, profileRoot string) (*g
 		command = bin
 	}
 	if _, err := exec.LookPath(command); err != nil {
-		return nil, nil, fmt.Errorf("MCP stdio server %q needs missing command %q in PATH: %w", cfg.Name, command, err)
+		return nil, nil, nil, fmt.Errorf("MCP stdio server %q needs missing command %q in PATH: %w", cfg.Name, command, err)
 	}
 	cmd := exec.Command(command, stdioArgs...)
 	if dir := strings.TrimSpace(cfg.Cwd); dir != "" {
@@ -411,15 +414,16 @@ func connectStdio(ctx context.Context, cfg ServerConfig, profileRoot string) (*g
 		}
 		cmd.Env = environment
 	}
-	client := gomcp.NewClient(&gomcp.Implementation{Name: "oswald-ai", Version: "1.0.0"}, &gomcp.ClientOptions{Capabilities: &gomcp.ClientCapabilities{}})
+	elicit := newElicitationRuntime()
+	client := newMCPClient(elicit)
 	transport := &gomcp.CommandTransport{Command: cmd, TerminateDuration: 5 * time.Second}
 	connectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	session, err := client.Connect(connectCtx, transport, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("connect MCP session: %w", err)
+		return nil, nil, nil, fmt.Errorf("connect MCP session: %w", err)
 	}
-	return session, session.Close, nil
+	return session, elicit, session.Close, nil
 }
 
 // toolAllowed reports whether a remote tool passes the operator's
@@ -442,7 +446,7 @@ func toolAllowed(include, exclude []string, remote string) bool {
 	return false
 }
 
-func loadToolSpecs(ctx context.Context, cfg ServerConfig, session *gomcp.ClientSession, log *config.Logger) ([]ToolSpec, error) {
+func loadToolSpecs(ctx context.Context, cfg ServerConfig, session *gomcp.ClientSession, elicit *elicitationRuntime, log *config.Logger) ([]ToolSpec, error) {
 	var specs []ToolSpec
 	skipped := 0
 	defer func() {
@@ -468,7 +472,7 @@ func loadToolSpecs(ctx context.Context, cfg ServerConfig, session *gomcp.ClientS
 			if !toolAllowed(cfg.Include, cfg.Exclude, strings.TrimSpace(tool.Name)) {
 				continue
 			}
-			spec, err := toolSpec(cfg, tool, session, log)
+			spec, err := toolSpec(cfg, tool, session, elicit, log)
 			if err != nil {
 				skipped++
 				continue
@@ -483,7 +487,10 @@ func loadToolSpecs(ctx context.Context, cfg ServerConfig, session *gomcp.ClientS
 	return specs, nil
 }
 
-func toolSpec(cfg ServerConfig, tool *gomcp.Tool, session *gomcp.ClientSession, log *config.Logger) (ToolSpec, error) {
+func toolSpec(cfg ServerConfig, tool *gomcp.Tool, session *gomcp.ClientSession, elicit *elicitationRuntime, log *config.Logger) (ToolSpec, error) {
+	if elicit == nil {
+		elicit = newElicitationRuntime()
+	}
 	remoteName := strings.TrimSpace(tool.Name)
 	if err := validateProviderIdentifier(remoteName); err != nil {
 		return ToolSpec{}, fmt.Errorf("invalid remote tool name: %w", err)
@@ -505,9 +512,16 @@ func toolSpec(cfg ServerConfig, tool *gomcp.Tool, session *gomcp.ClientSession, 
 		principal, _ := requestctx.PrincipalFromContext(ctx)
 		reqLog := log.Agent("agent.tool.mcp", meta.RequestID, principal.CanonicalUserID, principal.Gateway, meta.Model).With(requestctx.LogFields(ctx)...)
 		reqLog.Debug("agent.tool.mcp.start", "starting MCP tool execution", config.F("tool_name", localName), config.F("remote_tool_name", remoteName), config.F("server", cfg.Name), config.F("scope", cfg.Scope))
-		result, err := session.CallTool(ctx, &gomcp.CallToolParams{Name: remoteName, Arguments: arguments})
+		callCtx, call, endCall := elicit.begin(ctx, cfg.Name, remoteName)
+		defer endCall()
+		result, err := session.CallTool(callCtx, &gomcp.CallToolParams{Name: remoteName, Arguments: arguments})
 		if err != nil {
-			return governance.Result{}, safeMCPRequestError(err)
+			safe := call.failure()
+			if safe == nil {
+				safe = safeMCPRequestError(err)
+			}
+			logMCPRequestFailure(reqLog, err, safe)
+			return governance.Result{}, safe
 		}
 		flattened, err := flattenToolResult(result)
 		if err != nil {
@@ -515,17 +529,6 @@ func toolSpec(cfg ServerConfig, tool *gomcp.Tool, session *gomcp.ClientSession, 
 		}
 		return flattened, nil
 	}}, nil
-}
-
-func safeMCPRequestError(err error) error {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return errReqCanceled
-	case errors.Is(err, context.DeadlineExceeded):
-		return errReqTimeout
-	default:
-		return errReqFailed
-	}
 }
 
 func scopeKey(cfg ServerConfig) string {

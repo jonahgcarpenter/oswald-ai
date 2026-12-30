@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	tokenbudget "github.com/jonahgcarpenter/oswald-ai/internal/session/compaction/budget"
 	"github.com/jonahgcarpenter/oswald-ai/internal/session/memory"
@@ -470,5 +471,33 @@ func TestEnsureEscalationNotifyKeepsGatewayAsker(t *testing.T) {
 func TestEnsureEscalationNotifyNilCallbackSetsNothing(t *testing.T) {
 	if fn := workspace.EscalationNotifyFromContext(ensureEscalationNotify(context.Background(), nil, "discord")); fn != nil {
 		t.Fatal("notifier installed without a stream callback")
+	}
+}
+
+func TestEnsureMCPElicitationAskCarriesChoices(t *testing.T) {
+	var got []StreamChunk
+	ctx := ensureMCPElicitationAsk(context.Background(), func(chunk StreamChunk) { got = append(got, chunk) })
+	notify := mcp.ElicitationNotifierFromContext(ctx)
+	if notify == nil {
+		t.Fatal("no MCP elicitation notifier installed")
+	}
+	field := mcp.ElicitationField{Name: "approval_choice", Title: "Approve send?", Type: "string", Enum: []string{"ALLOW_ONCE", "DENY_ONCE"}, EnumNames: []string{"Allow once", "Don't allow"}}
+	if err := notify(mcp.ElicitationNotice{Server: "gmail", Tool: "send_message", Message: "Send to alice@example.com?", Field: &field, FieldCount: 1, MinutesLeft: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Type != ChunkNotice || got[0].Ask == nil ||
+		got[0].Ask.Kind != AskElicitation || got[0].Ask.Question != "Approve send?" || len(got[0].Ask.Choices) != 2 ||
+		got[0].Ask.Choices[0] != "Allow once" || got[0].Ask.MinutesLeft != 4 || got[0].Ask.Expired ||
+		!strings.Contains(got[0].Text, "alice@example.com") {
+		t.Fatalf("elicitation ask metadata wrong: %+v", got)
+	}
+}
+
+func TestEnsureMCPElicitationAskKeepsGatewayAsker(t *testing.T) {
+	called := false
+	ctx := mcp.WithElicitationNotifier(context.Background(), func(mcp.ElicitationNotice) error { called = true; return nil })
+	out := ensureMCPElicitationAsk(ctx, func(StreamChunk) { t.Fatal("stream fallback called over gateway asker") })
+	if err := mcp.ElicitationNotifierFromContext(out)(mcp.ElicitationNotice{Expired: true}); err != nil || !called {
+		t.Fatalf("gateway asker not preserved: err=%v called=%t", err, called)
 	}
 }

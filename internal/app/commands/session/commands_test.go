@@ -6,6 +6,7 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
@@ -166,5 +167,29 @@ func TestNewSessionCommandDeniesParkedClarify(t *testing.T) {
 	}
 	if _, ok := <-answer; ok {
 		t.Fatal("waiter not signaled as cancelled")
+	}
+}
+func TestNewSessionCommandDeniesParkedMCPApproval(t *testing.T) {
+	starter := &fakeStarter{}
+	service, err := commands.NewServiceWithCommands(commands.Command{Handler: New(starter)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toolclarify.Reset()
+	mcp.ResetElicitations()
+	defer mcp.ResetElicitations()
+	answer := make(chan mcp.ElicitationAnswer, 1)
+	if !mcp.RequestElicitation(mcp.ElicitationPending{Profile: "user", SessionKey: "session", Answer: answer}) {
+		t.Fatal("request rejected")
+	}
+	principal := identity.Principal{CanonicalUserID: "user", Gateway: "discord", ExternalID: "user", Assurance: identity.AssuranceDiscordGateway}
+	if _, err := service.Execute(context.Background(), commands.Request{Principal: principal, SessionKey: "session", Raw: "/new"}); err != nil {
+		t.Fatal(err)
+	}
+	if mcp.HasElicitation("user", "session") {
+		t.Fatal("parked MCP approval survived /new")
+	}
+	if _, ok := <-answer; ok {
+		t.Fatal("waiter not signaled as canceled")
 	}
 }

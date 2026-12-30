@@ -18,7 +18,11 @@ spellings stay the operator's choice), and names missing stdio binaries per serv
 Resolution is profile-first on purpose: installs the agent makes in its sandbox (npm/npx,
 curl'd binaries) feed lazily connected servers, so MCP launches follow the same Ubuntu
 home model the shell sees. `oauth*.go` implement discovery, browser and
-device flows, and the token store with cross-process refresh fencing.
+device flows, and the token store with cross-process refresh fencing. `elicitation.go`
+implements MCP form elicitation: capability advertisement, bound/parse of flat schemas,
+single-flight parked approval asks, and the per-session active-call router for classic
+server-initiated requests; `request_errors.go` classifies `CallTool` failures without
+exposing remote text.
 
 ## Bridge protocol (what the model actually sees)
 
@@ -45,7 +49,24 @@ identifier rule; anything else skips the whole tool. Flattened envelopes stay wi
 after receipt (a body cap would mislead — framing counts, and truncation preserves framing first);
 oversized describe results omit whole schemas with explicit per-tool errors rather than advertising
 partial ones. Remote text of ≥32 runes is wrapped in `<untrusted_tool_result>` with the fixed
-external-data warning; shorter results stay bare.
+external-data warning; shorter results stay bare. `CallTool` failures keep fixed classified tool
+text (`canceled`, `timeout`, `auth`, `approval`, `protocol`, `server`, `transport`) and log only the
+coded `error_code` plus numeric `rpc_code` — never the remote error text or arguments.
+
+## Form elicitation
+
+MCP clients advertise form elicitation and handle both the stateless `input_required`
+round-trip (the SDK injects per-request `_meta` capabilities and retries with
+`requestState`/`inputResponses`) and classic `elicitation/create` requests. A prompt is
+routed only to an interactive gateway (`discord`, `imessage`) with an installed ask
+reporter scoped by profile and conversation; other gateways fail closed with the explicit
+approval-unsupported error. Do not auto-accept. Ask parsing supports bounded flat forms
+(primitive scalar fields, bounded string enums, no nested/object/array fields or URL mode);
+user replies are schema-validated, and submitted values/messages are never logged. Pending
+asks expire, cancel on `/new`, `/stop`, shutdown, or context cancellation, and stale or
+duplicate replies are ignored. For classic server-initiated requests, activation is
+routable only when exactly one tool call is active on the session; concurrent ambiguity
+fails closed.
 
 ## Configuration
 
@@ -98,5 +119,5 @@ never echoed or logged.
 ## Tests
 
 Cover bridge shapes and limits against fake servers, projection acceptance vs whole-tool skips,
-include/exclude filtering, OAuth discovery/refresh/rotation races, and shutdown fencing of late
-cache publication.
+include/exclude filtering, OAuth discovery/refresh/rotation races, form elicitation accept/decline/
+cancel/timeout/non-interactive flows, and shutdown fencing of late cache publication.

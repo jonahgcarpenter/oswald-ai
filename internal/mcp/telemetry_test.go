@@ -53,13 +53,13 @@ func TestCatalogTelemetryAggregatesUnsupportedEntriesAndUsesCurrentCaller(t *tes
 	log.SetOutput(&output)
 	cfg := ServerConfig{Name: "test", URL: server.URL}
 	manager := newManager(testStore(t), log)
-	session, closeFn, err := manager.connectStreamableHTTP(context.Background(), cfg)
+	session, elicit, closeFn, err := manager.connectStreamableHTTP(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeFn()
 	ctx := requestctx.WithMetadata(context.Background(), requestctx.Metadata{RequestID: "req_catalog", OperationID: "op_catalog"})
-	specs, err := loadToolSpecs(ctx, cfg, session, log)
+	specs, err := loadToolSpecs(ctx, cfg, session, elicit, log)
 	if err != nil || len(specs) != 1 {
 		t.Fatalf("specs=%v err=%v", specs, err)
 	}

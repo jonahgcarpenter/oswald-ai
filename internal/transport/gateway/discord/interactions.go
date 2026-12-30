@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/approvals"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
@@ -135,6 +136,32 @@ func discordAskComponents(token string, ask *agent.AskNotice) []map[string]any {
 				{"type": componentTypeButton, "style": buttonStyleDanger, "label": "Deny", "custom_id": fmt.Sprintf("oswald:approval:%s:deny", token)},
 			},
 		}}
+	case agent.AskElicitation:
+		rows := make([]map[string]any, 0, 3)
+		for start := 0; start < len(ask.Choices); start += 5 {
+			end := start + 5
+			if end > len(ask.Choices) {
+				end = len(ask.Choices)
+			}
+			buttons := make([]map[string]any, 0, end-start)
+			for i := start; i < end; i++ {
+				label := fmt.Sprintf("%c. %s", 'A'+i, ask.Choices[i])
+				buttons = append(buttons, map[string]any{
+					"type":      componentTypeButton,
+					"style":     buttonStyleSecondary,
+					"label":     truncateDiscordText(label, 80),
+					"custom_id": fmt.Sprintf("oswald:elicitation:%s:%c", token, 'A'+i),
+				})
+			}
+			rows = append(rows, map[string]any{"type": componentTypeActionRow, "components": buttons})
+		}
+		rows = append(rows, map[string]any{
+			"type": componentTypeActionRow,
+			"components": []map[string]any{
+				{"type": componentTypeButton, "style": buttonStyleDanger, "label": "Cancel", "custom_id": fmt.Sprintf("oswald:elicitation:%s:cancel", token)},
+			},
+		})
+		return rows
 	case agent.AskClarify:
 		rows := make([]map[string]any, 0, 2)
 		if len(ask.Choices) > 0 {
@@ -289,6 +316,25 @@ func (dg *Gateway) applyAskInteraction(entry discordAskToken, action string, val
 			return "Approved.", true
 		}
 		return "Denied.", true
+	case agent.AskElicitation:
+		answer := action
+		outcome := ""
+		if action == "cancel" {
+			outcome = "Canceled."
+		} else {
+			if len(action) != 1 {
+				return "", false
+			}
+			label, ok := clarifyChoiceLabel(entry.choices, action)
+			if !ok {
+				return "", false
+			}
+			outcome = "Selected: " + label
+		}
+		if !mcp.FulfillElicitation(entry.profile, entry.sessionKey, answer) {
+			return "", false
+		}
+		return outcome, true
 	case agent.AskClarify:
 		answer := ""
 		outcome := ""

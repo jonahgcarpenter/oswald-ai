@@ -7,6 +7,7 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
@@ -178,6 +179,20 @@ func (g *Gateway) clarifyAskNotifier(r *runtimeResponder, requestID string) tool
 		}
 		if err := r.sendAndRemember(text); err != nil {
 			g.log().With(config.F("request_id", requestID)).Debug("gateway.clarify_ask.failed", "failed to send clarify ask", config.ErrorField(err))
+			return err
+		}
+		return nil
+	}
+}
+
+// elicitationAskNotifier reports a parked MCP approval ask as a standalone
+// reply while the tool call blocks. Delivery failures are returned so the
+// waiter can finalize as undelivered.
+func (g *Gateway) elicitationAskNotifier(r *runtimeResponder, requestID string) mcp.ElicitationNotifier {
+	return func(notice mcp.ElicitationNotice) error {
+		text := mcp.RenderElicitationNotice(notice)
+		if err := r.sendAndRemember(text); err != nil {
+			g.log().With(config.F("request_id", requestID)).Debug("gateway.elicitation_ask.failed", "failed to send MCP approval ask", config.ErrorField(err))
 			return err
 		}
 		return nil

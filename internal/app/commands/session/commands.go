@@ -6,6 +6,7 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/approvals"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
@@ -59,6 +60,7 @@ func (h *handler) Execute(ctx context.Context, req commands.Request) (commands.R
 	}
 	approvals.DenySession(req.Principal.CanonicalUserID, req.SessionKey)
 	toolclarify.DenySession(req.Principal.CanonicalUserID, req.SessionKey)
+	mcp.DenyElicitationSession(req.Principal.CanonicalUserID, req.SessionKey)
 	text := "Started a new session."
 	if h.router != nil {
 		// The pin is conversation-keyed and survives /new, so resolving after
