@@ -97,7 +97,7 @@ finalize: prepend length prefix, pick final content, resolve ATTACHMENT, AppendP
   lifecycle; it carries the last accepted steer's transport message ID for completion
   acknowledgements, while empty or overflow-deferred steers emit nothing.
 - **Notices stay portable.** `ChunkNotice` keeps rendered `Text` as the fallback for every
-  transport; optional `Ask` metadata (approval/clarify kind, question, choices, multi-select,
+  transport; optional `Ask` metadata (approval/clarify/elicitation kind, question, choices, multi-select,
   minutes left, expiry) rides alongside it only so interactive gateways can render controls.
 - **Skills never dangle.** The index and record-it guidance join trusted context only when
   `skill_manage` survives catalog gating for the request (restricted toolsets omit both);

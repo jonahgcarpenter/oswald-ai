@@ -185,7 +185,8 @@ message ID, choices, and expiry. Never encode profile, session, command, questio
 in a `custom_id`. Clicks verify requester, resolved profile, channel, session, and expiry before
 consuming the one-shot token; other group members, stale/expired clicks, and duplicate clicks get
 an ephemeral rejection without modifying the ask or consuming the owner's token. Valid clicks
-resolve through the same `approvals.Take`/`Notify` or `toolclarify.Fulfill` path as text replies and
+resolve through the same `approvals.Take`/`Notify`, `toolclarify.Fulfill`, or MCP elicitation
+`FulfillElicitation` path as text replies and
 update the ask message with the outcome and cleared components within Discord's callback window.
 Expiry notices remove the active token and clear the original ask components; tokens are pruned by
 expiry. Typed replies and `/approve`/`/deny` remain supported. Interaction logs never include

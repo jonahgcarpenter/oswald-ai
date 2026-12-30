@@ -6,6 +6,7 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
 	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
 )
@@ -62,5 +63,23 @@ func TestStopDeniesParkedClarify(t *testing.T) {
 	}
 	if _, ok := <-answer; ok {
 		t.Fatal("waiter not signaled as cancelled")
+	}
+}
+func TestStopDeniesParkedMCPApproval(t *testing.T) {
+	mcp.ResetElicitations()
+	defer mcp.ResetElicitations()
+	answer := make(chan mcp.ElicitationAnswer, 1)
+	if !mcp.RequestElicitation(mcp.ElicitationPending{Profile: "alice", SessionKey: "discord:dm:123", Answer: answer}) {
+		t.Fatal("request rejected")
+	}
+	principal := identity.Principal{CanonicalUserID: "alice", Gateway: "discord", ExternalID: "123", Assurance: identity.AssuranceDiscordGateway}
+	if _, err := New(&fakeCanceler{}).Execute(context.Background(), commands.Request{Principal: principal, SessionKey: "discord:dm:123"}); err != nil {
+		t.Fatal(err)
+	}
+	if mcp.HasElicitation("alice", "discord:dm:123") {
+		t.Fatal("parked MCP approval survived /stop")
+	}
+	if _, ok := <-answer; ok {
+		t.Fatal("waiter not signaled as canceled")
 	}
 }

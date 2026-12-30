@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
@@ -111,6 +112,9 @@ type Request struct {
 	// ClarifyAsk reports a parked clarify ask while the tool call blocks.
 	// It is installed in the request context when set.
 	ClarifyAsk toolclarify.Notifier
+	// MCPElicit reports a parked MCP approval ask while the tool call blocks.
+	// It is installed in the request context when set.
+	MCPElicit mcp.ElicitationNotifier
 	// ModelOverride pins the turn to an explicit provider/model pair (cron
 	// jobs). Nil runs the router chain. Present but unresolvable fails.
 	ModelOverride *agent.ModelOverride

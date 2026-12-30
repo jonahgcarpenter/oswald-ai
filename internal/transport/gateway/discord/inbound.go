@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/gateway/routing"
@@ -159,12 +160,18 @@ func (dg *Gateway) handleReceivedMessage(msg MessageCreate, requestID string, re
 	} else {
 		sessionKey = "discord:" + msg.ChannelID + ":" + msg.Author.ID
 	}
-	// A parked clarify ask owns this conversation until answered: free-text
-	// replies fulfill it instead of starting a new turn. Commands flow
-	// through so /stop and /new still cancel the wait.
-	if !isCommandAttempt && strings.TrimSpace(text) != "" && toolclarify.Fulfill(principal.CanonicalUserID, sessionKey, text) {
-		log.Debug("gateway.clarify.fulfilled", "delivered user reply to parked clarify ask", config.F("request_id", requestID), config.F("message_chars", len(text)))
-		return
+	// A parked clarify or MCP approval ask owns this conversation until
+	// answered: free-text replies fulfill it instead of starting a new turn.
+	// Commands flow through so /stop and /new still cancel the wait.
+	if !isCommandAttempt && strings.TrimSpace(text) != "" {
+		if mcp.FulfillElicitation(principal.CanonicalUserID, sessionKey, text) {
+			log.Debug("gateway.elicitation.fulfilled", "delivered user reply to parked MCP approval ask", config.F("request_id", requestID), config.F("message_chars", len(text)))
+			return
+		}
+		if toolclarify.Fulfill(principal.CanonicalUserID, sessionKey, text) {
+			log.Debug("gateway.clarify.fulfilled", "delivered user reply to parked clarify ask", config.F("request_id", requestID), config.F("message_chars", len(text)))
+			return
+		}
 	}
 
 	var reply *routing.ReplyContext

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
@@ -160,12 +161,18 @@ func (g *Gateway) processReceivedMessage(msg webhookMessage, requestID string, r
 	sessionKey := g.sessionKey(chat, normalizedSenderID)
 	rememberCronChat(sessionKey, chat.GUID)
 	log = log.With(config.F("profile", canonicalUserID))
-	// A parked clarify ask owns this conversation until answered: free-text
-	// replies fulfill it instead of starting a new turn. Commands flow
-	// through so /stop and /new still cancel the wait.
-	if !currentIsCommandAttempt && strings.TrimSpace(textWithoutMention) != "" && toolclarify.Fulfill(canonicalUserID, sessionKey, textWithoutMention) {
-		log.Debug("gateway.clarify.fulfilled", "delivered user reply to parked clarify ask", config.F("request_id", requestID), config.F("message_chars", len(textWithoutMention)))
-		return
+	// A parked clarify or MCP approval ask owns this conversation until
+	// answered: free-text replies fulfill it instead of starting a new turn.
+	// Commands flow through so /stop and /new still cancel the wait.
+	if !currentIsCommandAttempt && strings.TrimSpace(textWithoutMention) != "" {
+		if mcp.FulfillElicitation(canonicalUserID, sessionKey, textWithoutMention) {
+			log.Debug("gateway.elicitation.fulfilled", "delivered user reply to parked MCP approval ask", config.F("request_id", requestID), config.F("message_chars", len(textWithoutMention)))
+			return
+		}
+		if toolclarify.Fulfill(canonicalUserID, sessionKey, textWithoutMention) {
+			log.Debug("gateway.clarify.fulfilled", "delivered user reply to parked clarify ask", config.F("request_id", requestID), config.F("message_chars", len(textWithoutMention)))
+			return
+		}
 	}
 	var reply *routing.ReplyContext
 	if replyGUID != "" {
@@ -243,6 +250,7 @@ func (g *Gateway) processReceivedMessage(msg webhookMessage, requestID string, r
 	// status chunk instead.
 	askNotify := g.approvalAskNotifier(responder, requestID)
 	clarifyAsk := g.clarifyAskNotifier(responder, requestID)
+	elicitAsk := g.elicitationAskNotifier(responder, requestID)
 	gatewayruntime.Execute(gatewayruntime.Request{
 		ReceivedAt: receivedAt,
 		RequestID:  requestID,
@@ -264,6 +272,7 @@ func (g *Gateway) processReceivedMessage(msg webhookMessage, requestID string, r
 		Text:              textWithoutMention,
 		EscalationNotify:  askNotify,
 		ClarifyAsk:        clarifyAsk,
+		MCPElicit:         elicitAsk,
 		PublicUserText:    publicUserText,
 		PlatformMessageID: msg.GUID,
 		ChatDisplayName:   chatDisplayName,

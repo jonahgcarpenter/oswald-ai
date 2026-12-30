@@ -22,6 +22,18 @@ func safeMCPRequestError(err error) error {
 		return errReqCanceled
 	case errors.Is(err, context.DeadlineExceeded):
 		return errReqTimeout
+	case errors.Is(err, errReqApprovalUnsupported):
+		return errReqApprovalUnsupported
+	case errors.Is(err, errReqApprovalPending):
+		return errReqApprovalPending
+	case errors.Is(err, errReqApprovalTimeout):
+		return errReqApprovalTimeout
+	case errors.Is(err, errReqApprovalCanceled):
+		return errReqApprovalCanceled
+	case errors.Is(err, errReqProtocol):
+		return errReqProtocol
+	case errors.Is(err, errReqRejected):
+		return errReqRejected
 	case errors.Is(err, errLoginRequired), errors.Is(err, errRequestRejected):
 		return errReqAuth
 	}

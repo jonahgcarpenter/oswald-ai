@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
 	toolclarify "github.com/jonahgcarpenter/oswald-ai/internal/tools/clarify"
@@ -152,6 +153,9 @@ func (b *Broker) buildAgentWork(req *Request) *work {
 	}
 	if req.ClarifyAsk != nil {
 		requestCtx = toolclarify.WithNotifier(requestCtx, req.ClarifyAsk)
+	}
+	if req.MCPElicit != nil {
+		requestCtx = mcp.WithElicitationNotifier(requestCtx, req.MCPElicit)
 	}
 	requestCtx = requestctx.WithUsageCollector(requestCtx, req.Usage)
 	inbox := agent.NewSteerInbox()

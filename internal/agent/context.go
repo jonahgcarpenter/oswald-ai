@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	"github.com/jonahgcarpenter/oswald-ai/internal/session/compaction"
@@ -602,6 +603,27 @@ func ensureClarifyAsk(ctx context.Context, streamCallback func(StreamChunk)) con
 			MinutesLeft: notice.MinutesLeft,
 			Expired:     notice.Expired,
 		}})
+		return nil
+	})
+}
+
+// ensureMCPElicitationAsk keeps a gateway-provided approval asker when one is
+// already installed; otherwise it installs a pinned standalone notice carrying
+// choice metadata for streaming transports.
+func ensureMCPElicitationAsk(ctx context.Context, streamCallback func(StreamChunk)) context.Context {
+	if ctx == nil || mcp.ElicitationNotifierFromContext(ctx) != nil || streamCallback == nil {
+		return ctx
+	}
+	return mcp.WithElicitationNotifier(ctx, func(notice mcp.ElicitationNotice) error {
+		ask := &AskNotice{Kind: AskElicitation, MinutesLeft: notice.MinutesLeft, Expired: notice.Expired}
+		if notice.Field != nil {
+			ask.Question = notice.Field.Title
+			if ask.Question == "" {
+				ask.Question = notice.Field.Name
+			}
+			ask.Choices = mcp.ElicitationChoiceLabels(*notice.Field)
+		}
+		streamCallback(StreamChunk{Type: ChunkNotice, Text: mcp.RenderElicitationNotice(notice), Ask: ask})
 		return nil
 	})
 }

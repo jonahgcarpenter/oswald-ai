@@ -7,7 +7,7 @@ require (
 	github.com/jdeng/goheif v0.0.0-20260407171156-9bf5264f67af
 	github.com/joho/godotenv v1.5.1
 	github.com/mattn/go-sqlite3 v1.14.46
-	github.com/modelcontextprotocol/go-sdk v1.6.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	golang.org/x/image v0.39.0
 	golang.org/x/oauth2 v0.35.0
 	golang.org/x/sys v0.42.0
@@ -20,5 +20,7 @@ require (
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
+	golang.org/x/sync v0.20.0 // indirect
+	golang.org/x/time v0.15.0 // indirect
 	golang.org/x/tools v0.43.0 // indirect
 )

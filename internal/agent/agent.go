@@ -217,6 +217,8 @@ func (a *Agent) Process(ctx context.Context, request Request) (response *Respons
 	ctx = ensureEscalationNotify(ctx, streamCallback, gateway)
 	// Parked clarify asks surface the same way while the tool call blocks.
 	ctx = ensureClarifyAsk(ctx, streamCallback)
+	// MCP form elicitation approvals reuse the same parked-ask path.
+	ctx = ensureMCPElicitationAsk(ctx, streamCallback)
 	toolGovernor := governance.New(a.toolPolicy)
 
 	// Read the canonical user's operator-managed soul fresh on every request.

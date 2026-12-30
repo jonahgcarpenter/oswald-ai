@@ -7,6 +7,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/agent"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/commands"
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
+	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
@@ -107,6 +108,8 @@ type Request struct {
 	// ClarifyAsk reports a parked clarify ask while the tool call blocks,
 	// with the same transport split as EscalationNotify.
 	ClarifyAsk toolclarify.Notifier
+	// MCPElicit reports a parked MCP approval ask while the tool call blocks.
+	MCPElicit mcp.ElicitationNotifier
 	// OnAllowed runs after profile authentication, before fallback, command, or model work.
 	OnAllowed func()
 }
