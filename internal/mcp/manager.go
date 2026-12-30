@@ -507,7 +507,9 @@ func toolSpec(cfg ServerConfig, tool *gomcp.Tool, session *gomcp.ClientSession, 
 		reqLog.Debug("agent.tool.mcp.start", "starting MCP tool execution", config.F("tool_name", localName), config.F("remote_tool_name", remoteName), config.F("server", cfg.Name), config.F("scope", cfg.Scope))
 		result, err := session.CallTool(ctx, &gomcp.CallToolParams{Name: remoteName, Arguments: arguments})
 		if err != nil {
-			return governance.Result{}, safeMCPRequestError(err)
+			safe := safeMCPRequestError(err)
+			logMCPRequestFailure(reqLog, err, safe)
+			return governance.Result{}, safe
 		}
 		flattened, err := flattenToolResult(result)
 		if err != nil {
@@ -515,17 +517,6 @@ func toolSpec(cfg ServerConfig, tool *gomcp.Tool, session *gomcp.ClientSession, 
 		}
 		return flattened, nil
 	}}, nil
-}
-
-func safeMCPRequestError(err error) error {
-	switch {
-	case errors.Is(err, context.Canceled):
-		return errReqCanceled
-	case errors.Is(err, context.DeadlineExceeded):
-		return errReqTimeout
-	default:
-		return errReqFailed
-	}
 }
 
 func scopeKey(cfg ServerConfig) string {

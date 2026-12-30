@@ -45,7 +45,9 @@ identifier rule; anything else skips the whole tool. Flattened envelopes stay wi
 after receipt (a body cap would mislead — framing counts, and truncation preserves framing first);
 oversized describe results omit whole schemas with explicit per-tool errors rather than advertising
 partial ones. Remote text of ≥32 runes is wrapped in `<untrusted_tool_result>` with the fixed
-external-data warning; shorter results stay bare.
+external-data warning; shorter results stay bare. `CallTool` failures keep fixed classified tool
+text (`canceled`, `timeout`, `auth`, `approval`, `protocol`, `server`, `transport`) and log only the
+coded `error_code` plus numeric `rpc_code` — never the remote error text or arguments.
 
 ## Configuration
 

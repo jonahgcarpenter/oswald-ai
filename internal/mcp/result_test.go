@@ -1,12 +1,16 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -14,15 +18,56 @@ func TestSafeMCPRequestErrorCategoriesDoNotLeakRemoteText(t *testing.T) {
 	for _, test := range []struct {
 		err      error
 		category string
+		code     string
 	}{
-		{context.Canceled, "category: canceled"},
-		{context.DeadlineExceeded, "category: timeout"},
-		{fmt.Errorf("remote secret detail"), "category: transport"},
+		{context.Canceled, "category: canceled", "mcp_req_canceled"},
+		{context.DeadlineExceeded, "category: timeout", "mcp_req_timeout"},
+		{fmt.Errorf("remote secret detail"), "category: transport", "mcp_req_failed"},
+		{fmt.Errorf("wrap login: %w", errLoginRequired), "category: auth", "mcp_req_auth"},
+		{fmt.Errorf("wrap rejected: %w", errRequestRejected), "category: auth", "mcp_req_auth"},
+		{&jsonrpc.Error{Code: codeMissingRequiredClientCapability, Message: "remote secret detail"}, "category: approval", "mcp_req_approval_unsupported"},
+		{&jsonrpc.Error{Code: gomcp.CodeURLElicitationRequired, Message: "remote secret detail"}, "category: approval", "mcp_req_approval_unsupported"},
+		{&jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "remote secret detail"}, "category: protocol", "mcp_req_protocol"},
+		{&jsonrpc.Error{Code: jsonrpc.CodeInternalError, Message: "remote secret detail"}, "category: server", "mcp_req_rejected"},
+		{&jsonrpc.Error{Code: -32000, Message: "remote secret detail"}, "category: server", "mcp_req_rejected"},
 	} {
-		got := safeMCPRequestError(test.err).Error()
+		safe := safeMCPRequestError(test.err)
+		got := safe.Error()
 		if !strings.Contains(got, test.category) || strings.Contains(got, "remote secret") {
 			t.Fatalf("unsafe categorized error: %q", got)
 		}
+		if coded, ok := config.AsCodedError(safe); !ok || coded.Code != test.code {
+			t.Fatalf("error code = %v, want %s", safe, test.code)
+		}
+	}
+}
+
+func TestMCPRequestFailureLogUsesSafeClassification(t *testing.T) {
+	var output bytes.Buffer
+	log := config.NewLogger(config.LevelDebug)
+	log.SetOutput(&output)
+	remote := &jsonrpc.Error{Code: codeMissingRequiredClientCapability, Message: "private_remote_prose token=secret", Data: json.RawMessage(`{"detail":"private_payload"}`)}
+	safe := safeMCPRequestError(remote)
+	logMCPRequestFailure(log, remote, safe)
+	line := strings.TrimSpace(output.String())
+	if line == "" {
+		t.Fatal("missing failure log")
+	}
+	for _, private := range []string{"private_remote_prose", "private_payload", "token=secret"} {
+		if strings.Contains(line, private) {
+			t.Fatalf("private value logged: %s", line)
+		}
+	}
+	var record map[string]any
+	if err := json.Unmarshal([]byte(line), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record["event"] != "agent.tool.mcp.failed" {
+		t.Fatalf("event = %v", record["event"])
+	}
+	details := logDetails(t, record)
+	if details["error_code"] != "mcp_req_approval_unsupported" || details["rpc_code"] != float64(codeMissingRequiredClientCapability) {
+		t.Fatalf("details = %#v", details)
 	}
 }
 
