@@ -60,7 +60,10 @@ jobs:
         id: meta_server
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
-          images: ghcr.io/${{ github.repository }}/oswald-ai
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=tag
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build and push docker image
         uses: docker/build-push-action@ca052bb54ab0790a636c9b5f226502c73d547a25 # v5
@@ -98,8 +101,6 @@ jobs:
             core.setFailed(`Unauthorized publisher ${context.actor}; release reverted to draft.`);
 
   release-notes:
-    # Temporarily disabled during the version-history backfill.
-    if: ${{ false }}
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
