@@ -541,6 +541,9 @@ type bridgeCallEntryResult struct {
 	Name    string `json:"name"`
 	Content string `json:"content,omitempty"`
 	Error   string `json:"error,omitempty"`
+
+	outcome governance.Outcome
+	reason  string
 }
 
 type bridgeCallData struct {
@@ -577,7 +580,14 @@ func (p *Provider) call(ctx context.Context, principal identity.Principal, args 
 				result.Error = config.SafeErrorText(err)
 			} else {
 				result.Content = governance.RemoteResultText(entry.Name, execution.Content, maxBridgeResultChars)
-				succeeded++
+				result.outcome = execution.Outcome
+				if result.outcome == "" {
+					result.outcome = governance.OutcomeProductive
+				}
+				result.reason = execution.ReasonCode
+				if result.outcome == governance.OutcomeProductive {
+					succeeded++
+				}
 			}
 		}
 		data.Results = append(data.Results, result)
@@ -587,6 +597,9 @@ func (p *Provider) call(ctx context.Context, principal identity.Principal, args 
 	if succeeded == 0 {
 		outcome = governance.OutcomeUnproductive
 		reason = "all_calls_failed"
+		if len(data.Results) == 1 && data.Results[0].Error == "" && data.Results[0].outcome == governance.OutcomeUnproductive && data.Results[0].reason != "" {
+			reason = data.Results[0].reason
+		}
 	}
 	if p.manager.log != nil {
 		meta := requestctx.MetadataFromContext(ctx)
@@ -648,7 +661,11 @@ func parseBridgeCalls(args map[string]interface{}) ([]bridgeCallEntry, error) {
 		}
 		name, _ := call["name"].(string)
 		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("tool_call entry %d requires a tool name: %w", i+1, errCallName)
+			message := fmt.Sprintf("tool_call entry %d is missing \"name\"; expected {\"calls\":[{\"name\":\"mcp__server__tool\",\"arguments\":{...}}]}", i+1)
+			if _, ok := args["name"]; ok {
+				message += "; found top-level \"name\"; move it inside each call entry"
+			}
+			return nil, fmt.Errorf("%s: %w", message, errCallName)
 		}
 		arguments, _ := call["arguments"].(map[string]interface{})
 		if arguments == nil {

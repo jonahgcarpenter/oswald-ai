@@ -11,6 +11,8 @@ import (
 
 const maxToolResultChars = 16000
 
+const remoteToolErrorReason = "remote_tool_error"
+
 func flattenToolResult(result *gomcp.CallToolResult) (governance.Result, error) {
 	if result == nil {
 		return governance.Result{}, errResultInvalid
@@ -52,7 +54,14 @@ func flattenToolResult(result *gomcp.CallToolResult) (governance.Result, error) 
 
 	text := strings.TrimSpace(strings.Join(parts, "\n\n"))
 	if result.IsError {
-		return governance.Result{}, errResultFailed
+		if text == "" {
+			return governance.Result{}, errResultFailed
+		}
+		return governance.Result{
+			Content:    governance.BoundResultText(text, maxToolResultChars),
+			Outcome:    governance.OutcomeUnproductive,
+			ReasonCode: remoteToolErrorReason,
+		}, nil
 	}
 	outcome := governance.OutcomeProductive
 	reason := ""

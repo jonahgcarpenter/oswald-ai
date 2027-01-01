@@ -66,7 +66,7 @@ var (
 	errToolCallsShape         = config.NewCodedError("mcp_tool_calls_shape", "tool_call requires calls as an array of {name, arguments}")
 	errArgRequired            = config.NewCodedError("mcp_arg_required", "missing required argument")
 	errCallsRequired          = config.NewCodedError("mcp_calls_required", "tool_call requires at least one call")
-	errCallName               = config.NewCodedError("mcp_call_name", "tool_call entry requires a tool name")
+	errCallName               = config.NewCodedError("mcp_call_name", "invalid tool_call entry name")
 	errCallShape              = config.NewCodedError("mcp_call_shape", "tool_call entry must be an object with name and arguments")
 	errCallArgs               = config.NewCodedError("mcp_call_args", "tool_call entry arguments must be an object")
 	errCallsLimit             = config.NewCodedError("mcp_calls_limit", "tool_call accepts at most N calls per invocation")
