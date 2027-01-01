@@ -148,7 +148,8 @@ func WriteInstallMetadata(dest string, meta InstallMetadata) error {
 	if len(data) > maxInstallMetadata {
 		return errMetaLimit
 	}
-	if err := os.WriteFile(filepath.Join(dest, metadataFileName), append(data, '\n'), 0600); err != nil {
+	metaPath := filepath.Join(dest, metadataFileName)
+	if err := os.WriteFile(metaPath, append(data, '\n'), skillFileMode(metaPath)); err != nil {
 		return fmt.Errorf("write skill metadata: %w", err)
 	}
 	return nil
@@ -533,6 +534,9 @@ func updateSkillInstall(ctx context.Context, profileRoot, dest, group, name stri
 		return InstallResult{}, fmt.Errorf("stage skill update: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(fresh) }()
+	if err := os.Chmod(fresh, skillDirMode(fresh)); err != nil {
+		return InstallResult{}, fmt.Errorf("stage skill update: %w", err)
+	}
 	if err := copySkillTree(bundleDir, fresh); err != nil {
 		return InstallResult{}, err
 	}

@@ -384,7 +384,10 @@ func (s *Store) withDir(ctx context.Context, userID string, create bool, fn func
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return errStoreUnsafe
 		}
-		if (path == dir || path == filepath.Dir(dir)) && memoryModeUnsafe(path, info.Mode()) {
+		if path == dir && memoryModeUnsafe(path, info.Mode()) {
+			return errStorePrivate
+		}
+		if path == filepath.Dir(dir) && memoryParentUnsafe(path, info.Mode()) {
 			return errStorePrivate
 		}
 	}
@@ -450,6 +453,13 @@ func acquireLock(ctx context.Context, dir, name string) (*os.File, error) {
 func memoryModeUnsafe(path string, mode os.FileMode) bool {
 	if layout.ActiveForPath(path) {
 		return mode.Perm()&0022 != 0
+	}
+	return mode.Perm()&0077 != 0
+}
+
+func memoryParentUnsafe(path string, mode os.FileMode) bool {
+	if layout.ActiveForPath(path) {
+		return mode.Perm()&0002 != 0
 	}
 	return mode.Perm()&0077 != 0
 }

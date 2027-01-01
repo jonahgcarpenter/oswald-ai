@@ -178,8 +178,9 @@ re-check, process lifecycle/retention, and cron validation.
 Under layout marker `.oswald/control/layout-version` >= 1, the global root is `0711` and
 `profiles/` is `0755`; every profile lives at `profiles/<name>` with its own UID/GID plus
 dedicated browser and MCP role UIDs in `.oswald/control/profile-uids.json`. The ownership
-planner maps the existing three file groups to root/profile modes (Protected `0700/0600`,
-System `0755/0644`, Agent profile-owned `0755/0644`, `state.db*` `0640 root:profileGID`,
+planner maps the existing three file groups to root/profile modes (Protected `0700/0600`
+including `.env*`, `config.yaml*`, `providers/` OAuth tokens, `mcp/`, `browser/`, and `vault/`;
+System `0755/0644`; Agent profile-owned `0755/0644`; `state.db*` `0640 root:profileGID`;
 profile and `plugins/` roots sticky+setgid). Model-controlled processes drop to the profile
 UID via `SetProcessCredential`; terminal, execute_code, background processes, cron scripts,
 MCP stdio, and Chromium each use their profile/role credential. Control-created agent paths
@@ -188,3 +189,18 @@ the layout marker is active. `oswald profile migrate-perms [--apply]` plans/appl
 default relocation and the ownership matrix; dry-run is the default and `--apply` requires
 root. `cliipc/` serves per-profile Unix sockets so a profile-UID CLI forwards protected/system
 mutations to root control with `SO_PEERCRED` identity checks.
+
+Deployment and migration: take an operator-volume snapshot before the one-way migration.
+Run `oswald --root <root> profile migrate-perms` first (dry-run), then `--apply` as root (or
+via an init step before the server starts). The apply moves legacy root profile artifacts into
+`profiles/default`, writes `control/profile-uids.json`, applies the ownership/mode matrix, and
+writes `control/layout-version` last; a conflicting `profiles/default` entry fails closed. The
+control container must run as root with only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`,
+`SETGID`, `SETUID`, and `FSETID` (KILL is required to signal profile-UID children such as
+terminal timeouts, background kills, MCP sessions, and Chromium groups; FSETID preserves the
+setgid bit on sticky profile roots while sticky alone still blocks profile deletion of
+protected files). Active-layout writers create paths with the
+provisional matrix modes and re-home them through `FixPath*`; startup `Repair*` routines skip
+legacy chmod tightening. Runtime reads of active SYS/agent paths allow their intended group/
+other read bits while still rejecting group/other write, and `state.db*` stays `0640` root:
+profile group. Rollback is restorable only from the volume snapshot; the marker is one-way.

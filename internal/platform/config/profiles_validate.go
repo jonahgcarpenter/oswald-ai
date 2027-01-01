@@ -828,7 +828,11 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 		if err != nil {
 			return nil, withConfigSource(err, "profile_config")
 		}
-		merged, err := profileDocument(raw, profileRaw)
+		profileGlobal := raw
+		if unixLayout && name != "default" {
+			profileGlobal = withoutTopLevel(raw, "api")
+		}
+		merged, err := profileDocument(profileGlobal, profileRaw)
 		if err != nil {
 			return nil, err
 		}
@@ -847,6 +851,9 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 			return nil, err
 		}
 		profile := *cfg
+		if unixLayout && name != "default" {
+			profile.OpenAIAPIKey = ""
+		}
 		profile.ProfileName, profile.ProfileRoot, profile.Profiles = name, profileRoot, nil
 		profileProviders := map[string]providerYAML{}
 		profileSelected := ""
@@ -863,6 +870,11 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 		}
 		applyProfileReactionOnComplete(&profile, profileDoc.Platforms)
 		cfg.Profiles[name] = &profile
+	}
+	if unixLayout {
+		// In the Unix layout the default profile carries its own key in
+		// profiles/default; the root document is global configuration.
+		cfg.OpenAIAPIKey = ""
 	}
 	return cfg, nil
 }

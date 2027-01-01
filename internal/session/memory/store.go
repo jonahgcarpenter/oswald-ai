@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/database"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/imagecache"
 	"os"
 	"path/filepath"
@@ -121,15 +122,27 @@ func NewProfileStore(ctx context.Context, root, profile string, log *config.Logg
 	if profile != "default" && !config.ValidProfileName(profile) {
 		return nil, errStoreOwner
 	}
-	repairStateDir(root, profile)
+	unixLayout := layout.ActiveForProfileRoot(root)
+	if !unixLayout {
+		repairStateDir(root, profile)
+	}
 	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, errStorePrivate
 	}
-	repairStateFile(filepath.Join(root, "state.db"), profile, "state_db")
-	repairStateFile(filepath.Join(root, "state.db-wal"), profile, "state_db_wal")
-	repairStateFile(filepath.Join(root, "state.db-shm"), profile, "state_db_shm")
-	repairStateFile(filepath.Join(root, "state.db-journal"), profile, "state_db_journal")
+	if unixLayout {
+		if info.Mode().Perm()&0002 != 0 {
+			return nil, errStorePrivate
+		}
+	} else if info.Mode().Perm()&0077 != 0 {
+		return nil, errStorePrivate
+	}
+	if !unixLayout {
+		repairStateFile(filepath.Join(root, "state.db"), profile, "state_db")
+		repairStateFile(filepath.Join(root, "state.db-wal"), profile, "state_db_wal")
+		repairStateFile(filepath.Join(root, "state.db-shm"), profile, "state_db_shm")
+		repairStateFile(filepath.Join(root, "state.db-journal"), profile, "state_db_journal")
+	}
 	db, err := database.OpenState(ctx, filepath.Join(root, "state.db"), log)
 	if err != nil {
 		return nil, err

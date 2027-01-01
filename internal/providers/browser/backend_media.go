@@ -7,7 +7,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/browser/safety"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	"image"
 	"image/color"
 	"image/draw"
@@ -362,16 +364,32 @@ func spillSnapshot(profileRoot, content string) (string, error) {
 		content = content[:fullSnapshotCap]
 	}
 	dir := filepath.Join(profileRoot, "cache", "browser")
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	unixLayout := layout.ActiveForProfileRoot(profileRoot)
+	dirMode := os.FileMode(0700)
+	fileMode := os.FileMode(0600)
+	if unixLayout {
+		dirMode, fileMode = 0755, 0644
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return "", err
+	}
+	if unixLayout {
+		if err := ownership.FixPathChainForAbsolute(dir); err != nil {
+			return "", err
+		}
 	}
 	// The content hash names the file so identical snapshots dedupe to one
 	// spill. The scratch- file is model-readable through read_file, so the
 	// truncation note can point the model at the full tree for paging.
 	sum := sha256.Sum256([]byte(content))
 	path := filepath.Join(dir, "scratch-"+hex.EncodeToString(sum[:])[:16]+".txt")
-	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(content), fileMode); err != nil {
 		return "", err
+	}
+	if unixLayout {
+		if err := ownership.FixPathForAbsolute(path); err != nil {
+			return "", err
+		}
 	}
 	return path, nil
 }

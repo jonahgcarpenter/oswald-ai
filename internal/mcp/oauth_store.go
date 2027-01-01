@@ -13,6 +13,7 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // mcpDirName is the profile-local parent holding all MCP private material.
@@ -115,13 +116,12 @@ func ensurePrivateDir(dir string) error {
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return errOAuthDir
 	}
-	if info.Mode().Perm()&0077 == 0 {
-		return nil
+	if info.Mode().Perm()&0077 != 0 {
+		if err := os.Chmod(dir, 0700); err != nil {
+			return err
+		}
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		return err
-	}
-	return nil
+	return ownership.FixPathChainForAbsolute(dir)
 }
 
 func logTokenRepair(profile, server, artifact string, before os.FileMode) {
@@ -258,8 +258,13 @@ func (s *tokenStore) locked(ctx context.Context, fn func() error) error {
 // across read→POST→persist so two processes cannot double-spend a
 // single-use refresh token.
 func (s *tokenStore) acquire(ctx context.Context) (func(), error) {
-	lock, err := os.OpenFile(s.path(".lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lockPath := s.path(".lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
+		return nil, err
+	}
+	if err := ownership.FixPathForAbsolute(lockPath); err != nil {
+		lock.Close()
 		return nil, err
 	}
 	info, err := lock.Stat()
@@ -359,6 +364,9 @@ func writeTokenFile(path string, value any) error {
 		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	if err := ownership.FixPathForAbsolute(path); err != nil {
 		return err
 	}
 	dirFile, err := os.Open(dir)

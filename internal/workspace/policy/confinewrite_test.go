@@ -270,3 +270,20 @@ func TestBrowserProfileStatePathsAreProtected(t *testing.T) {
 		t.Errorf("rm -rf browser not blocked: %q %v", reason, blocked)
 	}
 }
+
+func TestProviderCredentialsAndConfigBackupsAreProtected(t *testing.T) {
+	root := t.TempDir()
+	alice := filepath.Join(root, "profiles", "alice")
+	paths := []string{
+		filepath.Join(alice, "providers", "acct", "auth.json"),
+		filepath.Join(alice, "providers", "acct", "pending.json"),
+		filepath.Join(alice, "config.yaml.last-known-good"),
+		filepath.Join(root, "profiles", "bob", "providers", "acct", "auth.json"),
+		filepath.Join(root, "profiles", "bob", "config.yaml.last-known-good"),
+	}
+	for _, path := range paths {
+		if got := Classify(path, alice); got != GroupProtected {
+			t.Errorf("Classify(%q) = %v, want protected", path, got)
+		}
+	}
+}

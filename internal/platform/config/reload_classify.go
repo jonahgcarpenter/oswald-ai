@@ -34,11 +34,11 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 		reflect.DeepEqual(old.LLMGatewayAPIKey, next.LLMGatewayAPIKey) &&
 		old.LLMGatewayProvider == next.LLMGatewayProvider &&
 		reflect.DeepEqual(old.ProviderEndpoints, next.ProviderEndpoints))
-	routingChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged := profileRoutingDiff(old.Profiles, next.Profiles)
+	routingChanged, apiChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged := profileRoutingDiff(old.Profiles, next.Profiles)
 	add("model", old.LLMGatewayModel == next.LLMGatewayModel && !routingChanged)
 	add("model_window", old.ModelContextWindow == next.ModelContextWindow && !windowChanged)
 	add("session_retention", old.SessionInactivity == next.SessionInactivity && old.SessionPruneAfter == next.SessionPruneAfter && !retentionChanged)
-	add("api", old.OpenAIAPIKey == next.OpenAIAPIKey && old.OpenAIListenHost == next.OpenAIListenHost && old.OpenAIListenPort == next.OpenAIListenPort)
+	add("api", old.OpenAIAPIKey == next.OpenAIAPIKey && old.OpenAIListenHost == next.OpenAIListenHost && old.OpenAIListenPort == next.OpenAIListenPort && !apiChanged)
 	add("gateway", reflect.DeepEqual(old.ProfileRoutes, next.ProfileRoutes))
 	add("tool_display", old.DiscordToolDisplay == next.DiscordToolDisplay && !toolDisplayChanged)
 	add("reaction_on_complete", old.DiscordReactionOnComplete == next.DiscordReactionOnComplete && !reactionChanged)
@@ -85,12 +85,15 @@ func ClassifyReload(old, next *Config) (bool, []string) {
 // retention to session_retention, per-profile channel overrides to
 // channel_overrides, per-profile Discord presentation settings to tool_display
 // or reaction_on_complete, and any remaining field to profiles.
-func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged bool) {
+func profileRoutingDiff(old, next map[string]*Config) (routingChanged, apiChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged bool) {
 	for name, oldProfile := range old {
 		nextProfile, ok := next[name]
 		if !ok || oldProfile == nil || nextProfile == nil {
 			otherChanged = true
 			continue
+		}
+		if oldProfile.OpenAIAPIKey != nextProfile.OpenAIAPIKey {
+			apiChanged = true
 		}
 		if oldProfile.LLMGatewayModel != nextProfile.LLMGatewayModel ||
 			oldProfile.LLMGatewayProvider != nextProfile.LLMGatewayProvider ||
@@ -125,7 +128,7 @@ func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowCha
 			otherChanged = true
 		}
 	}
-	return routingChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged
+	return routingChanged, apiChanged, windowChanged, retentionChanged, overridesChanged, toolDisplayChanged, reactionChanged, otherChanged
 }
 
 // withoutModelRouting copies cfg with the hot-applied routing and window
@@ -135,6 +138,7 @@ func profileRoutingDiff(old, next map[string]*Config) (routingChanged, windowCha
 // is fine for the equality check in profileRoutingDiff.
 func withoutModelRouting(cfg *Config) *Config {
 	snapshot := *cfg
+	snapshot.OpenAIAPIKey = ""
 	snapshot.LLMGatewayModel = ""
 	snapshot.LLMGatewayProvider = ""
 	snapshot.LLMGatewayURL = ""

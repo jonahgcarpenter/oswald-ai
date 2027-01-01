@@ -98,22 +98,37 @@ func runCreate(ctx context.Context, root, name string) (err error) {
 	if err := writePrivateFile(filepath.Join(dir, "SOUL.md"), soul); err != nil {
 		return err
 	}
-	if err := openProfileState(ctx, filepath.Join(dir, "state.db")); err != nil {
-		return err
-	}
+	var id ownership.Identity
+	var reg *ownership.Registry
+	registryAdded := false
 	if unixLayout {
-		reg, err := ownership.LoadRegistry(absRoot)
+		reg, err = ownership.LoadRegistry(absRoot)
 		if err != nil {
 			return err
 		}
-		id, _, err := reg.EnsureProfile(name)
+		_, existed := reg.ProfileIDs(name)
+		id, _, err = reg.EnsureProfile(name)
 		if err != nil {
 			return err
 		}
 		if err := ownership.SaveRegistry(absRoot, reg); err != nil {
 			return err
 		}
+		registryAdded = !existed
+	}
+	if err := openProfileState(ctx, filepath.Join(dir, "state.db")); err != nil {
+		if unixLayout && registryAdded {
+			delete(reg.Profiles, name)
+			_ = ownership.SaveRegistry(absRoot, reg)
+		}
+		return err
+	}
+	if unixLayout {
 		if _, err := ownership.ApplyProfile(absRoot, name, id); err != nil {
+			if registryAdded {
+				delete(reg.Profiles, name)
+				_ = ownership.SaveRegistry(absRoot, reg)
+			}
 			return err
 		}
 	}

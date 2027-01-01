@@ -32,12 +32,7 @@ func migratePerms(root string, args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	if !layout.Active(absRoot) {
-		moves, err := ownership.MigrateLegacyDefault(absRoot, false)
-		if err != nil {
-			fmt.Fprintf(stderr, "profile migrate-perms failed: %v\n", err)
-			return exitError
-		}
-		if len(moves) > 0 && *apply {
+		if *apply {
 			if os.Geteuid() != 0 {
 				fmt.Fprintln(stderr, "profile migrate-perms --apply requires root")
 				return exitError
@@ -46,6 +41,9 @@ func migratePerms(root string, args []string, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "profile migrate-perms failed: %v\n", err)
 				return exitError
 			}
+		} else if _, err := ownership.MigrateLegacyDefault(absRoot, false); err != nil {
+			fmt.Fprintf(stderr, "profile migrate-perms failed: %v\n", err)
+			return exitError
 		}
 	}
 	names, err := profileNames(filepath.Join(absRoot, "profiles"))

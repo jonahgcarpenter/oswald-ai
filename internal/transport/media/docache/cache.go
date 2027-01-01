@@ -188,7 +188,11 @@ func (c *Cache) directory(ctx context.Context, user string, create bool) (int, s
 		unix.Close(profileFD)
 		path = filepath.Join(root, "cache", c.subdir())
 	} else if user == "default" {
-		path = filepath.Join(root, "cache", c.subdir())
+		if layout.Active(root) {
+			path = filepath.Join(root, "profiles", "default", "cache", c.subdir())
+		} else {
+			path = filepath.Join(root, "cache", c.subdir())
+		}
 	} else if info, err := os.Lstat(filepath.Join(root, "profiles", user)); err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 		path = filepath.Join(root, "profiles", user, "cache", c.subdir())
 	}
@@ -233,7 +237,11 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 			err = unix.Fstat(next, &stat)
 			if err == nil {
 				if unixLayout {
-					if stat.Mode&0022 != 0 {
+					perm := stat.Mode & 0777
+					if perm&0002 != 0 {
+						err = errUnsafeDirectory
+					} else if perm&0020 != 0 && stat.Mode&01000 == 0 {
+						// Only the sticky profile/plugins container carries group write.
 						err = errUnsafeDirectory
 					}
 				} else if stat.Mode&0077 != 0 {
@@ -253,7 +261,7 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 		return -1, err
 	}
 	if create && unixLayout {
-		_ = ownership.FixPathForAbsolute(path)
+		_ = ownership.FixPathChainForAbsolute(path)
 	}
 	return fd, nil
 }

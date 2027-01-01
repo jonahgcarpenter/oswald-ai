@@ -54,6 +54,9 @@ func resolveScope(root, flagProfile string, mutating bool) (*config.Config, stri
 		return nil, "", "", err
 	}
 	if name == "default" {
+		if selected, ok := cfg.Profiles["default"]; ok {
+			return selected, name, selected.ProfileRoot, nil
+		}
 		return cfg, name, cfg.ProfileRoot, nil
 	}
 	selected, ok := cfg.Profiles[name]

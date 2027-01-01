@@ -312,6 +312,10 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	defaultSoul := filepath.Join(cfg.ProfileRoot, "SOUL.md")
+	if layout.Active(cfg.ProfileRoot) {
+		defaultSoul = filepath.Join(cfg.ProfileRoot, "profiles", "default", "SOUL.md")
+	}
 	// Open every profile's state before constructing any per-profile tool
 	// registry so cross-profile session_search receives the complete peer map
 	// regardless of profile-name ordering.
@@ -320,7 +324,7 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 			return nil
 		}
 		profile, _ := directory.Config(name)
-		soul.RepairProfile(profile.ProfileRoot, filepath.Join(cfg.ProfileRoot, "SOUL.md"), name)
+		soul.RepairProfile(profile.ProfileRoot, defaultSoul, name)
 		files.RepairProfile(profile.ProfileRoot, name)
 		workspace.RepairCache(profile.ProfileRoot, name, rootLog)
 		serverNames := make([]string, 0, len(profile.MCPServers))
@@ -381,7 +385,7 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		}
 		mcpManagers = append(mcpManagers, manager)
 		mcpProvider := mcp.NewProvider(manager, registry.EnabledBuiltinNames()...)
-		soulStore := soul.NewProfileStore(profile.ProfileRoot, name, filepath.Join(cfg.ProfileRoot, "SOUL.md"))
+		soulStore := soul.NewProfileStore(profile.ProfileRoot, name, defaultSoul)
 		engine := agent.NewAgent(client, registry, profile.LLMGatewayModel, profile.LLMGatewayProvider, soulStore, store, budget.NewContextBudget(profile.ModelContextWindow), governance.DefaultGlobalPolicy(), rootLog, mcpProvider)
 		engine.SetBillingBaseURL(profile.LLMGatewayURL)
 		engine.SetFileMemory(fileStore)

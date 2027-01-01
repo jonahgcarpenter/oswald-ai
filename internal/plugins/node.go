@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // Node dependency bounds. Sidecars install per profile under
@@ -91,10 +93,21 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 		}
 		dir = PluginCodeDir(profileRoot, key)
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	unixLayout := layout.ActiveForProfileRoot(profileRoot)
+	dirMode := os.FileMode(0700)
+	if unixLayout {
+		dirMode = 0755
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return fmt.Errorf("create plugin home: %w", err)
 	}
-	_ = os.Chmod(dir, 0700)
+	if unixLayout {
+		if err := ownership.FixPathChainForAbsolute(dir); err != nil {
+			return fmt.Errorf("create plugin home: %w", err)
+		}
+	} else {
+		_ = os.Chmod(dir, 0700)
+	}
 	var cacheDir, tmpDir string
 	var err error
 	if isLive {
@@ -135,6 +148,9 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 		}
 	}
 	if isLive {
+		if err := fixPluginTree(profileRoot, key); err != nil {
+			return err
+		}
 		if err := RegenerateShims(profileRoot); err != nil && log != nil {
 			log.Server("plugin.node").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", key), config.ErrorField(err))
 		}
@@ -194,6 +210,9 @@ func InstallNodeLockfile(ctx context.Context, profileRoot, key, dir string, log 
 		log.Server("plugin.node").Debug("plugin.node.installed", "installed plugin node dependencies", config.F("plugin", key))
 	}
 	if key != "" && strings.TrimSpace(profileRoot) != "" && isLive {
+		if err := fixPluginTree(profileRoot, key); err != nil {
+			return err
+		}
 		if err := RegenerateShims(profileRoot); err != nil && log != nil {
 			log.Server("plugin.node").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", key), config.ErrorField(err))
 		}
@@ -207,9 +226,18 @@ func prepareProfileNodeCache(profileRoot, key string) (cacheDir, tmpDir string, 
 	base := filepath.Join(PluginDataDir(profileRoot, key), "cache", "node")
 	cacheDir = filepath.Join(base, "npm")
 	tmpDir = filepath.Join(base, "tmp")
+	mode := os.FileMode(0700)
+	if layout.ActiveForProfileRoot(profileRoot) {
+		mode = 0755
+	}
 	for _, path := range []string{cacheDir, tmpDir} {
-		if err := os.MkdirAll(path, 0700); err != nil {
+		if err := os.MkdirAll(path, mode); err != nil {
 			return "", "", fmt.Errorf("create plugin cache: %w", err)
+		}
+		if layout.ActiveForProfileRoot(profileRoot) {
+			if err := ownership.FixPathChainForAbsolute(path); err != nil {
+				return "", "", fmt.Errorf("create plugin cache: %w", err)
+			}
 		}
 	}
 	return cacheDir, tmpDir, nil

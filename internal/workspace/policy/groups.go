@@ -94,7 +94,7 @@ func DenyMessage(rel string, group Group, write bool) string {
 func Classify(abs, root string) Group {
 	abs = filepath.Clean(abs)
 	root = filepath.Clean(root)
-	if isProtectedName(abs) || isOperatorConfig(abs, root) || isBrowserStatePath(abs, root) {
+	if isProtectedName(abs) || isOperatorConfig(abs, root) || isBrowserStatePath(abs, root) || isProviderCredentialPath(abs, root) {
 		return GroupProtected
 	}
 	cross := !underPath(abs, root)
@@ -227,7 +227,8 @@ func isProtectedName(abs string) bool {
 // seen from a named profile root. Plugin workspace files that merely share
 // the basename stay agent-owned.
 func isOperatorConfig(abs, root string) bool {
-	if filepath.Base(abs) != "config.yaml" {
+	base := filepath.Base(abs)
+	if base != "config.yaml" && !strings.HasPrefix(base, "config.yaml.") {
 		return false
 	}
 	if filepath.Dir(abs) == root {
@@ -239,15 +240,31 @@ func isOperatorConfig(abs, root string) bool {
 	}
 	parts := strings.Split(rel, string(filepath.Separator))
 	switch {
-	case len(parts) == 3 && parts[0] == "profiles" && parts[2] == "config.yaml":
+	case len(parts) == 3 && parts[0] == "profiles" && (parts[2] == "config.yaml" || strings.HasPrefix(parts[2], "config.yaml.")):
 		// <root>/profiles/<name>/config.yaml from the default root.
 		return true
-	case len(parts) == 3 && parts[0] == ".." && parts[2] == "config.yaml":
+	case len(parts) == 3 && parts[0] == ".." && (parts[2] == "config.yaml" || strings.HasPrefix(parts[2], "config.yaml.")):
 		// ../<name>/config.yaml: a sibling profile's config from a named root.
 		return true
-	case rel == filepath.Join("..", "..", "config.yaml"):
+	case len(parts) == 3 && parts[0] == ".." && parts[1] == ".." && (parts[2] == "config.yaml" || strings.HasPrefix(parts[2], "config.yaml.")):
 		// <global>/config.yaml from a named profile root.
 		return true
+	}
+	return false
+}
+
+// isProviderCredentialPath seals the profile-local provider OAuth token
+// store (providers/<name>/auth.json, pending.json, locks) at any profile
+// depth. Provider API keys live in protected config.yaml instead.
+func isProviderCredentialPath(abs, root string) bool {
+	if underPath(abs, filepath.Join(root, "providers")) {
+		return true
+	}
+	parts := strings.Split(filepath.ToSlash(filepath.Clean(abs)), "/")
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] == "profiles" && parts[i+2] == "providers" {
+			return true
+		}
 	}
 	return false
 }

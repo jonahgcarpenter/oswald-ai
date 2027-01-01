@@ -251,11 +251,15 @@ func (s *Server) runCLI(req request, entry Entry) response {
 	if path == "" {
 		path = "/opt/oswald:/usr/local/bin:/usr/bin:/bin"
 	}
+	tmpDir := filepath.Join(entry.ProfileRoot, "cache", "scratch")
+	if info, statErr := os.Stat(tmpDir); statErr != nil || !info.IsDir() {
+		tmpDir = os.TempDir()
+	}
 	env := []string{
 		"PATH=" + path,
 		"HOME=" + entry.ProfileRoot,
 		"LANG=C.UTF-8",
-		"TMPDIR=" + filepath.Join(entry.ProfileRoot, "cache", "scratch"),
+		"TMPDIR=" + tmpDir,
 		"OSWALD_HOME=" + entry.ProfileRoot,
 		"GIT_TERMINAL_PROMPT=0",
 	}

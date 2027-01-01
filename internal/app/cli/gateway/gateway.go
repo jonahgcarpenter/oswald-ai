@@ -137,7 +137,7 @@ func globalPath(root string) (string, string, error) {
 	if err != nil {
 		return "", "", errConfigRoot
 	}
-	path, err := config.ConfigPathForProfile(abs, "default")
+	path, err := config.GlobalConfigPath(abs)
 	if err != nil {
 		return "", "", err
 	}
@@ -170,7 +170,7 @@ func setMultiplex(root, raw string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	oldCfg, _ := config.Validate(abs)
-	if err := config.SetConfigValue(abs, "default", []string{"gateway", "multiplex_profiles"}, raw); err != nil {
+	if err := config.SetGlobalConfigValue(abs, []string{"gateway", "multiplex_profiles"}, raw); err != nil {
 		reportGatewayError(stderr, err)
 		return exitError
 	}

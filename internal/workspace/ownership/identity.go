@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
@@ -60,7 +61,7 @@ func CredentialForRole(profileRoot string, role Role) (*syscall.Credential, erro
 		return nil, nil
 	}
 	global, profile, ok := GlobalAndProfile(profileRoot)
-	if !ok {
+	if !ok || !layout.Active(global) {
 		return nil, nil
 	}
 	if _, err := os.Stat(RegistryPath(global)); errors.Is(err, os.ErrNotExist) {
@@ -162,12 +163,18 @@ func FixPath(profileRoot, path string) error {
 	executable := info.Mode().Perm()&0111 != 0
 	if info.IsDir() {
 		entry.Dir = true
-		if filepath.Base(path) == "plugins" && filepath.Dir(path) == profileRoot {
+		switch {
+		case filepath.Clean(path) == filepath.Clean(profileRoot):
+			entry.Group = policy.GroupProtected
+			entry.Mode = modeProfileRoot
+			entry.UID = defaultControlOwner
+			entry.GID = id.GID
+		case filepath.Base(path) == "plugins" && filepath.Dir(path) == profileRoot:
 			entry.Group = policy.GroupSystem
 			entry.Mode = modeMixedContainer
 			entry.UID = defaultControlOwner
 			entry.GID = id.GID
-		} else {
+		default:
 			entry.Mode = dirMode(entry.Group)
 			entry.UID, entry.GID = ownerForPath(profileRoot, path, entry.Group, id)
 		}
@@ -184,8 +191,29 @@ func FixPath(profileRoot, path string) error {
 	return applyEntries([]Entry{entry})
 }
 
+// findProfileRoot locates the active-layout profile root containing abs.
+// Paths outside profiles/ and legacy roots return ok=false.
+func findProfileRoot(abs string) (string, bool) {
+	cur := filepath.Clean(abs)
+	for {
+		if _, _, ok := GlobalAndProfile(cur); ok {
+			global, _ := layout.GlobalForProfileRoot(cur)
+			if layout.Active(global) {
+				return cur, true
+			}
+			return "", false
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		cur = parent
+	}
+}
+
 // FixPathForAbsolute locates the profile root containing abs and applies the
-// ownership matrix. Paths outside profiles/ or non-root execution are no-ops.
+// ownership matrix. Paths outside active profiles/ or non-root execution are
+// no-ops.
 func FixPathForAbsolute(path string) error {
 	if os.Geteuid() != 0 {
 		return nil
@@ -194,16 +222,79 @@ func FixPathForAbsolute(path string) error {
 	if err != nil {
 		return nil
 	}
-	cur := filepath.Dir(abs)
-	for cur != filepath.Dir(cur) {
-		parent := filepath.Dir(cur)
-		if filepath.Base(parent) == "profiles" {
-			if _, _, ok := GlobalAndProfile(cur); ok {
-				return FixPath(cur, abs)
-			}
-			return nil
+	root, ok := findProfileRoot(abs)
+	if !ok {
+		return nil
+	}
+	return FixPath(root, abs)
+}
+
+// FixPathChainForAbsolute applies the ownership matrix to every existing
+// component from the active profile root down to path. Control processes run
+// as root and may create parent directories; this re-homes each component.
+func FixPathChainForAbsolute(path string) error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil
+	}
+	root, ok := findProfileRoot(abs)
+	if !ok {
+		return nil
+	}
+	rel, err := filepath.Rel(root, abs)
+	if err != nil || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	if err := FixPath(root, root); err != nil {
+		return err
+	}
+	if rel == "." {
+		return nil
+	}
+	current := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
 		}
-		cur = parent
+		current = filepath.Join(current, part)
+		if err := FixPath(root, current); err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
 	}
 	return nil
+}
+
+// FixPathTreeForAbsolute applies the ownership matrix recursively to path.
+// Symlinks are retargeted by ownership only and never followed.
+func FixPathTreeForAbsolute(path string) error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil
+	}
+	root, ok := findProfileRoot(abs)
+	if !ok {
+		return nil
+	}
+	info, err := os.Lstat(abs)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return FixPath(root, abs)
+	}
+	return filepath.WalkDir(abs, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		return FixPath(root, current)
+	})
 }

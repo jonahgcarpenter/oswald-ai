@@ -180,7 +180,7 @@ func (m *Manager) Spawn(ownerRequest, command, workdir, scratch string, timeoutS
 	if err := os.MkdirAll(base, dirMode); err != nil {
 		return Info{}, err
 	}
-	if err := ownership.FixPathForAbsolute(base); err != nil {
+	if err := ownership.FixPathChainForAbsolute(base); err != nil {
 		return Info{}, err
 	}
 	id := newID()
@@ -188,7 +188,7 @@ func (m *Manager) Spawn(ownerRequest, command, workdir, scratch string, timeoutS
 	if err := os.Mkdir(dir, dirMode); err != nil {
 		return Info{}, err
 	}
-	if err := ownership.FixPathForAbsolute(dir); err != nil {
+	if err := ownership.FixPathChainForAbsolute(dir); err != nil {
 		return Info{}, err
 	}
 	shell := "/bin/sh"

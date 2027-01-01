@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // rename moves one profile subtree to a new name with a single atomic
@@ -66,9 +68,38 @@ func renameProfile(ctx context.Context, root string, args []string, stdout, stde
 		fmt.Fprintf(stderr, "profile rename failed: %v\n", err)
 		return exitError
 	}
+	unixLayout := layout.Active(absRoot)
+	var reg *ownership.Registry
+	var oldID ownership.Identity
+	if unixLayout {
+		reg, err = ownership.LoadRegistry(absRoot)
+		if err != nil {
+			fmt.Fprintf(stderr, "profile rename failed: %v\n", err)
+			return exitError
+		}
+		var ok bool
+		oldID, ok = reg.ProfileIDs(oldName)
+		if !ok {
+			fmt.Fprintf(stderr, "profile rename failed: profile %q has no ownership identity\n", oldName)
+			return exitError
+		}
+		if _, exists := reg.ProfileIDs(newName); exists {
+			fmt.Fprintf(stderr, "profile rename failed: profile %q has a stale ownership identity\n", newName)
+			return exitError
+		}
+	}
 	if err := os.Rename(oldDir, newDir); err != nil {
 		fmt.Fprintf(stderr, "profile rename failed: %v\n", err)
 		return exitError
+	}
+	if unixLayout {
+		delete(reg.Profiles, oldName)
+		reg.Profiles[newName] = oldID
+		if err := ownership.SaveRegistry(absRoot, reg); err != nil {
+			_ = os.Rename(newDir, oldDir)
+			fmt.Fprintf(stderr, "profile rename failed: %v\n", err)
+			return exitError
+		}
 	}
 	fmt.Fprintf(stdout, "renamed profile %q to %q; restart the server to apply\n", oldName, newName)
 	return exitOK

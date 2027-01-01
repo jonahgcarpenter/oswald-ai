@@ -171,7 +171,11 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 			err = unix.Fstat(next, &stat)
 			if err == nil {
 				if unixLayout {
-					if stat.Mode&0022 != 0 {
+					perm := stat.Mode & 0777
+					if perm&0002 != 0 {
+						err = errUnsafeDirectory
+					} else if perm&0020 != 0 && stat.Mode&01000 == 0 {
+						// Only the sticky profile/plugins container carries group write.
 						err = errUnsafeDirectory
 					}
 				} else if stat.Mode&0077 != 0 {
@@ -191,7 +195,7 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 		return -1, err
 	}
 	if create && unixLayout {
-		_ = ownership.FixPathForAbsolute(path)
+		_ = ownership.FixPathChainForAbsolute(path)
 	}
 	return fd, nil
 }
@@ -422,7 +426,8 @@ func (c *Cache) Resolve(ctx context.Context, userID, path string) ([]byte, strin
 		return nil, "", err
 	}
 	now := c.now()
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > media.MaxOutputAttachmentBytes || info.ModTime().After(now) || now.Sub(info.ModTime()) >= lifetime {
+	resolvedLayout := layout.ActiveForPath(filepath.Join(dir, name))
+	if !info.Mode().IsRegular() || (resolvedLayout && info.Mode().Perm()&0022 != 0) || (!resolvedLayout && info.Mode().Perm()&0077 != 0) || info.Size() > media.MaxOutputAttachmentBytes || info.ModTime().After(now) || now.Sub(info.ModTime()) >= lifetime {
 		return nil, "", errCacheExpired
 	}
 	data, err := io.ReadAll(io.LimitReader(f, media.MaxOutputAttachmentBytes+1))

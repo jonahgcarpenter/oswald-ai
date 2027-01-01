@@ -118,25 +118,25 @@ func setDiscord(root string, flagArgs []string, stdout, stderr io.Writer) int {
 	}
 	oldCfg, _ := config.Validate(abs)
 	if set["token"] {
-		if err := config.SetConfigValue(abs, "default", []string{"platforms", "discord", "extra", "token"}, *token); err != nil {
+		if err := config.SetGlobalConfigValue(abs, []string{"platforms", "discord", "extra", "token"}, *token); err != nil {
 			reportPlatformsError(stderr, err)
 			return exitError
 		}
 	}
 	if set["require-mention"] {
-		if err := config.SetConfigValue(abs, "default", []string{"platforms", "discord", "extra", "require_mention"}, *requireMention); err != nil {
+		if err := config.SetGlobalConfigValue(abs, []string{"platforms", "discord", "extra", "require_mention"}, *requireMention); err != nil {
 			reportPlatformsError(stderr, err)
 			return exitError
 		}
 	}
 	if len(allow) > 0 {
-		if err := config.SetConfigValue(abs, "default", []string{"platforms", "discord", "extra", "allowed_users"}, yamlStringList(allow)); err != nil {
+		if err := config.SetGlobalConfigValue(abs, []string{"platforms", "discord", "extra", "allowed_users"}, yamlStringList(allow)); err != nil {
 			reportPlatformsError(stderr, err)
 			return exitError
 		}
 	}
 	if len(ban) > 0 {
-		if err := config.SetConfigValue(abs, "default", []string{"platforms", "discord", "extra", "banned_users"}, yamlStringList(ban)); err != nil {
+		if err := config.SetGlobalConfigValue(abs, []string{"platforms", "discord", "extra", "banned_users"}, yamlStringList(ban)); err != nil {
 			reportPlatformsError(stderr, err)
 			return exitError
 		}
@@ -191,7 +191,7 @@ func setBlueBubbles(root string, flagArgs []string, stdout, stderr io.Writer) in
 	}
 	oldCfg, _ := config.Validate(abs)
 	write := func(leaf, raw string) error {
-		return config.SetConfigValue(abs, "default", []string{"platforms", "bluebubbles", "extra", leaf}, raw)
+		return config.SetGlobalConfigValue(abs, []string{"platforms", "bluebubbles", "extra", leaf}, raw)
 	}
 	if set["server-url"] {
 		if err := write("server_url", *serverURL); err != nil {
@@ -281,13 +281,13 @@ func setAPI(root string, flagArgs []string, stdout, stderr io.Writer) int {
 	}
 	oldCfg, _ := config.Validate(abs)
 	if set["host"] {
-		if err := config.SetConfigValue(abs, "default", []string{"platforms", "api", "extra", "api_host"}, *host); err != nil {
+		if err := config.SetGlobalConfigValue(abs, []string{"platforms", "api", "extra", "api_host"}, *host); err != nil {
 			reportPlatformsError(stderr, err)
 			return exitError
 		}
 	}
 	if set["port"] {
-		if err := config.SetConfigValue(abs, "default", []string{"platforms", "api", "extra", "api_port"}, *port); err != nil {
+		if err := config.SetGlobalConfigValue(abs, []string{"platforms", "api", "extra", "api_port"}, *port); err != nil {
 			reportPlatformsError(stderr, err)
 			return exitError
 		}

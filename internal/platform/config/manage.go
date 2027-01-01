@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"gopkg.in/yaml.v3"
 )
 
@@ -34,14 +35,30 @@ func SplitConfigPath(path string) ([]string, error) {
 	return segments, nil
 }
 
+// GlobalConfigPath returns the global config.yaml at the root.
+func GlobalConfigPath(root string) (string, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", errManagedRootInvalid
+	}
+	return filepath.Join(abs, "config.yaml"), nil
+}
+
 // ConfigPathForProfile returns the config.yaml owned by one profile: the root
-// file for default, the provisioned subtree file for named profiles.
+// file for default in the legacy layout, and profiles/default/config.yaml in
+// the Unix layout where default is an ordinary named profile.
 func ConfigPathForProfile(root, profile string) (string, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return "", errManagedRootInvalid
 	}
-	if profile == "" || profile == "default" {
+	if profile == "" {
+		profile = "default"
+	}
+	if profile == "default" {
+		if layout.Active(abs) {
+			return filepath.Join(abs, "profiles", "default", "config.yaml"), nil
+		}
 		return filepath.Join(abs, "config.yaml"), nil
 	}
 	if !ValidProfileName(profile) {
@@ -61,7 +78,13 @@ func EnvPathForProfile(root, profile string) (string, error) {
 	if err != nil {
 		return "", errManagedRootInvalid
 	}
-	if profile == "" || profile == "default" {
+	if profile == "" {
+		profile = "default"
+	}
+	if profile == "default" {
+		if layout.Active(abs) {
+			return filepath.Join(abs, "profiles", "default", ".env"), nil
+		}
 		return filepath.Join(abs, ".env"), nil
 	}
 	if !ValidProfileName(profile) {
@@ -147,6 +170,53 @@ func SetConfigValue(root, profile string, segments []string, raw string) error {
 		return err
 	}
 	if err := assignManaged(node, segments, parseManagedValue(raw)); err != nil {
+		return err
+	}
+	candidate, err := marshalManaged(node)
+	if err != nil {
+		return err
+	}
+	return CommitConfigCandidate(root, configPath, candidate, orig)
+}
+
+// SetGlobalConfigValue writes one leaf in the global config.yaml regardless
+// of which profile name "default" maps to on disk.
+func SetGlobalConfigValue(root string, segments []string, raw string) error {
+	if len(segments) == 0 {
+		return errManagedPathRequired
+	}
+	configPath, err := GlobalConfigPath(root)
+	if err != nil {
+		return err
+	}
+	orig, node, err := readManagedDocRaw(configPath, "default")
+	if err != nil {
+		return err
+	}
+	if err := assignManaged(node, segments, parseManagedValue(raw)); err != nil {
+		return err
+	}
+	candidate, err := marshalManaged(node)
+	if err != nil {
+		return err
+	}
+	return CommitConfigCandidate(root, configPath, candidate, orig)
+}
+
+// UnsetGlobalConfigValue clears one leaf in the global config.yaml.
+func UnsetGlobalConfigValue(root string, segments []string) error {
+	if len(segments) == 0 {
+		return errManagedPathRequired
+	}
+	configPath, err := GlobalConfigPath(root)
+	if err != nil {
+		return err
+	}
+	orig, node, err := readManagedDocRaw(configPath, "default")
+	if err != nil {
+		return err
+	}
+	if err := removeManaged(node, segments); err != nil {
 		return err
 	}
 	candidate, err := marshalManaged(node)
@@ -369,6 +439,11 @@ func stageValidate(root, targetPath string, candidate []byte, isEnv bool) error 
 			return errManagedTooLarge
 		}
 		return os.WriteFile(dst, data, 0600)
+	}
+	if layout.Active(abs) {
+		if err := layout.WriteMarker(staging, layout.Version); err != nil {
+			return errManagedUnavailable
+		}
 	}
 	if err := put(filepath.Join(abs, "config.yaml"), filepath.Join(staging, "config.yaml")); err != nil {
 		return err

@@ -94,7 +94,7 @@ func globalPath(root string) (string, string, error) {
 	if err != nil {
 		return "", "", errConfigRoot
 	}
-	path, err := config.ConfigPathForProfile(abs, "default")
+	path, err := config.GlobalConfigPath(abs)
 	if err != nil {
 		return "", "", err
 	}
@@ -138,7 +138,7 @@ func setCmd(root string, args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	oldCfg, _ := config.Validate(abs)
-	if err := config.SetConfigValue(abs, "default", []string{"runtime", "log_level"}, *level); err != nil {
+	if err := config.SetGlobalConfigValue(abs, []string{"runtime", "log_level"}, *level); err != nil {
 		reportRuntimeError(stderr, err)
 		return exitError
 	}

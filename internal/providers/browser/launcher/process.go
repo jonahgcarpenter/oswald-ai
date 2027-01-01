@@ -60,7 +60,10 @@ func startBrowserProcess(cmd *exec.Cmd) (*processExit, *stderrCapture, error) {
 		return nil, nil, fmt.Errorf("start browser: %w", err)
 	}
 	cmd.Stderr = write
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
 	if err := cmd.Start(); err != nil {
 		_ = write.Close()
 		_ = read.Close()

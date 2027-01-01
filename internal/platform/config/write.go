@@ -59,6 +59,16 @@ func AtomicWritePrivateFile(path string, data []byte) error {
 	if err := os.Chmod(tmpName, 0600); err != nil {
 		return errManagedUnavailable
 	}
+	if os.Geteuid() == 0 {
+		// Protected config and env files stay root-owned even when the
+		// containing active-layout profile root is setgid to the profile.
+		if err := os.Chown(tmpName, 0, 0); err != nil {
+			return errManagedUnavailable
+		}
+		if err := os.Chmod(tmpName, 0600); err != nil {
+			return errManagedUnavailable
+		}
+	}
 	if err := os.Rename(tmpName, abs); err != nil {
 		return errManagedUnavailable
 	}

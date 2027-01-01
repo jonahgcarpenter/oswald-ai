@@ -62,7 +62,7 @@ func TestPlanProfileMapsThreeGroupsAndStateDBException(t *testing.T) {
 	root := ProfileRoot(global, "bob")
 	dirs := []string{
 		"cache/media", "cache/scratch", ".local/bin", "skills/ops", "memories", "cron",
-		"plugins/.bin", "plugins/demo/code", "mcp/gmail", "browser/user-data", "vault",
+		"plugins/.bin", "plugins/demo/code", "mcp/gmail", "browser/user-data", "vault", "providers/acct",
 	}
 	for _, d := range dirs {
 		if err := os.MkdirAll(filepath.Join(root, d), 0700); err != nil {
@@ -75,6 +75,7 @@ func TestPlanProfileMapsThreeGroupsAndStateDBException(t *testing.T) {
 		"cache/media/pic.png", "cache/scratch/note.txt",
 		"mcp/gmail/token.json", "browser/user-data/Cookies", "vault/vault.lock",
 		"plugins/.bin/launcher", "plugins/demo/code/plugin.yaml", ".local/bin/tool",
+		"providers/acct/auth.json", "config.yaml.last-known-good",
 	}
 	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(root, f), []byte("x"), 0600); err != nil {
@@ -115,6 +116,9 @@ func TestPlanProfileMapsThreeGroupsAndStateDBException(t *testing.T) {
 	assert("vault", true, modeProtectedDir, 0, 0)
 	assert(".env", false, modeProtectedFile, 0, 0)
 	assert("config.yaml", false, modeProtectedFile, 0, 0)
+	assert("config.yaml.last-known-good", false, modeProtectedFile, 0, 0)
+	assert("providers", true, modeProtectedDir, 0, 0)
+	assert("providers/acct/auth.json", false, modeProtectedFile, 0, 0)
 	assert("mcp/gmail/token.json", false, modeProtectedFile, 20009, 20009)
 	assert("state.db", false, modeStateDBFile, 0, id.GID)
 	assert("state.db-wal", false, modeStateDBFile, 0, id.GID)

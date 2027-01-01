@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 // OswaldHomeEnv carries the calling profile's root into operator CLI
@@ -38,11 +36,15 @@ func InferScopeFromHome(home string) (globalRoot, profile string, ok bool) {
 	if filepath.Base(filepath.Dir(abs)) == "profiles" {
 		name := filepath.Base(abs)
 		global := filepath.Dir(filepath.Dir(abs))
-		if name == "default" && layout.Active(global) {
-			return global, name, true
-		}
 		if ValidProfileName(name) {
 			return global, name, true
+		}
+		if name == "default" {
+			// The marker is protected root-only so a profile process cannot
+			// read it; the path shape itself identifies the global root.
+			if info, statErr := os.Stat(global); statErr == nil && info.IsDir() {
+				return global, name, true
+			}
 		}
 	}
 	return abs, "default", true

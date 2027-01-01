@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/api"
 	cliconfig "github.com/jonahgcarpenter/oswald-ai/internal/app/cli/config"
@@ -63,12 +64,15 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return exitUsage
 	}
 	if home := os.Getenv(config.OswaldHomeEnv); home != "" {
-		if global, profile, ok := config.InferScopeFromHome(home); ok && global == root && profile != "" && rest[0] != "help" {
-			if handled, code, forwardErr := cliipc.Forward(ctx, root, profile, rest, stdin, stdout, stderr); handled {
-				if forwardErr != nil {
-					fmt.Fprintf(stderr, "%v\n", forwardErr)
+		absRoot, absErr := filepath.Abs(root)
+		if absErr == nil {
+			if global, profile, ok := config.InferScopeFromHome(home); ok && filepath.Clean(global) == filepath.Clean(absRoot) && profile != "" && rest[0] != "help" {
+				if handled, code, forwardErr := cliipc.Forward(ctx, absRoot, profile, rest, stdin, stdout, stderr); handled {
+					if forwardErr != nil {
+						fmt.Fprintf(stderr, "%v\n", forwardErr)
+					}
+					return code
 				}
-				return code
 			}
 		}
 	}

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // deleteProfile removes one profile subtree after an explicit confirmation. It
@@ -58,6 +60,20 @@ func deleteProfile(ctx context.Context, root string, args []string, stdin io.Rea
 	if err := os.RemoveAll(dir); err != nil {
 		fmt.Fprintf(stderr, "profile delete failed: %v\n", err)
 		return exitError
+	}
+	if layout.Active(absRoot) {
+		reg, err := ownership.LoadRegistry(absRoot)
+		if err != nil {
+			fmt.Fprintf(stderr, "profile delete failed: %v\n", err)
+			return exitError
+		}
+		if _, ok := reg.ProfileIDs(name); ok {
+			delete(reg.Profiles, name)
+			if err := ownership.SaveRegistry(absRoot, reg); err != nil {
+				fmt.Fprintf(stderr, "profile delete failed: %v\n", err)
+				return exitError
+			}
+		}
 	}
 	fmt.Fprintf(stdout, "deleted profile %q\n", name)
 	return exitOK

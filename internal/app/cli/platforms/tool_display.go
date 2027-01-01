@@ -160,10 +160,8 @@ func toolDisplayShow(target *toolDisplayTarget, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	effective := cfg.DiscordToolDisplay
-	if target.profile != "default" {
-		if profile := cfg.Profiles[target.profile]; profile != nil {
-			effective = profile.DiscordToolDisplay
-		}
+	if profile := cfg.Profiles[target.profile]; profile != nil {
+		effective = profile.DiscordToolDisplay
 	}
 	if effective == "" {
 		effective = config.DefaultDiscordToolDisplay
