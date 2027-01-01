@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 const (
@@ -35,11 +35,29 @@ const (
 // root privileges.
 var ErrRootRequired = errors.New("ownership mutation requires root")
 
-// Identity is the stable Unix UID/GID assigned to one profile.
-type Identity struct {
+// RoleIdentity is a stable Unix UID/GID for one profile helper role.
+type RoleIdentity struct {
 	UID int `json:"uid"`
 	GID int `json:"gid"`
 }
+
+// Identity is the stable Unix UID/GID assigned to one profile, plus the
+// dedicated browser and MCP helper roles that own protected same-profile state.
+type Identity struct {
+	UID     int           `json:"uid"`
+	GID     int           `json:"gid"`
+	Browser *RoleIdentity `json:"browser,omitempty"`
+	MCP     *RoleIdentity `json:"mcp,omitempty"`
+}
+
+// Role identifies one helper process identity within a profile.
+type Role string
+
+const (
+	RoleProfile Role = "profile"
+	RoleBrowser Role = "browser"
+	RoleMCP     Role = "mcp"
+)
 
 // Registry is the persisted profile-to-UID/GID map.
 type Registry struct {
@@ -147,7 +165,7 @@ func SaveRegistry(globalRoot string, reg *Registry) error {
 // EnsureProfile returns the stable identity for profile, allocating one when
 // absent. The returned allocated bool reports whether the registry changed.
 func (r *Registry) EnsureProfile(profile string) (Identity, bool, error) {
-	if !config.ValidProfileName(profile) {
+	if !ValidProfileName(profile) {
 		return Identity{}, false, fmt.Errorf("ownership: invalid profile name %q", profile)
 	}
 	if r.Profiles == nil {
@@ -157,22 +175,73 @@ func (r *Registry) EnsureProfile(profile string) (Identity, bool, error) {
 		if id.UID < UIDBase || id.UID > UIDMax || id.GID < UIDBase || id.GID > UIDMax {
 			return Identity{}, false, fmt.Errorf("ownership: invalid stored identity for %q", profile)
 		}
-		return id, false, nil
+		allocated := false
+		used := r.usedUIDs()
+		if id.Browser == nil {
+			role, err := allocateRole(used)
+			if err != nil {
+				return Identity{}, false, err
+			}
+			id.Browser = role
+			allocated = true
+		}
+		if id.MCP == nil {
+			role, err := allocateRole(used)
+			if err != nil {
+				return Identity{}, false, err
+			}
+			id.MCP = role
+			allocated = true
+		}
+		if allocated {
+			r.Profiles[profile] = id
+		}
+		return id, allocated, nil
 	}
+	used := r.usedUIDs()
+	profileID, err := allocateRole(used)
+	if err != nil {
+		return Identity{}, false, err
+	}
+	browserID, err := allocateRole(used)
+	if err != nil {
+		return Identity{}, false, err
+	}
+	mcpID, err := allocateRole(used)
+	if err != nil {
+		return Identity{}, false, err
+	}
+	id := Identity{UID: profileID.UID, GID: profileID.GID, Browser: browserID, MCP: mcpID}
+	r.Profiles[profile] = id
+	return id, true, nil
+}
+
+func (r *Registry) usedUIDs() map[int]bool {
 	used := map[int]bool{}
 	for _, id := range r.Profiles {
 		used[id.UID] = true
 		used[id.GID] = true
+		if id.Browser != nil {
+			used[id.Browser.UID] = true
+			used[id.Browser.GID] = true
+		}
+		if id.MCP != nil {
+			used[id.MCP.UID] = true
+			used[id.MCP.GID] = true
+		}
 	}
+	return used
+}
+
+func allocateRole(used map[int]bool) (*RoleIdentity, error) {
 	for uid := UIDBase; uid <= UIDMax; uid++ {
 		if used[uid] {
 			continue
 		}
-		id := Identity{UID: uid, GID: uid}
-		r.Profiles[profile] = id
-		return id, true, nil
+		used[uid] = true
+		return &RoleIdentity{UID: uid, GID: uid}, nil
 	}
-	return Identity{}, false, fmt.Errorf("ownership: profile UID range exhausted")
+	return nil, fmt.Errorf("ownership: profile UID range exhausted")
 }
 
 // ProfileNames returns the registered profile names in sorted order.
@@ -196,48 +265,10 @@ func (r *Registry) ProfileIDs(profile string) (Identity, bool) {
 
 // WriteLayoutVersion records that the ownership layout has been applied.
 func WriteLayoutVersion(globalRoot string, version int) error {
-	if version <= 0 {
-		return fmt.Errorf("ownership: invalid layout version")
-	}
-	dir := ControlDir(globalRoot)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".layout-version-*.tmp")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer os.Remove(name)
-	if err := tmp.Chmod(0600); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := fmt.Fprintf(tmp, "%d\n", version); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, LayoutVersionPath(globalRoot))
+	return layout.WriteMarker(globalRoot, version)
 }
 
 // ReadLayoutVersion reads the persisted layout marker.
 func ReadLayoutVersion(globalRoot string) (int, error) {
-	data, err := os.ReadFile(LayoutVersionPath(globalRoot))
-	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	var version int
-	if _, err := fmt.Sscanf(string(data), "%d", &version); err != nil {
-		return 0, fmt.Errorf("ownership: invalid layout version marker: %w", err)
-	}
-	return version, nil
+	return layout.VersionAt(globalRoot), nil
 }

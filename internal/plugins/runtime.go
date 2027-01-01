@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/registry"
 )
@@ -36,6 +37,9 @@ func PluginDataDir(profileRoot, plugin string) string {
 // never migrates or deletes operator data. It also regenerates bare-name
 // shims so existing installs stay runnable after upgrades.
 func RepairProfile(profileRoot string) {
+	if layout.ActiveForProfileRoot(profileRoot) {
+		return
+	}
 	dir := ProfilePluginsDir(profileRoot)
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return

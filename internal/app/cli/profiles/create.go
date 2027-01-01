@@ -10,6 +10,8 @@ import (
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/database"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // create provisions one new private profile directory. It never touches an
@@ -51,7 +53,12 @@ func runCreate(ctx context.Context, root, name string) (err error) {
 		return fmt.Errorf("configuration root: %w", err)
 	}
 	// Validate every prerequisite before creating operator-visible state.
-	soul, err := readPrivateFile(filepath.Join(absRoot, "SOUL.md"), maxSoulBytes)
+	unixLayout := layout.Active(absRoot)
+	soulPath := filepath.Join(absRoot, "SOUL.md")
+	if unixLayout {
+		soulPath = filepath.Join(absRoot, "profiles", "default", "SOUL.md")
+	}
+	soul, err := readPrivateFile(soulPath, maxSoulBytes)
 	if err != nil {
 		return fmt.Errorf("read default SOUL.md: %w", err)
 	}
@@ -93,6 +100,22 @@ func runCreate(ctx context.Context, root, name string) (err error) {
 	}
 	if err := openProfileState(ctx, filepath.Join(dir, "state.db")); err != nil {
 		return err
+	}
+	if unixLayout {
+		reg, err := ownership.LoadRegistry(absRoot)
+		if err != nil {
+			return err
+		}
+		id, _, err := reg.EnsureProfile(name)
+		if err != nil {
+			return err
+		}
+		if err := ownership.SaveRegistry(absRoot, reg); err != nil {
+			return err
+		}
+		if _, err := ownership.ApplyProfile(absRoot, name, id); err != nil {
+			return err
+		}
 	}
 	created = false
 	return nil

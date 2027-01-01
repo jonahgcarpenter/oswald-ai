@@ -171,3 +171,20 @@ redirect targets, the read-before-write gate, write-sink scan classification (pr
 shell vs Python), profile-scope env retargeting (assign, unset, clear, and safe reads),
 reviewer verdicts and escalation, approval replay through every
 re-check, process lifecycle/retention, and cron validation.
+
+
+## Unix ownership boundary (`ownership/`)
+
+Under layout marker `.oswald/control/layout-version` >= 1, the global root is `0711` and
+`profiles/` is `0755`; every profile lives at `profiles/<name>` with its own UID/GID plus
+dedicated browser and MCP role UIDs in `.oswald/control/profile-uids.json`. The ownership
+planner maps the existing three file groups to root/profile modes (Protected `0700/0600`,
+System `0755/0644`, Agent profile-owned `0755/0644`, `state.db*` `0640 root:profileGID`,
+profile and `plugins/` roots sticky+setgid). Model-controlled processes drop to the profile
+UID via `SetProcessCredential`; terminal, execute_code, background processes, cron scripts,
+MCP stdio, and Chromium each use their profile/role credential. Control-created agent paths
+are chowned through `FixPathForAbsolute`, and startup `Repair*` routines skip tightening when
+the layout marker is active. `oswald profile migrate-perms [--apply]` plans/applies legacy
+default relocation and the ownership matrix; dry-run is the default and `--apply` requires
+root. `cliipc/` serves per-profile Unix sockets so a profile-UID CLI forwards protected/system
+mutations to root control with `SO_PEERCRED` identity checks.

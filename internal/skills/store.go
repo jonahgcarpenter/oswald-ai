@@ -175,12 +175,12 @@ func (s *Store) Create(name, description, body, category string) (Skill, error) 
 		_ = info
 		return Skill{}, fmt.Errorf("skill %q already exists: %w", name, errExists)
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, skillDirMode(dir)); err != nil {
 		return Skill{}, errStoreDown
 	}
 	content := fmt.Sprintf("---\nname: %s\ndescription: %s\nversion: 1.0.0\n---\n\n%s\n", name, quoted, strings.TrimSpace(body))
 	file := filepath.Join(dir, "SKILL.md")
-	if err := os.WriteFile(file, []byte(content), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(content), skillFileMode(file)); err != nil {
 		return Skill{}, errStoreDown
 	}
 	for _, skill := range resolveCatalog(scanRoots(s.managed), "") {
@@ -422,10 +422,10 @@ func (s *Store) CreateFile(name, filePath, content string) (Skill, error) {
 	if len(supportingFiles(skill.Dir)) >= maxSupportingFiles {
 		return Skill{}, fmt.Errorf("skill %q already lists %d supporting files: %w", skill.LoadName, maxSupportingFiles, errFileLimit)
 	}
-	if err := os.MkdirAll(filepath.Dir(abs), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(abs), skillDirMode(filepath.Dir(abs))); err != nil {
 		return Skill{}, errStoreDown
 	}
-	if err := os.WriteFile(abs, []byte(content), 0600); err != nil {
+	if err := os.WriteFile(abs, []byte(content), skillFileMode(abs)); err != nil {
 		return Skill{}, errStoreDown
 	}
 	return skill, nil

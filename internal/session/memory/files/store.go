@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 const separator = "§"
@@ -224,7 +225,7 @@ func readFile(dir, name string, limit int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() || memoryModeUnsafe(filepath.Join(dir, name), info.Mode()) {
 		return "", errNotRegular
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(limit*4+1)))
@@ -246,7 +247,11 @@ func writeFile(ctx context.Context, dir, name, content string) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err := f.Chmod(0600); err != nil {
+	fileMode := os.FileMode(0600)
+	if layout.ActiveForPath(filepath.Join(dir, name)) {
+		fileMode = 0644
+	}
+	if err := f.Chmod(fileMode); err != nil {
 		f.Close()
 		return err
 	}
@@ -279,6 +284,9 @@ func writeFile(ctx context.Context, dir, name, content string) error {
 // creating anything. Missing paths stay missing so creation remains lazy;
 // symlinks and foreign-owned paths are left for the fail-closed checks.
 func RepairProfile(root, profile string) {
+	if layout.ActiveForProfileRoot(root) {
+		return
+	}
 	if root == "" || profile == "" || !safeID.MatchString(profile) {
 		return
 	}
@@ -361,7 +369,11 @@ func (s *Store) withDir(ctx context.Context, userID string, create bool, fn func
 			if !create {
 				return errMissingUserDir
 			}
-			if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			createMode := os.FileMode(0700)
+			if layout.ActiveForProfileRoot(s.root) {
+				createMode = 0755
+			}
+			if err := os.Mkdir(path, createMode); err != nil && !errors.Is(err, os.ErrExist) {
 				return err
 			}
 			info, err = os.Lstat(path)
@@ -372,7 +384,7 @@ func (s *Store) withDir(ctx context.Context, userID string, create bool, fn func
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return errStoreUnsafe
 		}
-		if (path == dir || path == filepath.Dir(dir)) && info.Mode().Perm()&0077 != 0 {
+		if (path == dir || path == filepath.Dir(dir)) && memoryModeUnsafe(path, info.Mode()) {
 			return errStorePrivate
 		}
 	}
@@ -396,7 +408,11 @@ func (s *Store) locked(ctx context.Context, userID string, create bool, names []
 }
 
 func acquireLock(ctx context.Context, dir, name string) (*os.File, error) {
-	lock, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	lockMode := os.FileMode(0600)
+	if layout.ActiveForPath(dir) {
+		lockMode = 0644
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, lockMode)
 	if err != nil {
 		return nil, err
 	}
@@ -405,7 +421,7 @@ func acquireLock(ctx context.Context, dir, name string) (*os.File, error) {
 		lock.Close()
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() || memoryModeUnsafe(filepath.Join(dir, name), info.Mode()) {
 		lock.Close()
 		return nil, errLockUnsafe
 	}
@@ -429,4 +445,11 @@ func acquireLock(ctx context.Context, dir, name string) (*os.File, error) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+}
+
+func memoryModeUnsafe(path string, mode os.FileMode) bool {
+	if layout.ActiveForPath(path) {
+		return mode.Perm()&0022 != 0
+	}
+	return mode.Perm()&0077 != 0
 }

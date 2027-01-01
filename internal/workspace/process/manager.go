@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
@@ -172,20 +173,35 @@ func (m *Manager) Spawn(ownerRequest, command, workdir, scratch string, timeoutS
 	if err != nil {
 		return Info{}, err
 	}
-	if err := os.MkdirAll(base, 0700); err != nil {
+	dirMode := os.FileMode(0700)
+	if layout.ActiveForProfileRoot(m.root) {
+		dirMode = 0755
+	}
+	if err := os.MkdirAll(base, dirMode); err != nil {
+		return Info{}, err
+	}
+	if err := ownership.FixPathForAbsolute(base); err != nil {
 		return Info{}, err
 	}
 	id := newID()
 	dir := filepath.Join(base, id)
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := os.Mkdir(dir, dirMode); err != nil {
+		return Info{}, err
+	}
+	if err := ownership.FixPathForAbsolute(dir); err != nil {
 		return Info{}, err
 	}
 	shell := "/bin/sh"
 	if _, err := os.Stat(shell); err != nil {
 		return Info{}, errShellUnavailable
 	}
-	out, err := os.OpenFile(filepath.Join(dir, "output.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	outPath := filepath.Join(dir, "output.log")
+	out, err := os.OpenFile(outPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
+		return Info{}, err
+	}
+	if err := ownership.FixPathForAbsolute(outPath); err != nil {
+		out.Close()
 		return Info{}, err
 	}
 	cmd := exec.Command(shell, "-c", command)
@@ -715,7 +731,10 @@ func writeMeta(dir string, info Info) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(name, filepath.Join(dir, "meta.json"))
+	if err := os.Rename(name, filepath.Join(dir, "meta.json")); err != nil {
+		return err
+	}
+	return ownership.FixPathForAbsolute(filepath.Join(dir, "meta.json"))
 }
 
 func readMeta(dir string) (Info, error) {

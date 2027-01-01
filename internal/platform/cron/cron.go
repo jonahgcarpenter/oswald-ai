@@ -25,6 +25,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 // AllowedToolsets bounds enabled_toolsets entries.
@@ -329,7 +331,12 @@ func (s *Store) lockJobs() (unlock func()) {
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return release
 	}
-	f, err := os.OpenFile(filepath.Join(dir, ".jobs.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	cronMode, cronFileMode := os.FileMode(0700), os.FileMode(0600)
+	if layout.ActiveForProfileRoot(s.root) {
+		cronMode, cronFileMode = 0755, 0644
+	}
+	_ = cronMode
+	f, err := os.OpenFile(filepath.Join(dir, ".jobs.lock"), os.O_CREATE|os.O_RDWR, cronFileMode)
 	if err != nil {
 		return release
 	}
@@ -392,7 +399,11 @@ func (s *Store) saveJobs(jobs []Job) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	dirMode, fileMode := os.FileMode(0700), os.FileMode(0600)
+	if layout.ActiveForProfileRoot(s.root) {
+		dirMode, fileMode = 0755, 0644
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(jobs, "", "  ")
@@ -405,7 +416,7 @@ func (s *Store) saveJobs(jobs []Job) error {
 	}
 	name := tmp.Name()
 	defer os.Remove(name)
-	if err := tmp.Chmod(0600); err != nil {
+	if err := tmp.Chmod(fileMode); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -423,7 +434,7 @@ func (s *Store) saveJobs(jobs []Job) error {
 	if err := os.Rename(name, filepath.Join(dir, "jobs.json")); err != nil {
 		return err
 	}
-	if err := os.Chmod(filepath.Join(dir, "jobs.json"), 0600); err != nil {
+	if err := os.Chmod(filepath.Join(dir, "jobs.json"), fileMode); err != nil {
 		return err
 	}
 	return nil

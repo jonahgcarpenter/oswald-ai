@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 const maxSoulBytes = 1 << 20
@@ -49,6 +50,9 @@ func (s *Store) Read(ctx context.Context, owner string) (string, error) {
 // for the fail-closed checks in Read. Foreign-owned paths fail Chmod as
 // non-root and are likewise left for Read to reject.
 func RepairProfile(root, defaultSoul, profile string) {
+	if layout.ActiveForProfileRoot(root) {
+		return
+	}
 	repairSoulDir(root, profile)
 	repairSoulFile(filepath.Join(root, "SOUL.md"), "soul_file", profile)
 	if defaultSoul != "" {

@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // LaunchedBrowser owns a Chromium child process, its process group, and its
@@ -100,7 +102,7 @@ func LaunchChromium(ctx context.Context, binary string, extraArgs []string, prof
 	if err != nil {
 		return nil, err
 	}
-	launched, err := launchAt(ctx, binary, extraArgs, dir, false)
+	launched, err := launchAt(ctx, binary, extraArgs, dir, profileRoot, false)
 	if err != nil {
 		os.RemoveAll(dir)
 		return nil, err
@@ -147,7 +149,7 @@ func LaunchPersistent(ctx context.Context, binary string, extraArgs []string, pr
 		lock.Close()
 		return nil, err
 	}
-	launched, err := launchAt(ctx, binary, extraArgs, dir, true)
+	launched, err := launchAt(ctx, binary, extraArgs, dir, profileRoot, true)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -242,7 +244,7 @@ func RestoreReplacement(profileRoot, previous string) {
 	}
 }
 
-func launchAt(ctx context.Context, binary string, extraArgs []string, dir string, persistent bool) (*LaunchedBrowser, error) {
+func launchAt(ctx context.Context, binary string, extraArgs []string, dir, profileRoot string, persistent bool) (*LaunchedBrowser, error) {
 	port, err := freePort()
 	if err != nil {
 		return nil, err
@@ -263,6 +265,10 @@ func launchAt(ctx context.Context, binary string, extraArgs []string, dir string
 	}
 	args = append(args, withSandboxBypass(extraArgs)...)
 	cmd := exec.Command(binary, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredentialRole(profileRoot, ownership.RoleBrowser, cmd.SysProcAttr); err != nil {
+		return nil, err
+	}
 	cmd.Env = ScrubBrowserEnv()
 	cmd.Stdout = nil
 	exit, capture, err := startBrowserProcess(cmd)

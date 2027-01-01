@@ -688,7 +688,7 @@ func RemoveSkill(profileRoot, name string, full bool) error {
 // backupSkill moves the previous tree aside before a forced replace.
 func backupSkill(profileRoot, name, dest string) (string, error) {
 	backupRoot := filepath.Join(profileRoot, hubBackupDirName)
-	if err := os.MkdirAll(backupRoot, 0700); err != nil {
+	if err := os.MkdirAll(backupRoot, skillDirMode(backupRoot)); err != nil {
 		return "", fmt.Errorf("prepare skill backup: %w", err)
 	}
 	backup := filepath.Join(backupRoot, name+"-"+hubTimestamp())
@@ -709,7 +709,7 @@ func copySkillTree(src, dest string) error {
 		rel, err := filepath.Rel(src, path)
 		if err != nil || rel == "." {
 			if err == nil {
-				return os.MkdirAll(dest, 0700)
+				return os.MkdirAll(dest, skillDirMode(dest))
 			}
 			return err
 		}
@@ -724,7 +724,7 @@ func copySkillTree(src, dest string) error {
 		}
 		target := filepath.Join(dest, rel)
 		if entry.IsDir() {
-			return os.MkdirAll(target, 0700)
+			return os.MkdirAll(target, skillDirMode(target))
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			return errBundleSymlink
@@ -743,7 +743,7 @@ func copySkillTree(src, dest string) error {
 		if len(data) > maxHubFileBytes {
 			return errBundleSize
 		}
-		return os.WriteFile(target, data, 0600)
+		return os.WriteFile(target, data, skillFileMode(target))
 	})
 	if err != nil {
 		_ = os.RemoveAll(dest)

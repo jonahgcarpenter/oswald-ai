@@ -22,8 +22,10 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/prune"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	_ "golang.org/x/image/webp"
 	"golang.org/x/sys/unix"
 )
@@ -65,6 +67,9 @@ func logImageRepair(profile, artifact string, before os.FileMode) {
 // creating anything. Missing paths stay missing; symlinks and foreign-owned
 // paths are left for the fail-closed checks.
 func RepairProfile(root, profile string) {
+	if layout.ActiveForProfileRoot(root) {
+		return
+	}
 	if strings.TrimSpace(root) == "" || strings.TrimSpace(profile) == "" {
 		return
 	}
@@ -133,6 +138,11 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 	if err := ctx.Err(); err != nil {
 		return -1, err
 	}
+	unixLayout := layout.ActiveForPath(path)
+	dirMode := uint32(0700)
+	if unixLayout {
+		dirMode = 0755
+	}
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
@@ -146,7 +156,7 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 			continue
 		}
 		if create {
-			if e := unix.Mkdirat(fd, part, 0700); e != nil && e != unix.EEXIST {
+			if e := unix.Mkdirat(fd, part, dirMode); e != nil && e != unix.EEXIST {
 				err = e
 				break
 			}
@@ -159,8 +169,14 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 		if i >= len(parts)-privateParts {
 			var stat unix.Stat_t
 			err = unix.Fstat(next, &stat)
-			if err == nil && stat.Mode&0077 != 0 {
-				err = errUnsafeDirectory
+			if err == nil {
+				if unixLayout {
+					if stat.Mode&0022 != 0 {
+						err = errUnsafeDirectory
+					}
+				} else if stat.Mode&0077 != 0 {
+					err = errUnsafeDirectory
+				}
 			}
 			if err != nil {
 				unix.Close(next)
@@ -173,6 +189,9 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 	if err != nil {
 		unix.Close(fd)
 		return -1, err
+	}
+	if create && unixLayout {
+		_ = ownership.FixPathForAbsolute(path)
 	}
 	return fd, nil
 }
@@ -224,12 +243,17 @@ func (c *Cache) Save(ctx context.Context, userID string, data []byte, mime strin
 		return "", err
 	}
 	defer unix.Close(fd)
+	unixLayout := layout.ActiveForPath(dir)
+	fileMode := uint32(0600)
+	if unixLayout {
+		fileMode = 0644
+	}
 	id, err := token()
 	if err != nil {
 		return "", err
 	}
 	tmp := ".tmp-" + id
-	out, err := unix.Openat(fd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	out, err := unix.Openat(fd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, fileMode)
 	if err != nil {
 		return "", err
 	}
@@ -256,7 +280,11 @@ func (c *Cache) Save(ctx context.Context, userID string, data []byte, mime strin
 	if err := unix.Fsync(fd); err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, name), nil
+	final := filepath.Join(dir, name)
+	if unixLayout {
+		_ = ownership.FixPathForAbsolute(final)
+	}
+	return final, nil
 }
 
 // SaveAsset stores an image under a stable, opaque name scoped to userID.
@@ -275,6 +303,11 @@ func (c *Cache) SaveAsset(ctx context.Context, userID, assetID string, data []by
 		return "", err
 	}
 	defer unix.Close(fd)
+	unixLayout := layout.ActiveForPath(dir)
+	assetFileMode := uint32(0600)
+	if unixLayout {
+		assetFileMode = 0644
+	}
 	if err := lockDirectory(ctx, fd); err != nil {
 		return "", err
 	}
@@ -300,7 +333,7 @@ func (c *Cache) SaveAsset(ctx context.Context, userID, assetID string, data []by
 			f.Close()
 			return "", statErr
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		if !info.Mode().IsRegular() || (unixLayout && info.Mode().Perm()&0022 != 0) || (!unixLayout && info.Mode().Perm()&0077 != 0) {
 			f.Close()
 			return "", errCacheUnsafe
 		}
@@ -329,7 +362,7 @@ func (c *Cache) SaveAsset(ctx context.Context, userID, assetID string, data []by
 		return "", err
 	}
 	tmp := ".tmp-" + id
-	out, err := unix.Openat(fd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	out, err := unix.Openat(fd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, assetFileMode)
 	if err != nil {
 		return "", err
 	}
@@ -360,7 +393,11 @@ func (c *Cache) SaveAsset(ctx context.Context, userID, assetID string, data []by
 	if err := unix.Fsync(fd); err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, name), nil
+	final := filepath.Join(dir, name)
+	if unixLayout {
+		_ = ownership.FixPathForAbsolute(final)
+	}
+	return final, nil
 }
 
 // Resolve reads only an unexpired, private cache image owned by userID.

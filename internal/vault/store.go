@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 // Item kinds. Login and address items are fillable; payment items can be
@@ -148,6 +149,9 @@ func repairVaultFile(path, profile, artifact string) {
 // creating anything. Missing paths stay missing; symlinks and foreign-owned
 // paths are left for the fail-closed checks.
 func RepairProfile(profileRoot, profile string) {
+	if layout.ActiveForProfileRoot(profileRoot) {
+		return
+	}
 	if strings.TrimSpace(profileRoot) == "" || strings.TrimSpace(profile) == "" {
 		return
 	}

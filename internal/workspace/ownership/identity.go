@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/policy"
 )
 
@@ -18,23 +19,19 @@ var ErrRegistryMissing = errors.New("profile ownership registry is missing")
 // GlobalAndProfile maps a profile root under <global>/profiles/<name> to its
 // global root and profile name. Legacy roots outside profiles/ return false.
 func GlobalAndProfile(profileRoot string) (globalRoot, profile string, ok bool) {
-	if profileRoot == "" {
+	global, ok := layout.GlobalForProfileRoot(profileRoot)
+	if !ok {
 		return "", "", false
 	}
 	abs, err := filepath.Abs(profileRoot)
 	if err != nil {
 		return "", "", false
 	}
-	abs = filepath.Clean(abs)
-	parent := filepath.Dir(abs)
-	if filepath.Base(parent) != "profiles" {
-		return "", "", false
-	}
-	name := filepath.Base(abs)
+	name := filepath.Base(filepath.Clean(abs))
 	if !validProfileDirName(name) {
 		return "", "", false
 	}
-	return filepath.Dir(parent), name, true
+	return global, name, true
 }
 
 func validProfileDirName(name string) bool {
@@ -53,6 +50,12 @@ func validProfileDirName(name string) bool {
 // when running as root under the new layout. Non-root processes and legacy
 // roots return nil so ordinary tests and runtime stay unchanged.
 func CredentialForProfileRoot(profileRoot string) (*syscall.Credential, error) {
+	return CredentialForRole(profileRoot, RoleProfile)
+}
+
+// CredentialForRole returns the credential for a profile role (profile,
+// browser, or mcp). Non-root/legacy execution returns nil.
+func CredentialForRole(profileRoot string, role Role) (*syscall.Credential, error) {
 	if os.Geteuid() != 0 {
 		return nil, nil
 	}
@@ -73,13 +76,48 @@ func CredentialForProfileRoot(profileRoot string) (*syscall.Credential, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w for profile %q", ErrRegistryMissing, profile)
 	}
-	return &syscall.Credential{Uid: uint32(id.UID), Gid: uint32(id.GID), Groups: []uint32{uint32(id.GID)}}, nil
+	uid, gid := id.UID, id.GID
+	switch role {
+	case RoleBrowser:
+		if id.Browser == nil {
+			return nil, fmt.Errorf("%w for profile %q browser role", ErrRegistryMissing, profile)
+		}
+		uid, gid = id.Browser.UID, id.Browser.GID
+	case RoleMCP:
+		if id.MCP == nil {
+			return nil, fmt.Errorf("%w for profile %q MCP role", ErrRegistryMissing, profile)
+		}
+		uid, gid = id.MCP.UID, id.MCP.GID
+	case RoleProfile:
+	default:
+		return nil, fmt.Errorf("ownership: unknown role %q", role)
+	}
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{uint32(gid)}}, nil
+}
+
+// IdentityForProfileRoot loads the full identity (profile + roles) for a root.
+func IdentityForProfileRoot(profileRoot string) (Identity, bool, error) {
+	global, profile, ok := GlobalAndProfile(profileRoot)
+	if !ok {
+		return Identity{}, false, nil
+	}
+	reg, err := LoadRegistry(global)
+	if err != nil {
+		return Identity{}, false, err
+	}
+	id, ok := reg.ProfileIDs(profile)
+	return id, ok, nil
 }
 
 // SetProcessCredential installs the profile credential on a child process.
 // It is a no-op outside root/new-layout execution.
 func SetProcessCredential(profileRoot string, attr *syscall.SysProcAttr) error {
-	cred, err := CredentialForProfileRoot(profileRoot)
+	return SetProcessCredentialRole(profileRoot, RoleProfile, attr)
+}
+
+// SetProcessCredentialRole installs the credential for one profile role.
+func SetProcessCredentialRole(profileRoot string, role Role, attr *syscall.SysProcAttr) error {
+	cred, err := CredentialForRole(profileRoot, role)
 	if err != nil || cred == nil {
 		return err
 	}
@@ -104,6 +142,13 @@ func FixPath(profileRoot, path string) error {
 	if cred == nil {
 		return nil
 	}
+	id, ok, err := IdentityForProfileRoot(profileRoot)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		id = Identity{UID: int(cred.Uid), GID: int(cred.Gid)}
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -111,7 +156,7 @@ func FixPath(profileRoot, path string) error {
 	entry := Entry{Path: path, Group: policy.Classify(path, profileRoot)}
 	if info.Mode()&os.ModeSymlink != 0 {
 		entry.Symlink = true
-		entry.UID, entry.GID = ownerForGroup(entry.Group, Identity{UID: int(cred.Uid), GID: int(cred.Gid)})
+		entry.UID, entry.GID = ownerForPath(profileRoot, path, entry.Group, id)
 		return applyEntries([]Entry{entry})
 	}
 	executable := info.Mode().Perm()&0111 != 0
@@ -121,19 +166,19 @@ func FixPath(profileRoot, path string) error {
 			entry.Group = policy.GroupSystem
 			entry.Mode = modeMixedContainer
 			entry.UID = defaultControlOwner
-			entry.GID = int(cred.Gid)
+			entry.GID = id.GID
 		} else {
 			entry.Mode = dirMode(entry.Group)
-			entry.UID, entry.GID = ownerForGroup(entry.Group, Identity{UID: int(cred.Uid), GID: int(cred.Gid)})
+			entry.UID, entry.GID = ownerForPath(profileRoot, path, entry.Group, id)
 		}
 	} else {
 		if isStateDBBase(filepath.Base(path)) && entry.Group == policy.GroupSystem {
 			entry.Mode = modeStateDBFile
 			entry.UID = defaultControlOwner
-			entry.GID = int(cred.Gid)
+			entry.GID = id.GID
 		} else {
 			entry.Mode = fileMode(entry.Group, executable)
-			entry.UID, entry.GID = ownerForGroup(entry.Group, Identity{UID: int(cred.Uid), GID: int(cred.Gid)})
+			entry.UID, entry.GID = ownerForPath(profileRoot, path, entry.Group, id)
 		}
 	}
 	return applyEntries([]Entry{entry})

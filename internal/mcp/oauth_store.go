@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 // mcpDirName is the profile-local parent holding all MCP private material.
@@ -186,6 +187,9 @@ func repairTokenFile(path, profile, server, artifact string) {
 // owns mcp/<server>/ (OAuth tokens or a stdio home); unknown subdirectories
 // with valid server names are repaired the same way.
 func RepairTokens(profileRoot, profile string, servers []string) {
+	if layout.ActiveForProfileRoot(profileRoot) {
+		return
+	}
 	if strings.TrimSpace(profileRoot) == "" || strings.TrimSpace(profile) == "" {
 		return
 	}

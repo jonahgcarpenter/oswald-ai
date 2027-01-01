@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/prune"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	"golang.org/x/sys/unix"
 )
 
@@ -112,11 +114,17 @@ func logCacheRepair(profile, artifact string, before os.FileMode) {
 // creating anything. Missing paths stay missing; symlinks and foreign-owned
 // paths are left for the fail-closed checks.
 func RepairProfile(root, profile string) {
+	if layout.ActiveForProfileRoot(root) {
+		return
+	}
 	repairKind(root, profile, kindDocuments)
 }
 
 // RepairMediaProfile tightens permissions on existing cached media.
 func RepairMediaProfile(root, profile string) {
+	if layout.ActiveForProfileRoot(root) {
+		return
+	}
 	repairKind(root, profile, kindMedia)
 }
 
@@ -192,6 +200,11 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 	if err := ctx.Err(); err != nil {
 		return -1, err
 	}
+	unixLayout := layout.ActiveForPath(path)
+	dirMode := uint32(0700)
+	if unixLayout {
+		dirMode = 0755
+	}
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, err
@@ -205,7 +218,7 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 			continue
 		}
 		if create {
-			if e := unix.Mkdirat(fd, part, 0700); e != nil && e != unix.EEXIST {
+			if e := unix.Mkdirat(fd, part, dirMode); e != nil && e != unix.EEXIST {
 				err = e
 				break
 			}
@@ -218,8 +231,14 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 		if i >= len(parts)-privateParts {
 			var stat unix.Stat_t
 			err = unix.Fstat(next, &stat)
-			if err == nil && stat.Mode&0077 != 0 {
-				err = errUnsafeDirectory
+			if err == nil {
+				if unixLayout {
+					if stat.Mode&0022 != 0 {
+						err = errUnsafeDirectory
+					}
+				} else if stat.Mode&0077 != 0 {
+					err = errUnsafeDirectory
+				}
 			}
 			if err != nil {
 				unix.Close(next)
@@ -232,6 +251,9 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 	if err != nil {
 		unix.Close(fd)
 		return -1, err
+	}
+	if create && unixLayout {
+		_ = ownership.FixPathForAbsolute(path)
 	}
 	return fd, nil
 }
@@ -279,12 +301,17 @@ func (c *Cache) Save(ctx context.Context, userID, filename string, data []byte) 
 		return "", err
 	}
 	defer unix.Close(fd)
+	unixLayout := layout.ActiveForPath(dir)
+	fileMode := uint32(0600)
+	if unixLayout {
+		fileMode = 0644
+	}
 	id, err := token()
 	if err != nil {
 		return "", err
 	}
 	tmp := ".tmp-" + id
-	out, err := unix.Openat(fd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	out, err := unix.Openat(fd, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, fileMode)
 	if err != nil {
 		return "", err
 	}
@@ -311,7 +338,11 @@ func (c *Cache) Save(ctx context.Context, userID, filename string, data []byte) 
 	if err := unix.Fsync(fd); err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, name), nil
+	final := filepath.Join(dir, name)
+	if unixLayout {
+		_ = ownership.FixPathForAbsolute(final)
+	}
+	return final, nil
 }
 
 // Resolve reads only an unexpired, private cached document owned by userID.
@@ -336,7 +367,8 @@ func (c *Cache) Resolve(ctx context.Context, userID, path string) ([]byte, strin
 		return nil, "", err
 	}
 	now := c.now()
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > int64(c.maxBytes()) || info.ModTime().After(now) || now.Sub(info.ModTime()) >= lifetime {
+	resolvedLayout := layout.ActiveForPath(path)
+	if !info.Mode().IsRegular() || (resolvedLayout && info.Mode().Perm()&0022 != 0) || (!resolvedLayout && info.Mode().Perm()&0077 != 0) || info.Size() > int64(c.maxBytes()) || info.ModTime().After(now) || now.Sub(info.ModTime()) >= lifetime {
 		return nil, "", errCacheExpired
 	}
 	data, err := io.ReadAll(io.LimitReader(f, int64(c.maxBytes())+1))

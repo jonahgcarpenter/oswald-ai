@@ -14,11 +14,11 @@ func TestRegistryAllocatesStableUniqueIDsAndPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	bob, allocated, err := reg.EnsureProfile("bob")
-	if err != nil || !allocated || bob.UID != UIDBase || bob.GID != UIDBase {
+	if err != nil || !allocated || bob.UID != UIDBase || bob.GID != UIDBase || bob.Browser == nil || bob.Browser.UID != UIDBase+1 || bob.MCP == nil || bob.MCP.UID != UIDBase+2 {
 		t.Fatalf("bob = %+v allocated=%t err=%v", bob, allocated, err)
 	}
 	alice, allocated, err := reg.EnsureProfile("alice")
-	if err != nil || !allocated || alice.UID != UIDBase+1 || alice.GID != UIDBase+1 {
+	if err != nil || !allocated || alice.UID != UIDBase+3 || alice.GID != UIDBase+3 || alice.Browser == nil || alice.Browser.UID != UIDBase+4 || alice.MCP == nil || alice.MCP.UID != UIDBase+5 {
 		t.Fatalf("alice = %+v allocated=%t err=%v", alice, allocated, err)
 	}
 	again, allocated, err := reg.EnsureProfile("bob")
@@ -39,11 +39,14 @@ func TestRegistryAllocatesStableUniqueIDsAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := loaded.ProfileIDs("alice"); !ok || got != alice {
+	if got, ok := loaded.ProfileIDs("alice"); !ok || got.UID != alice.UID || got.GID != alice.GID || got.Browser == nil || got.Browser.UID != alice.Browser.UID || got.MCP == nil || got.MCP.UID != alice.MCP.UID {
 		t.Fatalf("loaded alice = %+v ok=%v", got, ok)
 	}
-	if _, _, err := loaded.EnsureProfile("default"); err == nil {
-		t.Fatal("reserved default name accepted")
+	if id, allocated, err := loaded.EnsureProfile("default"); err != nil || !allocated || id.UID <= UIDBase {
+		t.Fatalf("default profile identity = %+v allocated=%t err=%v", id, allocated, err)
+	}
+	if _, _, err := loaded.EnsureProfile("Bad"); err == nil {
+		t.Fatal("invalid profile name accepted")
 	}
 	if err := WriteLayoutVersion(root, CurrentLayoutVersion); err != nil {
 		t.Fatal(err)
@@ -84,7 +87,9 @@ func TestPlanProfileMapsThreeGroupsAndStateDBException(t *testing.T) {
 	if err := os.Chmod(filepath.Join(root, ".local/bin/tool"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	id := Identity{UID: 20007, GID: 20007}
+	browser := &RoleIdentity{UID: 20008, GID: 20008}
+	mcp := &RoleIdentity{UID: 20009, GID: 20009}
+	id := Identity{UID: 20007, GID: 20007, Browser: browser, MCP: mcp}
 	report, err := PlanProfile(global, "bob", id)
 	if err != nil {
 		t.Fatal(err)
@@ -105,12 +110,12 @@ func TestPlanProfileMapsThreeGroupsAndStateDBException(t *testing.T) {
 	}
 	assert(".", true, modeProfileRoot, 0, id.GID)
 	assert("plugins", true, modeMixedContainer, 0, id.GID)
-	assert("mcp", true, modeProtectedDir, 0, 0)
-	assert("browser", true, modeProtectedDir, 0, 0)
+	assert("mcp", true, modeProtectedDir, 20009, 20009)
+	assert("browser", true, modeProtectedDir, 20008, 20008)
 	assert("vault", true, modeProtectedDir, 0, 0)
 	assert(".env", false, modeProtectedFile, 0, 0)
 	assert("config.yaml", false, modeProtectedFile, 0, 0)
-	assert("mcp/gmail/token.json", false, modeProtectedFile, 0, 0)
+	assert("mcp/gmail/token.json", false, modeProtectedFile, 20009, 20009)
 	assert("state.db", false, modeStateDBFile, 0, id.GID)
 	assert("state.db-wal", false, modeStateDBFile, 0, id.GID)
 	assert("skills/ops", true, modeSystemDir, 0, 0)
@@ -162,6 +167,43 @@ func TestPlanGlobalSelectsOnlyGlobalConfigAsProtected(t *testing.T) {
 		entry, ok := byRel[rel]
 		if !ok || entry.Mode != modeGlobalConfig || entry.UID != 0 || entry.GID != 0 {
 			t.Fatalf("global config %s = %+v ok=%v", rel, entry, ok)
+		}
+	}
+}
+func TestLegacyDefaultRelocationPlan(t *testing.T) {
+	global := filepath.Join(t.TempDir(), ".oswald")
+	for _, d := range []string{"profiles", "cache/media", "browser"} {
+		if err := os.MkdirAll(filepath.Join(global, d), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"config.yaml", ".env", "SOUL.md", "state.db", "cache/media/pic.png", "browser/Cookies"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(global, f)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(global, f), []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	moves, err := MigrateLegacyDefault(global, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"SOUL.md": true, "state.db": true, "cache": true, "browser": true}
+	if len(moves) != len(want) {
+		t.Fatalf("moves = %v", moves)
+	}
+	for _, name := range moves {
+		if !want[name] {
+			t.Fatalf("unexpected move %q", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(global, "profiles", "default")); !os.IsNotExist(err) {
+		t.Fatal("dry-run moved entries")
+	}
+	if os.Geteuid() != 0 {
+		if _, err := MigrateLegacyDefault(global, true); !errors.Is(err, ErrRootRequired) {
+			t.Fatalf("non-root apply error = %v", err)
 		}
 	}
 }

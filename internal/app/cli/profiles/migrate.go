@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
@@ -30,6 +30,23 @@ func migratePerms(root string, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "profile migrate-perms failed: %v\n", err)
 		return exitError
+	}
+	if !layout.Active(absRoot) {
+		moves, err := ownership.MigrateLegacyDefault(absRoot, false)
+		if err != nil {
+			fmt.Fprintf(stderr, "profile migrate-perms failed: %v\n", err)
+			return exitError
+		}
+		if len(moves) > 0 && *apply {
+			if os.Geteuid() != 0 {
+				fmt.Fprintln(stderr, "profile migrate-perms --apply requires root")
+				return exitError
+			}
+			if _, err := ownership.MigrateLegacyDefault(absRoot, true); err != nil {
+				fmt.Fprintf(stderr, "profile migrate-perms failed: %v\n", err)
+				return exitError
+			}
+		}
 	}
 	names, err := profileNames(filepath.Join(absRoot, "profiles"))
 	if err != nil {
@@ -111,7 +128,7 @@ func profileNames(profilesRoot string) ([]string, error) {
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("unexpected non-directory profile entry")
 		}
-		if !config.ValidProfileName(entry.Name()) {
+		if !ownership.ValidProfileName(entry.Name()) {
 			return nil, fmt.Errorf("invalid profile directory name")
 		}
 		names = append(names, entry.Name())

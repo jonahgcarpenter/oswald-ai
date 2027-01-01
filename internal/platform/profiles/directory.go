@@ -197,6 +197,9 @@ func (d *Directory) Config(name string) (*config.Config, bool) {
 		return nil, false
 	}
 	if name == "default" {
+		if profile, ok := global.Profiles["default"]; ok {
+			return profile, true
+		}
 		return global, true
 	}
 	profile, ok := global.Profiles[name]

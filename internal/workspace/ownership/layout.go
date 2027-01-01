@@ -194,7 +194,7 @@ func PlanProfile(globalRoot, profile string, identity Identity) (*Report, error)
 		if info.Mode()&os.ModeSymlink != 0 {
 			entry.Symlink = true
 			entry.Group = policy.Classify(path, root)
-			entry.UID, entry.GID = ownerForGroup(entry.Group, identity)
+			entry.UID, entry.GID = ownerForPath(root, path, entry.Group, identity)
 			report.Entries = append(report.Entries, entry)
 			return nil
 		}
@@ -216,7 +216,7 @@ func PlanProfile(globalRoot, profile string, identity Identity) (*Report, error)
 			default:
 				entry.Group = policy.Classify(path, root)
 				entry.Mode = dirMode(entry.Group)
-				entry.UID, entry.GID = ownerForGroup(entry.Group, identity)
+				entry.UID, entry.GID = ownerForPath(root, path, entry.Group, identity)
 			}
 			report.Entries = append(report.Entries, entry)
 			return nil
@@ -233,7 +233,7 @@ func PlanProfile(globalRoot, profile string, identity Identity) (*Report, error)
 			entry.Special = "state-db"
 		} else {
 			entry.Mode = fileMode(entry.Group, executable)
-			entry.UID, entry.GID = ownerForGroup(entry.Group, identity)
+			entry.UID, entry.GID = ownerForPath(root, path, entry.Group, identity)
 		}
 		report.Entries = append(report.Entries, entry)
 		return nil
@@ -277,6 +277,27 @@ func applyEntries(entries []Entry) error {
 		}
 	}
 	return nil
+}
+
+func ownerForPath(root, path string, group policy.Group, identity Identity) (int, int) {
+	if group != policy.GroupProtected {
+		return ownerForGroup(group, identity)
+	}
+	rel, err := filepath.Rel(root, path)
+	if err == nil {
+		first := strings.Split(filepath.ToSlash(rel), "/")[0]
+		switch first {
+		case "browser":
+			if identity.Browser != nil {
+				return identity.Browser.UID, identity.Browser.GID
+			}
+		case "mcp":
+			if identity.MCP != nil {
+				return identity.MCP.UID, identity.MCP.GID
+			}
+		}
+	}
+	return defaultControlOwner, defaultControlGroup
 }
 
 func ownerForGroup(group policy.Group, identity Identity) (int, int) {

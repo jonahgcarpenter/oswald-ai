@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 // OswaldHomeEnv carries the calling profile's root into operator CLI
@@ -33,10 +35,32 @@ func InferScopeFromHome(home string) (globalRoot, profile string, ok bool) {
 		return "", "", false
 	}
 	abs = filepath.Clean(abs)
-	if filepath.Base(filepath.Dir(abs)) == "profiles" && ValidProfileName(filepath.Base(abs)) {
-		return filepath.Dir(filepath.Dir(abs)), filepath.Base(abs), true
+	if filepath.Base(filepath.Dir(abs)) == "profiles" {
+		name := filepath.Base(abs)
+		global := filepath.Dir(filepath.Dir(abs))
+		if name == "default" && layout.Active(global) {
+			return global, name, true
+		}
+		if ValidProfileName(name) {
+			return global, name, true
+		}
 	}
 	return abs, "default", true
+}
+
+// namedProfileHome reports whether home is a profile directory under
+// <global>/profiles/<name>, as opposed to the legacy global/default root.
+func namedProfileHome(home string) bool {
+	trimmed := strings.TrimSpace(home)
+	if trimmed == "" {
+		return false
+	}
+	abs, err := filepath.Abs(trimmed)
+	if err != nil {
+		return false
+	}
+	abs = filepath.Clean(abs)
+	return filepath.Base(filepath.Dir(abs)) == "profiles" && (ValidProfileName(filepath.Base(abs)) || filepath.Base(abs) == "default")
 }
 
 // ResolveGlobalRoot resolves the configuration root for an operator CLI
@@ -75,7 +99,11 @@ func ResolveReadProfile(flagProfile string) (string, error) {
 		if name != "default" && !ValidProfileName(name) {
 			return "", fmt.Errorf("invalid profile name %q: %w", flagProfile, errManagedProfileName)
 		}
-		if _, inferred, ok := InferScopeFromHome(os.Getenv(OswaldHomeEnv)); ok {
+		if home := os.Getenv(OswaldHomeEnv); namedProfileHome(home) {
+			if _, inferred, ok := InferScopeFromHome(home); ok && name != inferred {
+				return "", fmt.Errorf("oswald: --profile %q does not match current profile %q: %w", name, inferred, errManagedProfileScope)
+			}
+		} else if _, inferred, ok := InferScopeFromHome(home); ok {
 			if inferred != "default" && name != inferred {
 				return "", fmt.Errorf("oswald: --profile %q does not match current profile %q: %w", name, inferred, errManagedProfileScope)
 			}
@@ -94,7 +122,12 @@ func ResolveReadProfile(flagProfile string) (string, error) {
 // a named profile's agent must not reshape shared state. A local operator
 // invocation without OSWALD_HOME is unaffected.
 func RequireDefaultScope() error {
-	if _, inferred, ok := InferScopeFromHome(os.Getenv(OswaldHomeEnv)); ok {
+	home := os.Getenv(OswaldHomeEnv)
+	if namedProfileHome(home) {
+		_, inferred, _ := InferScopeFromHome(home)
+		return fmt.Errorf("oswald: global configuration can only be changed from the operator/global scope (current profile %q): %w", inferred, errManagedGlobalScope)
+	}
+	if _, inferred, ok := InferScopeFromHome(home); ok {
 		if inferred != "default" {
 			return fmt.Errorf("oswald: global configuration can only be changed from the default profile scope (current profile %q): %w", inferred, errManagedGlobalScope)
 		}

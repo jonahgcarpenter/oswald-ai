@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 // ProfileRoute binds a transport-authenticated identity to an operator profile.
@@ -624,12 +626,15 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 	if err != nil {
 		return nil, withConfigSource(configErr("config_dir_unavailable", ""), "global_root")
 	}
-	if repair {
-		if err := privateDirectory(root, "global_root", "default"); err != nil {
+	unixLayout := layout.Active(root)
+	if !unixLayout {
+		if repair {
+			if err := privateDirectory(root, "global_root", "default"); err != nil {
+				return nil, err
+			}
+		} else if err := strictPrivateDirectory(root, "global_root", "default"); err != nil {
 			return nil, err
 		}
-	} else if err := strictPrivateDirectory(root, "global_root", "default"); err != nil {
-		return nil, err
 	}
 	if repair {
 		repairPrivateFile(filepath.Join(root, "config.yaml"), "global_config", "default")
@@ -703,7 +708,7 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 			}
 			seen[key] = true
 			cfg.ProfileRoutes = append(cfg.ProfileRoutes, route)
-			if route.Profile != "default" {
+			if route.Profile != "default" || unixLayout {
 				names[route.Profile] = true
 			}
 		}
@@ -802,14 +807,19 @@ func loadProfiles(root string, repair bool) (*Config, error) {
 	if cfg.DiscordToken == "" && cfg.BlueBubblesListenPort == "" && cfg.OpenAIListenPort == "" {
 		return nil, configErr("config_gateway_unavailable", "")
 	}
+	if unixLayout {
+		names["default"] = true
+	}
 	for name := range names {
 		profileRoot := filepath.Join(root, "profiles", name)
-		if repair {
-			if err := privateDirectory(profileRoot, "profile_root", name); err != nil {
+		if !unixLayout {
+			if repair {
+				if err := privateDirectory(profileRoot, "profile_root", name); err != nil {
+					return nil, err
+				}
+			} else if err := strictPrivateDirectory(profileRoot, "profile_root", name); err != nil {
 				return nil, err
 			}
-		} else if err := strictPrivateDirectory(profileRoot, "profile_root", name); err != nil {
-			return nil, err
 		}
 		if repair {
 			repairPrivateFile(filepath.Join(profileRoot, "config.yaml"), "profile_config", name)

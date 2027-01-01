@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/api"
 	cliconfig "github.com/jonahgcarpenter/oswald-ai/internal/app/cli/config"
@@ -27,6 +28,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/setup"
 	cliskills "github.com/jonahgcarpenter/oswald-ai/internal/app/cli/skills"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/tools"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/cliipc"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
@@ -59,6 +61,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(rest) == 0 {
 		usage(stderr)
 		return exitUsage
+	}
+	if home := os.Getenv(config.OswaldHomeEnv); home != "" {
+		if global, profile, ok := config.InferScopeFromHome(home); ok && global == root && profile != "" && rest[0] != "help" {
+			if handled, code, forwardErr := cliipc.Forward(ctx, root, profile, rest, stdin, stdout, stderr); handled {
+				if forwardErr != nil {
+					fmt.Fprintf(stderr, "%v\n", forwardErr)
+				}
+				return code
+			}
+		}
 	}
 	switch rest[0] {
 	case "setup":

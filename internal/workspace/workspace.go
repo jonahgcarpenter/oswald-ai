@@ -22,6 +22,7 @@ import (
 	"syscall"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
@@ -326,6 +327,9 @@ func ReadRegularFile(abs string) ([]byte, error) {
 // first tool use; symlinks and non-directories are left for the fail-closed
 // checks elsewhere.
 func RepairCache(root, profile string, log *config.Logger) {
+	if layout.ActiveForProfileRoot(root) {
+		return
+	}
 	logger := log
 	if logger == nil {
 		logger = config.NewLogger(config.LevelWarn)
