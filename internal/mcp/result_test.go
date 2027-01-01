@@ -98,9 +98,12 @@ func TestFlattenToolResultTextStructuredErrorAndEmpty(t *testing.T) {
 	if err == nil || err.Error() != "MCP tool reported failure (category: remote_tool). Review the arguments before retrying" || toolErr.Content != "" || toolErr.Outcome != "" {
 		t.Fatalf("flatten error result = %+v, %v", toolErr, err)
 	}
-	remoteErr, err := flattenToolResult(&gomcp.CallToolResult{IsError: true, Content: []gomcp.Content{&gomcp.TextContent{Text: "remote secret failure detail"}}})
-	if err == nil || strings.Contains(err.Error(), "remote secret") || remoteErr.Content != "" || remoteErr.Outcome != "" {
-		t.Fatalf("remote error leaked: result=%+v err=%v", remoteErr, err)
+	remoteErr, err := flattenToolResult(&gomcp.CallToolResult{IsError: true, Content: []gomcp.Content{&gomcp.TextContent{Text: `{"success":false,"error":{"code":"BPS_ACKNOWLEDGMENT_REQUIRED"}}`}}})
+	if err != nil {
+		t.Fatalf("flatten remote error returned error: %v", err)
+	}
+	if remoteErr.Content != `{"success":false,"error":{"code":"BPS_ACKNOWLEDGMENT_REQUIRED"}}` || remoteErr.Outcome != governance.OutcomeUnproductive || remoteErr.ReasonCode != remoteToolErrorReason {
+		t.Fatalf("flatten remote error result = %+v", remoteErr)
 	}
 
 	empty, err := flattenToolResult(&gomcp.CallToolResult{})
@@ -132,5 +135,18 @@ func TestFlattenToolResultTruncatesLongText(t *testing.T) {
 	}
 	if !strings.HasSuffix(text.Content, "…[truncated]") {
 		t.Fatalf("truncation marker missing")
+	}
+}
+
+func TestFlattenToolResultTruncatesLongErrorText(t *testing.T) {
+	text, err := flattenToolResult(&gomcp.CallToolResult{IsError: true, Content: []gomcp.Content{&gomcp.TextContent{Text: strings.Repeat("e", maxToolResultChars+10)}}})
+	if err != nil {
+		t.Fatalf("flatten long error returned error: %v", err)
+	}
+	if text.Outcome != governance.OutcomeUnproductive || text.ReasonCode != remoteToolErrorReason {
+		t.Fatalf("flatten long error = %+v", text)
+	}
+	if len([]rune(text.Content)) > maxToolResultChars || !strings.HasSuffix(text.Content, "…[truncated]") {
+		t.Fatalf("truncated error length = %d", len([]rune(text.Content)))
 	}
 }

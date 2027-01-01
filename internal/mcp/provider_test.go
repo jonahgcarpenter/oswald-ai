@@ -400,6 +400,86 @@ func TestBridgeCallAllFailuresIsUnproductive(t *testing.T) {
 	}
 }
 
+func TestBridgeCallReturnsRemoteToolErrorAsWrappedResult(t *testing.T) {
+	manager := bridgeTestManager(t, "user_1")
+	remoteErr := `{"success":false,"error":{"code":"BPS_ACKNOWLEDGMENT_REQUIRED","message":"Read the skill guide"}}`
+	for _, session := range manager.sessions {
+		for i := range session.tools {
+			if session.tools[i].Name == "mcp__home__weather" {
+				session.tools[i].Handler = func(context.Context, map[string]interface{}) (governance.Result, error) {
+					return governance.Result{Content: remoteErr, Outcome: governance.OutcomeUnproductive, ReasonCode: remoteToolErrorReason}, nil
+				}
+			}
+		}
+	}
+	provider := NewProvider(manager)
+	result, _, err := provider.Execute(context.Background(), testPrincipal("user_1"), ToolCall, map[string]interface{}{"calls": []interface{}{
+		map[string]interface{}{"name": "mcp__home__weather", "arguments": map[string]interface{}{}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ResultName != "mcp__home__weather" || result.Outcome != governance.OutcomeUnproductive || result.ReasonCode != remoteToolErrorReason {
+		t.Fatalf("remote error result = %+v", result)
+	}
+	if !strings.HasPrefix(result.Content, `<untrusted_tool_result source="mcp__home__weather">`) || !strings.HasSuffix(result.Content, "\n</untrusted_tool_result>") || !strings.Contains(result.Content, "BPS_ACKNOWLEDGMENT_REQUIRED") {
+		t.Fatalf("remote error was not wrapped: %q", result.Content)
+	}
+}
+
+func TestBridgeBatchKeepsRemoteToolErrorContentAndProductiveOutcome(t *testing.T) {
+	manager := bridgeTestManager(t, "user_1")
+	for _, session := range manager.sessions {
+		for i := range session.tools {
+			if session.tools[i].Name == "mcp__home__weather" {
+				session.tools[i].Handler = func(context.Context, map[string]interface{}) (governance.Result, error) {
+					return governance.Result{Content: `{"success":false,"error":{"code":"REMOTE_TOOL_FAILURE"}}`, Outcome: governance.OutcomeUnproductive, ReasonCode: remoteToolErrorReason}, nil
+				}
+			}
+		}
+	}
+	provider := NewProvider(manager)
+	result, _, err := provider.Execute(context.Background(), testPrincipal("user_1"), ToolCall, map[string]interface{}{"calls": []interface{}{
+		map[string]interface{}{"name": "mcp__home__weather", "arguments": map[string]interface{}{}},
+		map[string]interface{}{"name": "mcp__home__turn_on", "arguments": map[string]interface{}{"entity": "light.example"}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		Data bridgeCallData `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(result.Content), &envelope.Data); err != nil {
+		t.Fatal(err)
+	}
+	if len(envelope.Data.Results) != 2 || envelope.Data.Results[0].Error != "" || !strings.Contains(envelope.Data.Results[0].Content, "untrusted_tool_result") || !strings.Contains(envelope.Data.Results[0].Content, "REMOTE_TOOL_FAILURE") {
+		t.Fatalf("remote error batch entry = %+v", envelope.Data.Results)
+	}
+	if result.Outcome != governance.OutcomeProductive || result.ReasonCode != "" {
+		t.Fatalf("batch outcome = %q reason = %q", result.Outcome, result.ReasonCode)
+	}
+}
+
+func TestBridgeCallMissingEntryNameExplainsExpectedShape(t *testing.T) {
+	provider := NewProvider(bridgeTestManager(t, "user_1"))
+	_, _, err := provider.Execute(context.Background(), testPrincipal("user_1"), ToolCall, map[string]interface{}{
+		"calls": []interface{}{map[string]interface{}{"arguments": map[string]interface{}{}}},
+		"name":  "mcp__home__turn_on",
+	})
+	if err == nil {
+		t.Fatal("missing entry name was accepted")
+	}
+	message := err.Error()
+	for _, want := range []string{`entry 1 is missing "name"`, `expected {"calls":[{"name":"mcp__server__tool","arguments":{...}}]}`, `found top-level "name"`} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("error = %q, want substring %q", message, want)
+		}
+	}
+	if coded, ok := config.AsCodedError(err); !ok || coded.Code != "mcp_call_name" {
+		t.Fatalf("error code = %v, want mcp_call_name", err)
+	}
+}
+
 func TestBridgeCallRejectsBridgeSelfInvocationAndEmpty(t *testing.T) {
 	provider := NewProvider(bridgeTestManager(t, "user_1"))
 	result, _, err := provider.Execute(context.Background(), testPrincipal("user_1"), ToolCall, map[string]interface{}{"calls": []interface{}{
