@@ -98,6 +98,8 @@ jobs:
             core.setFailed(`Unauthorized publisher ${context.actor}; release reverted to draft.`);
 
   release-notes:
+    # Temporarily disabled during the version-history backfill.
+    if: ${{ false }}
     needs: build-and-push
     runs-on: ubuntu-latest
     steps:
