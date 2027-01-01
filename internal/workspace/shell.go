@@ -7,10 +7,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	outputpkg "github.com/jonahgcarpenter/oswald-ai/internal/tools/output"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/process"
 )
 
@@ -33,6 +35,10 @@ func runShell(ctx context.Context, command, dir, scratch, home string, timeoutSe
 		defer cancel()
 	}
 	cmd := exec.CommandContext(runCtx, shell, "-c", command)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredential(home, cmd.SysProcAttr); err != nil {
+		return "", -1, errShellStart
+	}
 	cmd.Dir = dir
 	base := []string{
 		"PATH=" + process.SandboxPath(home),

@@ -81,7 +81,7 @@ func TestSameAndCrossProfileGroups(t *testing.T) {
 	if _, _, err := ws.ResolveWrite("notes.md"); err != nil {
 		t.Fatalf("same-profile notes write denied: %v", err)
 	}
-	for _, raw := range []string{"config.yaml", "state.db", "memories/MEMORY.md", "cache/media/a.png", ".env"} {
+	for _, raw := range []string{"config.yaml", "state.db", "memories/MEMORY.md", ".env"} {
 		if _, _, err := ws.ResolveWrite(raw); err == nil {
 			t.Fatalf("protected write allowed: %q", raw)
 		}

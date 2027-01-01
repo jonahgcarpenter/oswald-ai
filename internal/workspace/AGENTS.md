@@ -26,19 +26,21 @@ container; within one install every profile's files are readable, with writes ga
 
 - **protected** (no access at all): `.env*`, `credentials.*`, `*credentials.json`, `*.pem`,
   `*.key`, `mcp/` at any depth, Oswald browser profile slots (`browser/user-data`,
-  `browser/profile.lock`, `browser/staging-*`, `browser/previous-*` at any profile depth), plus
-  `/proc`, `/sys`, `/dev` outside the tree. Reads and writes both fail closed. Cross-profile `state.db*` is protected too (reads redirect to
+  `browser/profile.lock`, `browser/staging-*`, `browser/previous-*`, and `vault/` at any profile
+  depth), plus `/proc`, `/sys`, `/dev` outside the tree. Reads and writes both fail closed. Cross-profile `state.db*` is protected too (reads redirect to
   `session_search`); same-profile `state.db*` reads are allowed.
-- **system-managed** (read-only, writes denied): `config.yaml`, non-scratch `cache/` (including
-  `cache/browser/` spills and session dirs), `memories/` (direct reads allowed; writes go through
-  the `memory` tool), the top-level `skills/` tree (direct reads allowed, including cross-profile;
-  writes go through the `skill_manage` tool — nested namesake directories stay agent-owned),
-  and everything under `profiles/` for the default profile (cross-profile reads
-  allowed except protected names). Outside-the-workspace reads resolve too (container user as
+- **system-managed** (read-only, writes denied): `memories/` (direct reads allowed; writes go through
+  the `memory` tool), `cron/` and the top-level `skills/` tree (direct reads allowed, including
+  cross-profile; writes go through the `cronjob_manage`/`skill_manage` tools — nested namesake
+  directories stay agent-owned), and everything under `profiles/` for the default profile
+  (cross-profile reads allowed except protected names). Outside-the-workspace reads resolve too (container user as
   backstop); outside writes deny. Denials name the group (`protected…` / `system-managed…`
   with `memory`-tool, `skill_manage`-tool, and `cache/scratch/` redirects where apt); `DenyError` stays generic in logs.
-- **agent-managed** (read/write): `SOUL.md` same-profile, `cache/scratch/`, and everything else.
-  `write_file`/`patch` enforce this via `ResolveWrite()`; reads roam.
+- **agent-managed** (read/write): `SOUL.md` same-profile, the entire `cache/` tree (including
+  scratch, media, documents, browser spills, processes, and delegation), and everything else.
+  `write_file`/`patch` enforce this via `ResolveWrite()`; reads roam. `ownership/` owns the
+Unix uid/gid registry, the per-group ownership/mode plan, and the explicit profile ownership
+migration planner (`oswald profile migrate-perms [--apply]`).
 
 `search_files` stays workspace-rooted (outside paths rejected); the walk skips protected paths and
 `.git`/`node_modules`/`__pycache__` plus files over 1 MiB. Working directories (`workdir`,

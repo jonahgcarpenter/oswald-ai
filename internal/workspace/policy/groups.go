@@ -124,6 +124,11 @@ func Classify(abs, root string) Group {
 	if underPath(abs, filepath.Join(root, "skills")) {
 		return GroupSystem
 	}
+	// Cron definitions and execution history are tool-managed like memories
+	// and skills: direct reads are allowed, writes go through cronjob_manage.
+	if underPath(abs, filepath.Join(root, "cron")) {
+		return GroupSystem
+	}
 	// Generated plugin shims are tool-managed like the skills tree: the model
 	// runs them by bare name, but only install/update/remove and boot repair
 	// may write them — never direct file edits.
@@ -137,12 +142,8 @@ func Classify(abs, root string) Group {
 		return GroupAgent
 	}
 	if !cross {
-		if underPath(abs, filepath.Join(root, "cache", "scratch")) {
-			return GroupAgent
-		}
-		if underPath(abs, filepath.Join(root, "cache")) {
-			return GroupSystem
-		}
+		// The entire per-profile cache (scratch, media, documents, browser
+		// spills, processes, delegation) is agent-managed.
 		return GroupAgent
 	}
 	// Outside the workspace root: the container user is the backstop. Only
@@ -217,7 +218,7 @@ func isProtectedName(abs string) bool {
 		strings.HasSuffix(base, ".pem") || strings.HasSuffix(base, ".key") {
 		return true
 	}
-	return hasPathComponent(abs, "mcp")
+	return hasPathComponent(abs, "mcp") || hasPathComponent(abs, "vault")
 }
 
 // isOperatorConfig reports whether abs is Oswald's own operator

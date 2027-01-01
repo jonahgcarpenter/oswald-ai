@@ -11,7 +11,8 @@ classifier (`Group`, `Classify`, `DenyError`, `DenyMessage`); `guard.go` owns
 lifecycle/self-repo/detach/danger scans; `shellscan.go` owns the normalized
 semantic layer; `fetchscan.go` owns curl/wget verdicts (`ClassifyFetch`,
 `FetchDeny/Allow/Skip`); `confinewrite.go` owns write-sink and protected-read
-scans; `envscan.go` owns `OSWALD_*` retarget scans. `policy_alias.go` in the
+scans; `envscan.go` owns `OSWALD_*` retarget scans. Protected names include `vault/`, the whole
+`cache/` tree is agent-managed, and `cron/` is system-managed like `memories/` and `skills/`. `policy_alias.go` in the
 parent re-exports `Group`, `Classify`, `Scan*`, and `ValidateWorkdirString`
 so existing `workspace.*` callers keep working.
 

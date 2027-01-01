@@ -34,6 +34,7 @@ func TestClassifyGroups(t *testing.T) {
 		{filepath.Join(root, "deploy.pem"), GroupProtected},
 		{filepath.Join(root, "id.key"), GroupProtected},
 		{filepath.Join(root, "vault", "credentials.json"), GroupProtected},
+		{filepath.Join(root, "profiles", "bob", "vault", "vault.lock"), GroupProtected},
 		{filepath.Join(root, "mcp", "robinhood", "robinhood.json"), GroupProtected},
 		{filepath.Join(root, "mcp", "spotify", "auth.json"), GroupProtected},
 		{filepath.Join(root, "profiles", "bob", "mcp", "robinhood", "robinhood.json"), GroupProtected},
@@ -75,11 +76,13 @@ func TestClassifyGroups(t *testing.T) {
 		{filepath.Join(root, "profiles", "bob", "config.yaml"), GroupProtected},
 		{filepath.Join(root, "profiles", "bob", "plugins", "job-search", "data", "home", ".job-search", "config.yaml"), GroupSystem},
 		{filepath.Join(root, "sub", "config.yaml"), GroupAgent},
-		// cache: scratch is agent same-profile, everything else system.
+		// cron is tool-managed; cache is agent-managed within the profile.
+		{filepath.Join(root, "cron", "jobs.json"), GroupSystem},
+		{filepath.Join(root, "profiles", "bob", "cron", "jobs.json"), GroupSystem},
 		{filepath.Join(root, "cache", "scratch", "a.txt"), GroupAgent},
-		{filepath.Join(root, "cache", "images", "a.png"), GroupSystem},
-		{filepath.Join(root, "cache", "browser", "scratch-abc.txt"), GroupSystem},
-		{filepath.Join(root, "cache", "browser", "profile-abc"), GroupSystem},
+		{filepath.Join(root, "cache", "images", "a.png"), GroupAgent},
+		{filepath.Join(root, "cache", "browser", "scratch-abc.txt"), GroupAgent},
+		{filepath.Join(root, "cache", "browser", "profile-abc"), GroupAgent},
 		{filepath.Join(root, "profiles", "bob", "cache", "scratch", "a.txt"), GroupSystem},
 		{filepath.Join(root, "profiles", "bob", "notes.md"), GroupSystem},
 		// Agent-owned and outside-tree reads.

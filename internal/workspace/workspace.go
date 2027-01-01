@@ -22,6 +22,7 @@ import (
 	"syscall"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // Workspace binds file and terminal execution to one profile directory.
@@ -77,6 +78,9 @@ func (w *Workspace) EnsureScratch() (string, error) {
 	}
 	dir := w.ScratchDir()
 	if err := MkdirPrivateAll(dir); err != nil {
+		return "", err
+	}
+	if err := ownership.FixPath(w.root, dir); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -258,6 +262,9 @@ func WriteRegularFile(abs, content string) error {
 		return err
 	}
 	if err := os.Chmod(abs, 0600); err != nil {
+		return err
+	}
+	if err := ownership.FixPathForAbsolute(abs); err != nil {
 		return err
 	}
 	d, err := os.Open(dir)

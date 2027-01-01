@@ -8,12 +8,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	outputpkg "github.com/jonahgcarpenter/oswald-ai/internal/tools/output"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/process"
 )
 
@@ -84,9 +86,16 @@ func NewExecuteCodeHandler(ws *workspace.Workspace) func(context.Context, map[st
 		if err := os.Chmod(name, 0600); err != nil {
 			return governance.Result{}, errWorkspaceDown
 		}
+		if err := ownership.FixPathForAbsolute(name); err != nil {
+			return governance.Result{}, errWorkspaceDown
+		}
 		runCtx, cancel := context.WithTimeout(ctx, secondsToDuration(executeCodeTimeoutSecs))
 		defer cancel()
 		cmd := exec.CommandContext(runCtx, python, name)
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+		if err := ownership.SetProcessCredential(ws.Root(), cmd.SysProcAttr); err != nil {
+			return governance.Result{}, errStartFailed
+		}
 		cmd.Dir = ws.Root()
 		base := []string{
 			"PATH=" + process.SandboxPath(ws.Root()),

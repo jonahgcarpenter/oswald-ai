@@ -507,7 +507,7 @@ func TestTerminalPassthroughResolvesProfileScope(t *testing.T) {
 	}
 }
 
-func TestTerminalDeniesManagedCache(t *testing.T) {
+func TestTerminalAllowsAgentCache(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
@@ -515,13 +515,16 @@ func TestTerminalDeniesManagedCache(t *testing.T) {
 	ws := workspace.NewWorkspace(root, "alice")
 	term := NewTerminalHandler(ws, process.NewManager(root))
 	res, err := term(testContext("req-cache"), map[string]interface{}{
-		"command": "mkdir cache/scratch_go",
+		"command": "mkdir -p cache/scratch_go && touch cache/scratch_go/out",
 	})
 	if err != nil {
-		t.Fatalf("deny returned error: %v", err)
+		t.Fatalf("cache write failed: %v", err)
 	}
-	if !strings.Contains(res.Content, `"status":"blocked"`) || !strings.Contains(res.Content, "cache/scratch") {
-		t.Fatalf("missing cache blocked envelope: %q", res.Content)
+	if !strings.Contains(res.Content, "exit_code: 0") {
+		t.Fatalf("cache write did not succeed: %q", res.Content)
+	}
+	if _, err := os.Stat(filepath.Join(root, "cache", "scratch_go", "out")); err != nil {
+		t.Fatalf("cache file missing: %v", err)
 	}
 }
 

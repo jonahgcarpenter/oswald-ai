@@ -10,11 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/process"
 )
 
@@ -742,6 +744,10 @@ func runScriptFile(ctx context.Context, r *Runner, script string, boundSecs int)
 		}
 	}
 	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredential(profileRoot, cmd.SysProcAttr); err != nil {
+		return "", errScriptExists
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &boundedWriter{buf: &buf, limit: 64 << 10}
 	cmd.Stderr = &boundedWriter{buf: &buf, limit: 64 << 10}

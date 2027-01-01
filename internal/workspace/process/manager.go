@@ -24,7 +24,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // Status describes a tracked process.
@@ -186,6 +189,11 @@ func (m *Manager) Spawn(ownerRequest, command, workdir, scratch string, timeoutS
 		return Info{}, err
 	}
 	cmd := exec.Command(shell, "-c", command)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredential(m.root, cmd.SysProcAttr); err != nil {
+		out.Close()
+		return Info{}, errCommandStart
+	}
 	cmd.Dir = workdir
 	baseEnv := []string{
 		"PATH=" + SandboxPath(m.root),
