@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -237,6 +239,20 @@ func OutputMediaMIME(name string) (string, bool) {
 	}
 }
 
+var probeCredential atomic.Pointer[syscall.Credential]
+
+// SetProbeCredential installs the unprivileged media-scanner identity used for
+// ffprobe launches. Nil keeps the current identity for legacy/test execution.
+func SetProbeCredential(cred *syscall.Credential) {
+	if cred == nil {
+		probeCredential.Store(nil)
+		return
+	}
+	copyCred := *cred
+	copyCred.Groups = append([]uint32(nil), cred.Groups...)
+	probeCredential.Store(&copyCred)
+}
+
 // ProbeMedia reports best-effort duration and dimensions for one media file.
 // Audio yields duration with zero dimensions. A missing ffprobe, timeout, or
 // unparsable output returns zeros: admission never fails for missing metadata.
@@ -247,14 +263,19 @@ func ProbeMedia(ctx context.Context, ffprobePath, path string) (durationSeconds 
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, mediaProbeTimeout)
 	defer cancel()
-	output, err := exec.CommandContext(probeCtx, binary,
+	cmd := exec.CommandContext(probeCtx, binary,
 		"-v", "error",
 		"-select_streams", "v:0",
 		"-show_entries", "stream=width,height",
 		"-show_entries", "format=duration",
 		"-of", "json",
 		path,
-	).Output()
+	)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if cred := probeCredential.Load(); cred != nil {
+		cmd.SysProcAttr.Credential = cred
+	}
+	output, err := cmd.Output()
 	if err != nil {
 		return 0, 0, 0
 	}

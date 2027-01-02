@@ -204,10 +204,14 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 	if err := ctx.Err(); err != nil {
 		return -1, err
 	}
-	unixLayout := layout.ActiveForPath(path)
+	profileTree := layout.ActiveForPath(path)
+	globalTree := !profileTree && layout.ActiveForTree(path)
+	unixLayout := profileTree || globalTree
 	dirMode := uint32(0700)
-	if unixLayout {
-		dirMode = 0755
+	if profileTree {
+		dirMode = 0775
+	} else if globalTree {
+		dirMode = 0750
 	}
 	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
@@ -239,9 +243,6 @@ func openDirectory(ctx context.Context, path string, create bool, privateParts i
 				if unixLayout {
 					perm := stat.Mode & 0777
 					if perm&0002 != 0 {
-						err = errUnsafeDirectory
-					} else if perm&0020 != 0 && stat.Mode&01000 == 0 {
-						// Only the sticky profile/plugins container carries group write.
 						err = errUnsafeDirectory
 					}
 				} else if stat.Mode&0077 != 0 {
@@ -309,10 +310,14 @@ func (c *Cache) Save(ctx context.Context, userID, filename string, data []byte) 
 		return "", err
 	}
 	defer unix.Close(fd)
-	unixLayout := layout.ActiveForPath(dir)
+	profileTree := layout.ActiveForPath(dir)
+	globalTree := !profileTree && layout.ActiveForTree(dir)
+	unixLayout := profileTree || globalTree
 	fileMode := uint32(0600)
-	if unixLayout {
-		fileMode = 0644
+	if profileTree {
+		fileMode = 0664
+	} else if globalTree {
+		fileMode = 0640
 	}
 	id, err := token()
 	if err != nil {

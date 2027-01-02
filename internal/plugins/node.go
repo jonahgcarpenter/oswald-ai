@@ -120,7 +120,7 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 	}
 	runCtx, cancel := context.WithTimeout(ctx, nodeInstallTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "npm", "install", "--no-save", "--no-audit", "--no-fund", "--no-update-notifier", "--no-bin-links=false", spec)
+	cmd := exec.CommandContext(runCtx, "npm", "install", "--ignore-scripts", "--no-save", "--no-audit", "--no-fund", "--no-update-notifier", "--no-bin-links=false", spec)
 	cmd.Dir = dir
 	cmd.Env = npmEnv(cacheDir, tmpDir)
 	output, err := cmd.CombinedOutput()
@@ -188,7 +188,7 @@ func InstallNodeLockfile(ctx context.Context, profileRoot, key, dir string, log 
 	}
 	runCtx, cancel := context.WithTimeout(ctx, nodeInstallTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, "npm", "ci", "--no-audit", "--no-fund", "--no-update-notifier")
+	cmd := exec.CommandContext(runCtx, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--no-update-notifier")
 	cmd.Dir = dir
 	cmd.Env = npmEnv(cacheDir, tmpDir)
 	output, err := cmd.CombinedOutput()

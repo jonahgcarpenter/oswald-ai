@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
@@ -324,16 +325,20 @@ func InstallFromURL(ctx context.Context, profileRoot, raw string, opts InstallOp
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("stage plugin install: %w", err)
 	}
+	if _, err := prepareProfileStage(profileRoot, staging); err != nil {
+		_ = os.RemoveAll(staging)
+		return InstallResult{}, fmt.Errorf("stage plugin install: %w", err)
+	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	checkout := staging
 	var revision string
 	switch source.Kind {
 	case "git":
 		cloneDir := filepath.Join(staging, "repo")
-		if err := gitClone(ctx, source.URL, cloneDir); err != nil {
+		if err := gitClone(ctx, profileRoot, source.URL, cloneDir); err != nil {
 			return InstallResult{}, err
 		}
-		revision, err = gitCheckoutPin(ctx, cloneDir, ref)
+		revision, err = gitCheckoutPin(ctx, profileRoot, cloneDir, ref)
 		if err != nil {
 			return InstallResult{}, err
 		}
@@ -639,7 +644,7 @@ func gitEnv(tmp string) []string {
 	}
 }
 
-func gitClone(ctx context.Context, url, dest string) error {
+func gitClone(ctx context.Context, profileRoot, url, dest string) error {
 	runCtx, cancel := context.WithTimeout(ctx, installCloneTimeout)
 	defer cancel()
 	tmp, err := os.MkdirTemp("", "oswald-git-*")
@@ -647,8 +652,13 @@ func gitClone(ctx context.Context, url, dest string) error {
 		return fmt.Errorf("stage plugin fetch: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	tmp, err = prepareProfileStage(profileRoot, tmp)
+	if err != nil {
+		return err
+	}
 	cmd := exec.CommandContext(runCtx, "git", "clone", "--depth", "1", url, dest)
 	cmd.Env = gitEnv(tmp)
+	applyProfileCredential(profileRoot, cmd)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		_ = output
 		if runCtx.Err() == context.DeadlineExceeded {
@@ -661,7 +671,7 @@ func gitClone(ctx context.Context, url, dest string) error {
 
 // gitCheckoutPin checks out ref when pinned, or resolves the fetched HEAD.
 // It returns the resolved HEAD SHA.
-func gitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
+func gitCheckoutPin(ctx context.Context, profileRoot, dir, ref string) (string, error) {
 	run := func(args ...string) (string, error) {
 		runCtx, cancel := context.WithTimeout(ctx, installRevTimeout)
 		defer cancel()
@@ -670,9 +680,14 @@ func gitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
 			return "", fmt.Errorf("stage plugin fetch: %w", err)
 		}
 		defer func() { _ = os.RemoveAll(tmp) }()
+		tmp, err = prepareProfileStage(profileRoot, tmp)
+		if err != nil {
+			return "", err
+		}
 		cmd := exec.CommandContext(runCtx, "git", args...)
 		cmd.Dir = dir
 		cmd.Env = gitEnv(tmp)
+		applyProfileCredential(profileRoot, cmd)
 		output, err := cmd.Output()
 		if err != nil {
 			return "", errFetchFailed
@@ -707,7 +722,7 @@ func gitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
 
 // gitLsRemote resolves the remote HEAD SHA without cloning. It needs the
 // network for remote URLs but works offline for local paths.
-func gitLsRemote(ctx context.Context, url string) (string, error) {
+func gitLsRemote(ctx context.Context, profileRoot, url string) (string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, installRevTimeout)
 	defer cancel()
 	tmp, err := os.MkdirTemp("", "oswald-git-*")
@@ -715,8 +730,13 @@ func gitLsRemote(ctx context.Context, url string) (string, error) {
 		return "", fmt.Errorf("stage plugin fetch: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	tmp, err = prepareProfileStage(profileRoot, tmp)
+	if err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(runCtx, "git", "ls-remote", url, "HEAD")
 	cmd.Env = gitEnv(tmp)
+	applyProfileCredential(profileRoot, cmd)
 	output, err := cmd.Output()
 	if err != nil {
 		return "", errFetchFailed
@@ -755,7 +775,7 @@ func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *confi
 	}
 	target := ref
 	if target == "" {
-		target, err = gitLsRemote(ctx, meta.URL)
+		target, err = gitLsRemote(ctx, profileRoot, meta.URL)
 		if err != nil {
 			return InstallResult{}, err
 		}
@@ -778,10 +798,10 @@ func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *confi
 	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	cloneDir := filepath.Join(staging, "repo")
-	if err := gitClone(ctx, meta.URL, cloneDir); err != nil {
+	if err := gitClone(ctx, profileRoot, meta.URL, cloneDir); err != nil {
 		return InstallResult{}, err
 	}
-	revision, err := gitCheckoutPin(ctx, cloneDir, ref)
+	revision, err := gitCheckoutPin(ctx, profileRoot, cloneDir, ref)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -897,4 +917,21 @@ func fixPluginTree(profileRoot, key string) error {
 		}
 	}
 	return nil
+}
+
+func prepareProfileStage(profileRoot, dir string) (string, error) {
+	if err := ownership.ChownProfilePath(profileRoot, dir); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(dir, 0750); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+func applyProfileCredential(profileRoot string, cmd *exec.Cmd) {
+	if cmd == nil || cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	_ = ownership.SetProcessCredential(profileRoot, cmd.SysProcAttr)
 }

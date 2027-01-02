@@ -35,6 +35,9 @@ type Runner struct {
 	ScriptsDir string
 	Scratch    string
 	Profile    string
+	// Execute runs a validated script path inside the profile worker. Nil
+	// keeps local execution for legacy/test callers.
+	Execute func(ctx context.Context, script string, boundSecs int) (string, error)
 }
 
 // ResolveScript maps a script name to an absolute path inside the scripts
@@ -716,6 +719,9 @@ func runScriptFile(ctx context.Context, r *Runner, script string, boundSecs int)
 	}
 	if err := scanScriptScope(abs); err != nil {
 		return "", err
+	}
+	if r != nil && r.Execute != nil {
+		return r.Execute(ctx, abs, boundSecs)
 	}
 	ext := strings.ToLower(filepath.Ext(abs))
 	var cmd *exec.Cmd
