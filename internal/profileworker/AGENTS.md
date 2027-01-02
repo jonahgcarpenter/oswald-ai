@@ -6,9 +6,11 @@ Applies on top of the root `AGENTS.md` (operator state, profile isolation, and n
 
 The orchestrator (`oswald-server`) keeps gateways, broker queues, model calls, provider
 credentials, approvals, and managed stores. It does not execute model-facing filesystem or shell
-tools itself. `profileworker` starts one persistent `oswald-worker` process per configured profile
-under the active ownership layout, forwards OS-effect tool calls to it, and routes review decisions
-back to the orchestrator.
+tools itself. `profileworker` connects to one persistent `oswald-worker` process per configured profile,
+supervised by `oswald-host` under the active ownership layout, forwards OS-effect tool calls to
+it, and routes review decisions back to the orchestrator. Workers connect to the private
+`run/workers/workers.sock`; `Hub` binds connections to profiles exclusively through `SO_PEERCRED`
+UID, and `Hub.RunScript` forwards cron scripts into the same worker.
 
 `OSToolNames()` is the exact delegation set: `read_file`, `write_file`, `patch`, `search_files`,
 `terminal`, `execute_code`, `process_manage`, and `video_analyze`. The orchestrator keeps the tool

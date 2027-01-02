@@ -4,12 +4,14 @@ Applies on top of the root `AGENTS.md` (main-only-exit and operator-state rules)
 
 ## Shape
 
-`startup/serve.go::Serve` is the sole entry: run `upgrade.Ensure` (automatic layout migration and
-fail-closed verification) → load profiles → print the TTY-gated banner → install signal handling →
-`Run`, logging a classified failure on the way out. Under the active layout each profile runtime
-starts an `oswald-worker` child under the profile UID and replaces the OS-sensitive builtin
-handlers with `profileworker.Client` proxies; a worker startup failure stops profile initialization
-rather than falling back to root execution. `startup/profiles.go`
+`cmd/oswald-host` is the deployment entry (`internal/app/host`): it runs `upgrade.Ensure`, starts
+profile workers under their UIDs, starts the service-UID orchestrator with the worker socket, and
+serves privileged CLI mediation. `startup/serve.go::Serve` is the orchestrator entry: when root it
+runs migrations, otherwise it verifies this process is service UID 19999 and the layout matches
+this binary; then it loads profiles, prints the TTY-gated banner, installs signal handling, and runs.
+Under the active layout each profile's OS-sensitive builtin handlers go through the
+`profileworker.Hub` to the worker connection for that profile; a missing worker fails the call,
+never falling back to service or root execution. `startup/profiles.go`
 opens all profile state stores first (repairs, maintenance, session retention) so cross-profile
 peer lookup is complete, then assembles everything per profile in sorted order (file/soul stores,
 builtin registry, model client, markdown summarizer, profile MCP manager, agent,

@@ -36,12 +36,14 @@ Two invariants shape almost every design decision and are the lens for reviewing
   profile's database. Cross-profile group recall is a read-only, live-group-scoped in-memory union
   assembled from peer stores for that exact Discord channel or iMessage group. DMs never cross
   profiles, and a profile's own state remains searchable across all of its sessions.
-- **Profile effects run as the profile user.** Under the active Unix layout, all filesystem and
-  process tools execute in a persistent `oswald-worker` process carrying the profile UID; the
-  orchestrator keeps model calls, policy, approvals, and managed stores. Workers can read ordinary
-  cross-profile files under the same-trust model, cannot read protected files, and cannot write
-  outside their own tree. Interactive review decisions flow back to the orchestrator over the
-  private local protocol; commands execute only in the worker.
+- **Profile effects run as the profile user.** Under the active Unix layout, `oswald-host` stays
+  root only to migrate, mediate privileged CLI operations, and supervise one `oswald-worker` per
+  profile. The orchestrator runs as service UID 19999 with narrowly delegated UID-switch
+  capability; it keeps model calls, policy, approvals, and managed stores. Workers execute
+  filesystem and process tools under the profile UID; cron scripts also run in the worker. Workers
+  can read ordinary cross-profile files under the same-trust model, cannot read protected files,
+  and cannot write outside their own tree. Interactive review decisions flow back over the private
+  local protocol; commands execute only in the worker.
 - **Installation layout migrates automatically.** `internal/platform/upgrade` applies ordered,
   locked, restart-safe migrations before startup opens stores or listeners. There is no operator
   migrate command; an active layout or pending upgrade that cannot be verified fails closed.
@@ -105,8 +107,9 @@ Counts shift; the filesystem is canonical. Load-bearing entry points:
 ```
 oswald-ai/
 ├── cmd/oswald/            # operator CLI binary; delegates to internal/app/cli, owns process exit
-├── cmd/oswald-server/     # orchestrator service binary; delegates to internal/app/startup, owns process exit
-├── cmd/oswald-worker/     # profile-UID tool executor, internal child of the orchestrator
+├── cmd/oswald-host/       # root host supervisor: migration, workers, privileged CLI mediation
+├── cmd/oswald-server/     # unprivileged service-UID orchestrator; delegates to internal/app/startup
+├── cmd/oswald-worker/     # profile-UID tool executor, child of the host supervisor
 ├── internal/app/          # startup (composition root) + cli (dispatch) + commands (/help, /new, /stop, /approve, /deny, /compact, /export, /queue, /model)
 ├── internal/agent/        # iterative foreground loop: context, streaming, tools/history, images, retries
 ├── internal/broker/       # FIFO conversation lanes, profile fences, bounded admission

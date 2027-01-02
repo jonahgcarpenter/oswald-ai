@@ -175,13 +175,16 @@ re-check, process lifecycle/retention, and cron validation.
 
 ## Unix ownership boundary (`ownership/`)
 
-Under layout marker `.oswald/control/layout-version` >= 1, the global root is `0711` and
-`profiles/` is `0755`; every profile lives at `profiles/<name>` with its own UID/GID plus
-dedicated browser and MCP role UIDs in `.oswald/control/profile-uids.json`. The ownership
-planner maps the existing three file groups to root/profile modes (Protected `0700/0600`
-including `.env*`, `config.yaml*`, `providers/` OAuth tokens, `mcp/`, `browser/`, and `vault/`;
-System `0755/0644`; Agent profile-owned `0755/0644`; `state.db*` `0640 root:profileGID`;
-profile and `plugins/` roots sticky+setgid). Model-controlled processes drop to the profile
+Under layout marker `.oswald/control/layout-version` >= 2, the global root is `0771 root:19999`,
+control is setgid `0710`, and `profiles/` is `0755`; every profile lives at `profiles/<name>` with
+its own UID/GID plus dedicated browser and MCP role UIDs in `.oswald/control/profile-uids.json`.
+The orchestrator is UID/GID 19999 with supplementary profile groups. The ownership planner maps
+the three file groups into service-readable modes: Protected `0770/0660 root:19999` (browser/MCP
+role-owned with service group) for `.env*`, `config.yaml*`, providers, `mcp/`, `browser/`, and
+`vault/`; System `0775/0664 root:19999`; Agent profile-owned setgid `0775/0664`; `state.db*`
+`0640 19999:profileGID`; profile and `plugins/` roots sticky+setgid. The root supervisor holds
+control files and identity metadata; the orchestrator runs unprivileged with only the UID-switch
+capability needed for role helpers and workers. Model-controlled processes drop to the profile
 UID via `SetProcessCredential`; terminal, execute_code, background processes, cron scripts,
 MCP stdio, and Chromium each use their profile/role credential. Under the active layout the
 orchestrator delegates the model-facing file/process tools to the persistent profile worker
@@ -200,11 +203,10 @@ writes `control/profile-uids.json`, applies the ownership/mode matrix, and write
 ordered, locked, and retry safely after interruption. v3 never accepts an active boundary without
 root control.
 
-The control container must run as root with only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`,
-`SETGID`, `SETUID`, and `FSETID` (KILL is required to signal profile-UID children such as
-terminal timeouts, background kills, MCP sessions, and Chromium groups; FSETID preserves the
-setgid bit on sticky profile roots while sticky alone still blocks profile deletion of
-protected files). Active-layout writers create paths with the
+The host supervisor runs as root with only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`, `SETGID`,
+`SETUID`, and `FSETID` (KILL is required for profile-UID children; FSETID preserves the setgid bit
+on sticky profile roots). It grants the service orchestrator only `CHOWN`, `SETUID`, and `SETGID`
+through ambient capabilities; workers and role helpers retain none. Active-layout writers create paths with the
 provisional matrix modes and re-home them through `FixPath*`; startup `Repair*` routines skip
 legacy chmod tightening. Runtime reads of active SYS/agent paths allow their intended group/
 other read bits while still rejecting group/other write, and `state.db*` stays `0640` root:
