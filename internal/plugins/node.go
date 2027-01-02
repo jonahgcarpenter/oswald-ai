@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
@@ -120,10 +121,23 @@ func InstallNodePackage(ctx context.Context, profileRoot, key, bin, spec, dir st
 	}
 	runCtx, cancel := context.WithTimeout(ctx, nodeInstallTimeout)
 	defer cancel()
+	activeLayout := layout.ActiveForProfileRoot(profileRoot)
+	if activeLayout {
+		if err := ownership.ChownTreeToProfile(profileRoot, dir); err != nil {
+			return err
+		}
+	}
 	cmd := exec.CommandContext(runCtx, "npm", "install", "--ignore-scripts", "--no-save", "--no-audit", "--no-fund", "--no-update-notifier", "--no-bin-links=false", spec)
 	cmd.Dir = dir
 	cmd.Env = npmEnv(cacheDir, tmpDir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredential(profileRoot, cmd.SysProcAttr); err != nil {
+		return err
+	}
 	output, err := cmd.CombinedOutput()
+	if activeLayout {
+		_ = ownership.FixPathTreeForAbsolute(dir)
+	}
 	_ = output
 	if err != nil {
 		if log != nil {
@@ -188,10 +202,23 @@ func InstallNodeLockfile(ctx context.Context, profileRoot, key, dir string, log 
 	}
 	runCtx, cancel := context.WithTimeout(ctx, nodeInstallTimeout)
 	defer cancel()
+	activeLayout := layout.ActiveForProfileRoot(profileRoot)
+	if activeLayout {
+		if err := ownership.ChownTreeToProfile(profileRoot, dir); err != nil {
+			return err
+		}
+	}
 	cmd := exec.CommandContext(runCtx, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--no-update-notifier")
 	cmd.Dir = dir
 	cmd.Env = npmEnv(cacheDir, tmpDir)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredential(profileRoot, cmd.SysProcAttr); err != nil {
+		return err
+	}
 	output, err := cmd.CombinedOutput()
+	if activeLayout {
+		_ = ownership.FixPathTreeForAbsolute(dir)
+	}
 	_ = output
 	if err != nil {
 		if log != nil {

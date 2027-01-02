@@ -360,3 +360,21 @@ func ChownProfilePath(profileRoot, path string) error {
 	}
 	return os.Lchown(path, int(cred.Uid), int(cred.Gid))
 }
+
+// ChownTreeToProfile transfers a staging/install tree to the owning profile so
+// package tools run as that user. Callers restore policy ownership afterward.
+func ChownTreeToProfile(profileRoot, path string) error {
+	if os.Geteuid() != 0 && os.Geteuid() != ServiceUID {
+		return nil
+	}
+	cred, err := CredentialForRole(profileRoot, RoleProfile)
+	if err != nil || cred == nil {
+		return err
+	}
+	return filepath.WalkDir(path, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		return os.Lchown(current, int(cred.Uid), int(cred.Gid))
+	})
+}
