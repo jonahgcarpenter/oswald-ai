@@ -53,6 +53,10 @@ func Run(ctx context.Context, root string, args []string, stdin io.Reader, stdou
 		fmt.Fprintln(stderr, setupUsage)
 		return exitUsage
 	}
+	if err := config.RequireDefaultScope(); err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return exitError
+	}
 	if interactive {
 		return runInteractive(ctx, root, stdin, stdout, stderr)
 	}

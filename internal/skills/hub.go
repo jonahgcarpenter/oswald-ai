@@ -148,7 +148,8 @@ func WriteInstallMetadata(dest string, meta InstallMetadata) error {
 	if len(data) > maxInstallMetadata {
 		return errMetaLimit
 	}
-	if err := os.WriteFile(filepath.Join(dest, metadataFileName), append(data, '\n'), 0600); err != nil {
+	metaPath := filepath.Join(dest, metadataFileName)
+	if err := os.WriteFile(metaPath, append(data, '\n'), skillFileMode(metaPath)); err != nil {
 		return fmt.Errorf("write skill metadata: %w", err)
 	}
 	return nil
@@ -533,6 +534,9 @@ func updateSkillInstall(ctx context.Context, profileRoot, dest, group, name stri
 		return InstallResult{}, fmt.Errorf("stage skill update: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(fresh) }()
+	if err := os.Chmod(fresh, skillDirMode(fresh)); err != nil {
+		return InstallResult{}, fmt.Errorf("stage skill update: %w", err)
+	}
 	if err := copySkillTree(bundleDir, fresh); err != nil {
 		return InstallResult{}, err
 	}
@@ -688,7 +692,7 @@ func RemoveSkill(profileRoot, name string, full bool) error {
 // backupSkill moves the previous tree aside before a forced replace.
 func backupSkill(profileRoot, name, dest string) (string, error) {
 	backupRoot := filepath.Join(profileRoot, hubBackupDirName)
-	if err := os.MkdirAll(backupRoot, 0700); err != nil {
+	if err := os.MkdirAll(backupRoot, skillDirMode(backupRoot)); err != nil {
 		return "", fmt.Errorf("prepare skill backup: %w", err)
 	}
 	backup := filepath.Join(backupRoot, name+"-"+hubTimestamp())
@@ -709,7 +713,7 @@ func copySkillTree(src, dest string) error {
 		rel, err := filepath.Rel(src, path)
 		if err != nil || rel == "." {
 			if err == nil {
-				return os.MkdirAll(dest, 0700)
+				return os.MkdirAll(dest, skillDirMode(dest))
 			}
 			return err
 		}
@@ -724,7 +728,7 @@ func copySkillTree(src, dest string) error {
 		}
 		target := filepath.Join(dest, rel)
 		if entry.IsDir() {
-			return os.MkdirAll(target, 0700)
+			return os.MkdirAll(target, skillDirMode(target))
 		}
 		if entry.Type()&os.ModeSymlink != 0 {
 			return errBundleSymlink
@@ -743,7 +747,7 @@ func copySkillTree(src, dest string) error {
 		if len(data) > maxHubFileBytes {
 			return errBundleSize
 		}
-		return os.WriteFile(target, data, 0600)
+		return os.WriteFile(target, data, skillFileMode(target))
 	})
 	if err != nil {
 		_ = os.RemoveAll(dest)

@@ -17,9 +17,11 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
 	managerdelegate "github.com/jonahgcarpenter/oswald-ai/internal/delegate"
 	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/cliipc"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/cron"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/profiles"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/prune"
 	"github.com/jonahgcarpenter/oswald-ai/internal/plugins"
@@ -40,6 +42,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/imagecache"
 	"github.com/jonahgcarpenter/oswald-ai/internal/vault"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/process"
 )
 
@@ -299,11 +302,20 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		return &Error{Event: "app.profiles.init_failed", Message: "invalid profile routing", Cause: err}
 	}
 	reloader := NewReloader(cfg.ProfileRoot, cfg, directory, rootLog)
-	names := []string{"default"}
-	for name := range cfg.Profiles {
+	seenNames := map[string]bool{}
+	names := make([]string, 0, len(cfg.Profiles)+1)
+	for _, name := range append([]string{"default"}, mapProfileNames(cfg.Profiles)...) {
+		if seenNames[name] {
+			continue
+		}
+		seenNames[name] = true
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	defaultSoul := filepath.Join(cfg.ProfileRoot, "SOUL.md")
+	if layout.Active(cfg.ProfileRoot) {
+		defaultSoul = filepath.Join(cfg.ProfileRoot, "profiles", "default", "SOUL.md")
+	}
 	// Open every profile's state before constructing any per-profile tool
 	// registry so cross-profile session_search receives the complete peer map
 	// regardless of profile-name ordering.
@@ -312,7 +324,7 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 			return nil
 		}
 		profile, _ := directory.Config(name)
-		soul.RepairProfile(profile.ProfileRoot, filepath.Join(cfg.ProfileRoot, "SOUL.md"), name)
+		soul.RepairProfile(profile.ProfileRoot, defaultSoul, name)
 		files.RepairProfile(profile.ProfileRoot, name)
 		workspace.RepairCache(profile.ProfileRoot, name, rootLog)
 		serverNames := make([]string, 0, len(profile.MCPServers))
@@ -373,7 +385,7 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		}
 		mcpManagers = append(mcpManagers, manager)
 		mcpProvider := mcp.NewProvider(manager, registry.EnabledBuiltinNames()...)
-		soulStore := soul.NewProfileStore(profile.ProfileRoot, name, filepath.Join(cfg.ProfileRoot, "SOUL.md"))
+		soulStore := soul.NewProfileStore(profile.ProfileRoot, name, defaultSoul)
 		engine := agent.NewAgent(client, registry, profile.LLMGatewayModel, profile.LLMGatewayProvider, soulStore, store, budget.NewContextBudget(profile.ModelContextWindow), governance.DefaultGlobalPolicy(), rootLog, mcpProvider)
 		engine.SetBillingBaseURL(profile.LLMGatewayURL)
 		engine.SetFileMemory(fileStore)
@@ -416,6 +428,26 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		ticker.Start()
 		cronTickers = append(cronTickers, ticker)
 		log.Debug("app.profile.initialized", "initialized profile runtime", config.F("profile", name))
+	}
+	if layout.Active(cfg.ProfileRoot) && os.Geteuid() == 0 {
+		reg, err := ownership.LoadRegistry(cfg.ProfileRoot)
+		if err != nil {
+			return &Error{Event: "app.cli_ipc.init_failed", Message: "failed to load profile ownership registry", Cause: err}
+		}
+		entries := make([]cliipc.Entry, 0, len(names))
+		for _, name := range names {
+			profile, _ := directory.Config(name)
+			id, ok := reg.ProfileIDs(name)
+			if !ok {
+				return &Error{Event: "app.cli_ipc.init_failed", Message: "profile ownership identity is missing"}
+			}
+			entries = append(entries, cliipc.Entry{Profile: name, ProfileRoot: profile.ProfileRoot, UID: uint32(id.UID), GID: uint32(id.GID)})
+		}
+		stopIPC, err := cliipc.Start(ctx, entries, "")
+		if err != nil {
+			return &Error{Event: "app.cli_ipc.init_failed", Message: "failed to start profile control sockets", Cause: err}
+		}
+		shutdownClosers = append(shutdownClosers, stopIPC)
 	}
 	requestBroker = broker.NewBroker(processor, brokerWorkerCount, rootLog.Server("broker"))
 	requestBroker.Start()
@@ -501,4 +533,12 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 	log.Info("app.started", "profile application started", config.F("profile_count", len(stores)), config.F("gateway_count", len(gateways)))
 	awaitShutdown(ctx, log, requestBroker, gateways, cronTickers, sigCh)
 	return nil
+}
+
+func mapProfileNames(profiles map[string]*config.Config) []string {
+	names := make([]string, 0, len(profiles))
+	for name := range profiles {
+		names = append(names, name)
+	}
+	return names
 }

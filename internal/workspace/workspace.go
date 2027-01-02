@@ -22,6 +22,8 @@ import (
 	"syscall"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // Workspace binds file and terminal execution to one profile directory.
@@ -77,6 +79,9 @@ func (w *Workspace) EnsureScratch() (string, error) {
 	}
 	dir := w.ScratchDir()
 	if err := MkdirPrivateAll(dir); err != nil {
+		return "", err
+	}
+	if err := ownership.FixPathChainForAbsolute(dir); err != nil {
 		return "", err
 	}
 	return dir, nil
@@ -260,6 +265,9 @@ func WriteRegularFile(abs, content string) error {
 	if err := os.Chmod(abs, 0600); err != nil {
 		return err
 	}
+	if err := ownership.FixPathChainForAbsolute(abs); err != nil {
+		return err
+	}
 	d, err := os.Open(dir)
 	if err != nil {
 		return nil
@@ -319,6 +327,9 @@ func ReadRegularFile(abs string) ([]byte, error) {
 // first tool use; symlinks and non-directories are left for the fail-closed
 // checks elsewhere.
 func RepairCache(root, profile string, log *config.Logger) {
+	if layout.ActiveForProfileRoot(root) {
+		return
+	}
 	logger := log
 	if logger == nil {
 		logger = config.NewLogger(config.LevelWarn)
@@ -377,8 +388,14 @@ func validateRoot(root string) error {
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return errWorkspaceRoot
 		}
-		if path == abs && info.Mode().Perm()&0077 != 0 {
-			return errWorkspaceRoot
+		if path == abs {
+			if layout.ActiveForPath(abs) {
+				if info.Mode().Perm()&0002 != 0 {
+					return errWorkspaceRoot
+				}
+			} else if info.Mode().Perm()&0077 != 0 {
+				return errWorkspaceRoot
+			}
 		}
 	}
 	return nil
@@ -396,7 +413,14 @@ func MkdirPrivateAll(dir string) error {
 		path = filepath.Join(path, part)
 		info, err := os.Lstat(path)
 		if errors.Is(err, os.ErrNotExist) {
-			if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			mode := os.FileMode(0700)
+			if layout.ActiveForPath(path) {
+				mode = 0755
+			}
+			if err := os.Mkdir(path, mode); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if err := ownership.FixPathForAbsolute(path); err != nil {
 				return err
 			}
 			info, err = os.Lstat(path)

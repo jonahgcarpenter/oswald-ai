@@ -43,9 +43,6 @@ func TestScanConfinedWriteShell(t *testing.T) {
 		"echo x > skills/review/SKILL.md":               "skill_manage tool",
 		"sed -i s/a/b/ config.yaml":                     "oswald providers",
 		"cp new.yaml config.yaml":                       "oswald providers",
-		"echo x | tee cache/foo":                        "cache/scratch",
-		"rm -rf cache/media":                            "cache/scratch",
-		"mkdir cache/scratch_go":                        "cache/scratch",
 		"cat config.yaml > /tmp/out.txt":                "system-managed",
 		"echo x > .env":                                 "protected",
 	}
@@ -69,6 +66,9 @@ func TestScanConfinedWriteShell(t *testing.T) {
 		"echo hi > /dev/null",
 		"mkdir cache/scratch/exp1",
 		"touch cache/scratch/out.txt",
+		"echo x | tee cache/foo",
+		"rm -rf cache/media",
+		"mkdir cache/scratch_go",
 		"go test ./...",
 		"curl -sSL https://example.com/f | head -5",
 	}
@@ -100,12 +100,10 @@ func TestScanConfinedWriteCode(t *testing.T) {
 	bobSoul := filepath.Join(bob, "SOUL.md")
 
 	deny := map[string]string{
-		"open('" + filepath.Join(tree, "cache", "foo") + "', 'w').write('x')":   "managed cache",
-		"import os; os.makedirs('" + filepath.Join(tree, "cache", "foo") + "')": "managed cache",
-		"open('" + bobSoul + "', 'w').write('x')":                               "system-managed",
-		"open('" + filepath.Join(bob, "state.db") + "').read()":                 "protected",
-		"open('" + filepath.Join(tree, ".env") + "').read()":                    "protected",
-		"open('/tmp/outside.txt', 'w').write('x')":                              "system-managed",
+		"open('" + bobSoul + "', 'w').write('x')":               "system-managed",
+		"open('" + filepath.Join(bob, "state.db") + "').read()": "protected",
+		"open('" + filepath.Join(tree, ".env") + "').read()":    "protected",
+		"open('/tmp/outside.txt', 'w').write('x')":              "system-managed",
 	}
 	for code, want := range deny {
 		if reason, blocked := ScanConfinedWrite(code, alice, tree, false); !blocked {
@@ -120,6 +118,8 @@ func TestScanConfinedWriteCode(t *testing.T) {
 		"open('" + bobSoul + "').read()",
 		"open('notes.md').read()",
 		"open('" + filepath.Join(tree, "cache", "scratch", "exp", "out.txt") + "').read()",
+		"open('" + filepath.Join(tree, "cache", "foo") + "', 'w').write('x')",
+		"import os; os.makedirs('" + filepath.Join(tree, "cache", "foo") + "')",
 		"import urllib.request; print(urllib.request.urlopen('https://example.com').status)",
 	}
 	for _, code := range allow {
@@ -263,10 +263,27 @@ func TestBrowserProfileStatePathsAreProtected(t *testing.T) {
 			t.Errorf("Classify(%q) = %v, want protected", path, got)
 		}
 	}
-	if got := Classify(filepath.Join(alice, "cache", "browser", "scratch-abc.txt"), alice); got != GroupSystem {
-		t.Errorf("snapshot spill class = %v, want system", got)
+	if got := Classify(filepath.Join(alice, "cache", "browser", "scratch-abc.txt"), alice); got != GroupAgent {
+		t.Errorf("snapshot spill class = %v, want agent", got)
 	}
 	if reason, blocked := ScanConfinedWrite("rm -rf browser", alice, alice, true); !blocked || !strings.Contains(reason, "protected") {
 		t.Errorf("rm -rf browser not blocked: %q %v", reason, blocked)
+	}
+}
+
+func TestProviderCredentialsAndConfigBackupsAreProtected(t *testing.T) {
+	root := t.TempDir()
+	alice := filepath.Join(root, "profiles", "alice")
+	paths := []string{
+		filepath.Join(alice, "providers", "acct", "auth.json"),
+		filepath.Join(alice, "providers", "acct", "pending.json"),
+		filepath.Join(alice, "config.yaml.last-known-good"),
+		filepath.Join(root, "profiles", "bob", "providers", "acct", "auth.json"),
+		filepath.Join(root, "profiles", "bob", "config.yaml.last-known-good"),
+	}
+	for _, path := range paths {
+		if got := Classify(path, alice); got != GroupProtected {
+			t.Errorf("Classify(%q) = %v, want protected", path, got)
+		}
 	}
 }

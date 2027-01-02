@@ -12,11 +12,13 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/requestctx"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -404,6 +406,10 @@ func connectStdio(ctx context.Context, cfg ServerConfig, profileRoot string) (*g
 		return nil, nil, nil, fmt.Errorf("MCP stdio server %q needs missing command %q in PATH: %w", cfg.Name, command, err)
 	}
 	cmd := exec.Command(command, stdioArgs...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredentialRole(profileRoot, ownership.RoleMCP, cmd.SysProcAttr); err != nil {
+		return nil, nil, nil, fmt.Errorf("MCP stdio server credential: %w", err)
+	}
 	if dir := strings.TrimSpace(cfg.Cwd); dir != "" {
 		cmd.Dir = dir
 	}

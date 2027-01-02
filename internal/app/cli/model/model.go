@@ -170,12 +170,11 @@ func listCmd(ctx context.Context, t *target, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	active := cfg
-	if t.profile != "default" {
-		active = cfg.Profiles[t.profile]
-		if active == nil {
-			reportModelError(stderr, &config.ConfigError{Code: "config_profile_unavailable", Source: "profile_config"})
-			return exitError
-		}
+	if selected := cfg.Profiles[t.profile]; selected != nil {
+		active = selected
+	} else if t.profile != "default" {
+		reportModelError(stderr, &config.ConfigError{Code: "config_profile_unavailable", Source: "profile_config"})
+		return exitError
 	}
 
 	names := make([]string, 0, len(active.ProviderEndpoints))

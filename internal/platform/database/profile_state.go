@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // ProfileSchemaVersion identifies the current approved schema version. Existing
@@ -99,9 +101,27 @@ func logDBRepair(artifact string, before os.FileMode) {
 	config.NewLogger(config.LevelWarn).Server("database").Warn("database.perms.repaired", "repaired private permissions", config.F("config_source", artifact), config.F("old_mode", int(before.Perm())))
 }
 
+func stateDatabaseMode(path string) os.FileMode {
+	if layout.ActiveForPath(path) {
+		return 0640
+	}
+	return 0600
+}
+
+func stateDatabaseModeSafe(path string, mode os.FileMode) bool {
+	if layout.ActiveForPath(path) {
+		return mode.Perm() == 0640
+	}
+	return mode.Perm()&0077 == 0
+}
+
 func repairDBFile(path, artifact string) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	if layout.ActiveForPath(path) {
+		_ = ownership.FixPathForAbsolute(path)
 		return
 	}
 	if info.Mode().Perm()&0077 == 0 {
@@ -112,6 +132,21 @@ func repairDBFile(path, artifact string) {
 		return
 	}
 	logDBRepair(artifact, before)
+}
+
+func normalizeStateFile(path string) error {
+	if !layout.ActiveForPath(path) {
+		return nil
+	}
+	if info, err := os.Lstat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	} else if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return errFileUnsafe
+	}
+	return ownership.FixPathForAbsolute(path)
 }
 
 func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, resultErr error) {
@@ -146,9 +181,12 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 		}
 	}
 	if info, err := os.Lstat(abs); err == nil {
-		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return nil, errFileUnsafe
+		}
+		if !stateDatabaseModeSafe(abs, info.Mode()) {
 			repairDBFile(abs, "state_db")
-			if info, err := os.Lstat(abs); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+			if info, err := os.Lstat(abs); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !stateDatabaseModeSafe(abs, info.Mode()) {
 				return nil, errFileUnsafe
 			}
 		}
@@ -160,9 +198,12 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 	sidecarArtifacts := map[string]string{"-wal": "state_db_wal", "-shm": "state_db_shm", "-journal": "state_db_journal"}
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if info, err := os.Lstat(abs + suffix); err == nil {
-			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+			if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+				return nil, errSidecarUnsafe
+			}
+			if !stateDatabaseModeSafe(abs+suffix, info.Mode()) {
 				repairDBFile(abs+suffix, sidecarArtifacts[suffix])
-				if info, err := os.Lstat(abs + suffix); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0077 != 0 {
+				if info, err := os.Lstat(abs + suffix); err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !stateDatabaseModeSafe(abs+suffix, info.Mode()) {
 					return nil, errSidecarUnsafe
 				}
 			}
@@ -170,7 +211,7 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 			return nil, err
 		}
 	}
-	file, err := os.OpenFile(abs, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	file, err := os.OpenFile(abs, os.O_CREATE|os.O_EXCL|os.O_RDWR, stateDatabaseMode(abs))
 	if err == nil {
 		if err := file.Close(); err != nil {
 			return nil, err
@@ -270,6 +311,11 @@ func OpenState(ctx context.Context, path string, log *config.Logger) (_ *DB, res
 	created = initializing
 	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA wal_autocheckpoint=1000`); err != nil {
 		return nil, err
+	}
+	for _, path := range []string{abs, abs + "-wal", abs + "-shm", abs + "-journal"} {
+		if err := normalizeStateFile(path); err != nil {
+			return nil, err
+		}
 	}
 	ok = true
 	return &DB{path: abs, log: log, db: db}, nil

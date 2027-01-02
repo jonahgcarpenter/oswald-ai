@@ -60,6 +60,9 @@ func bundledSkills(globalRoot, profile string) []bundledSkill {
 	var profileCfg *config.Config
 	if profile == "" || profile == "default" {
 		profileCfg = cfg
+		if selected := cfg.Profiles["default"]; selected != nil {
+			profileCfg = selected
+		}
 	} else {
 		profileCfg = cfg.Profiles[profile]
 		if profileCfg == nil {

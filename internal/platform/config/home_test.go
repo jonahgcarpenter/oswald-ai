@@ -152,3 +152,19 @@ func TestRequireDefaultScope(t *testing.T) {
 		t.Fatalf("local operator rejected: %v", err)
 	}
 }
+
+func TestInferScopeFromDefaultProfileDirectory(t *testing.T) {
+	root := t.TempDir()
+	defaultDir := filepath.Join(root, "profiles", "default")
+	if err := os.MkdirAll(defaultDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	global, profile, ok := InferScopeFromHome(defaultDir)
+	if !ok || profile != "default" {
+		t.Fatalf("default profile scope = %q %q %v", global, profile, ok)
+	}
+	want, _ := filepath.Abs(root)
+	if global != want {
+		t.Fatalf("global = %q, want %q", global, want)
+	}
+}

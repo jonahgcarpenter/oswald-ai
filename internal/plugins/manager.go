@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // ToolRegistration tracks one plugin-owned tool before it reaches the model catalog.
@@ -333,8 +335,18 @@ func (m *Manager) StorageRoot(plugin string) (string, error) {
 		return "", errKeyInvalid
 	}
 	root := PluginDataDir(m.homePath, plugin)
-	if err := os.MkdirAll(root, 0700); err != nil {
+	dirMode := os.FileMode(0700)
+	if layout.ActiveForProfileRoot(m.homePath) {
+		dirMode = 0755
+	}
+	if err := os.MkdirAll(root, dirMode); err != nil {
 		return "", fmt.Errorf("create plugin storage: %w", err)
+	}
+	if layout.ActiveForProfileRoot(m.homePath) {
+		if err := ownership.FixPathChainForAbsolute(root); err != nil {
+			return "", fmt.Errorf("create plugin storage: %w", err)
+		}
+		return root, nil
 	}
 	// Repair permissive parents without migrating content.
 	_ = os.Chmod(root, 0700)

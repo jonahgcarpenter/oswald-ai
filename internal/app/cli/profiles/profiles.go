@@ -34,9 +34,10 @@ const defaultProfileConfig = "# Optional profile-local overrides: providers, mod
 // Leaf usage lines double as `--help` pages: `oswald profile <command> --help`
 // prints the same text to stdout and exits 0 before any scope checks.
 const (
-	createUsage = "usage: oswald profile create <name>"
-	renameUsage = "usage: oswald profile rename <old> <new>"
-	deleteUsage = "usage: oswald profile delete <name>"
+	createUsage  = "usage: oswald profile create <name>"
+	renameUsage  = "usage: oswald profile rename <old> <new>"
+	deleteUsage  = "usage: oswald profile delete <name>"
+	migrateUsage = "usage: oswald profile migrate-perms [--apply]"
 )
 
 // Run dispatches the profile command group.
@@ -56,6 +57,9 @@ func Run(ctx context.Context, root string, args []string, stdin io.Reader, stdou
 		case "delete":
 			fmt.Fprintln(stdout, deleteUsage)
 			return exitOK
+		case "migrate-perms":
+			fmt.Fprintln(stdout, migrateUsage)
+			return exitOK
 		}
 	}
 	switch args[0] {
@@ -72,6 +76,12 @@ func Run(ctx context.Context, root string, args []string, stdin io.Reader, stdou
 		default:
 			return deleteProfile(ctx, root, args[1:], stdin, stdout, stderr)
 		}
+	case "migrate-perms":
+		if err := config.RequireDefaultScope(); err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return exitError
+		}
+		return migratePerms(root, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		profileUsage(stdout)
 		return exitOK
@@ -83,10 +93,11 @@ func Run(ctx context.Context, root string, args []string, stdin io.Reader, stdou
 }
 
 func profileUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: oswald profile <create|rename|delete> <name>")
+	fmt.Fprintln(w, "usage: oswald profile <create|rename|delete|migrate-perms> ...")
 	fmt.Fprintln(w, "  create <name>         provision a new private profile")
 	fmt.Fprintln(w, "  rename <old> <new>    move a profile subtree to a new name")
 	fmt.Fprintln(w, "  delete <name>         delete a profile and all of its data")
+	fmt.Fprintln(w, "  migrate-perms         plan (or --apply) Unix profile ownership")
 }
 
 // resolveRoot returns an absolute configuration root with no symlinked or

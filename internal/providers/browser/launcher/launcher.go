@@ -16,6 +16,9 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // LaunchedBrowser owns a Chromium child process, its process group, and its
@@ -27,6 +30,7 @@ type LaunchedBrowser struct {
 	URL        string
 	Persistent bool
 	lockFile   *os.File
+	linkPath   string
 
 	pgid        int
 	exit        *processExit
@@ -100,7 +104,7 @@ func LaunchChromium(ctx context.Context, binary string, extraArgs []string, prof
 	if err != nil {
 		return nil, err
 	}
-	launched, err := launchAt(ctx, binary, extraArgs, dir, false)
+	launched, err := launchAt(ctx, binary, extraArgs, dir, profileRoot, false)
 	if err != nil {
 		os.RemoveAll(dir)
 		return nil, err
@@ -127,8 +131,16 @@ func LaunchPersistent(ctx context.Context, binary string, extraArgs []string, pr
 		return nil, fmt.Errorf("create browser state: %w", err)
 	}
 	_ = os.Chmod(base, 0700)
-	lock, err := os.OpenFile(filepath.Join(base, "profile.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err := ownership.FixPathChainForAbsolute(base); err != nil {
+		return nil, fmt.Errorf("create browser state: %w", err)
+	}
+	lockPath := filepath.Join(base, "profile.lock")
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
+		return nil, fmt.Errorf("open browser profile lock: %w", err)
+	}
+	if err := ownership.FixPathForAbsolute(lockPath); err != nil {
+		lock.Close()
 		return nil, fmt.Errorf("open browser profile lock: %w", err)
 	}
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
@@ -141,13 +153,17 @@ func LaunchPersistent(ctx context.Context, binary string, extraArgs []string, pr
 		return nil, fmt.Errorf("create browser profile: %w", err)
 	}
 	_ = os.Chmod(dir, 0700)
+	if err := ownership.FixPathChainForAbsolute(dir); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("create browser profile: %w", err)
+	}
 	// We hold the exclusive profile lock, so singleton links pointing at a
 	// missing host/socket from a previous container or crash are stale.
 	if err := clearStaleSingletons(dir); err != nil {
 		lock.Close()
 		return nil, err
 	}
-	launched, err := launchAt(ctx, binary, extraArgs, dir, true)
+	launched, err := launchAt(ctx, binary, extraArgs, dir, profileRoot, true)
 	if err != nil {
 		lock.Close()
 		return nil, err
@@ -191,6 +207,10 @@ func ReleaseProcess(launched *LaunchedBrowser, removeDir bool) {
 		if removeDir && !launched.Persistent && launched.Dir != "" {
 			_ = os.RemoveAll(launched.Dir)
 		}
+		if launched.linkPath != "" {
+			_ = os.Remove(launched.linkPath)
+			launched.linkPath = ""
+		}
 	})
 }
 
@@ -206,6 +226,9 @@ func PrepareReplacement(profileRoot string) (previous string, err error) {
 	if err := os.MkdirAll(base, 0700); err != nil {
 		return "", fmt.Errorf("create browser state: %w", err)
 	}
+	if err := ownership.FixPathChainForAbsolute(base); err != nil {
+		return "", fmt.Errorf("create browser state: %w", err)
+	}
 	dir, err := sessionDir(profileRoot)
 	if err != nil {
 		return "", err
@@ -213,6 +236,10 @@ func PrepareReplacement(profileRoot string) (previous string, err error) {
 	staged := filepath.Join(base, "staging-"+filepath.Base(dir))
 	if err := os.Rename(dir, staged); err != nil {
 		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("stage browser profile: %w", err)
+	}
+	if err := ownership.FixPathTreeForAbsolute(staged); err != nil {
+		_ = os.RemoveAll(staged)
 		return "", fmt.Errorf("stage browser profile: %w", err)
 	}
 	active := PersistentProfileDir(profileRoot)
@@ -242,10 +269,45 @@ func RestoreReplacement(profileRoot, previous string) {
 	}
 }
 
-func launchAt(ctx context.Context, binary string, extraArgs []string, dir string, persistent bool) (*LaunchedBrowser, error) {
+// browserProfilePath returns the path passed to Chromium. Chromium places a
+// process-singleton Unix socket below the user-data directory; long active-
+// layout profile paths can exceed sun_path, so a short symlink is used when
+// needed. The target directory is unchanged and the link is removed on exit.
+func browserProfilePath(dir string) (string, string, error) {
+	const singletonSuffix = "/org.chromium.Chromium.XXXXXX/SingletonSocket"
+	if len(filepath.Join(dir, singletonSuffix)) <= 100 {
+		return dir, "", nil
+	}
+	for range 8 {
+		var raw [8]byte
+		if _, err := rand.Read(raw[:]); err != nil {
+			return "", "", fmt.Errorf("allocate browser profile link: %w", err)
+		}
+		link := filepath.Join(os.TempDir(), "oswald-b-"+hex.EncodeToString(raw[:]))
+		err := os.Symlink(dir, link)
+		if err == nil {
+			return link, link, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", "", fmt.Errorf("allocate browser profile link: %w", err)
+		}
+	}
+	return "", "", errProfileCollide
+}
+
+func launchAt(ctx context.Context, binary string, extraArgs []string, dir, profileRoot string, persistent bool) (*LaunchedBrowser, error) {
 	port, err := freePort()
 	if err != nil {
 		return nil, err
+	}
+	profilePath, linkPath, err := browserProfilePath(dir)
+	if err != nil {
+		return nil, err
+	}
+	cleanupLink := func() {
+		if linkPath != "" {
+			_ = os.Remove(linkPath)
+		}
 	}
 	args := []string{
 		"--headless=new",
@@ -258,15 +320,25 @@ func launchAt(ctx context.Context, binary string, extraArgs []string, dir string
 		// operator reset rather than by assuming a total quota.
 		"--disk-cache-size=67108864",
 		fmt.Sprintf("--remote-debugging-port=%d", port),
-		fmt.Sprintf("--user-data-dir=%s", dir),
+		fmt.Sprintf("--user-data-dir=%s", profilePath),
 		"about:blank",
 	}
 	args = append(args, withSandboxBypass(extraArgs)...)
 	cmd := exec.Command(binary, args...)
-	cmd.Env = ScrubBrowserEnv()
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	role := ownership.RoleProfile
+	if persistent {
+		role = ownership.RoleBrowser
+	}
+	if err := ownership.SetProcessCredentialRole(profileRoot, role, cmd.SysProcAttr); err != nil {
+		cleanupLink()
+		return nil, err
+	}
+	cmd.Env = browserProcessEnv(profilePath)
 	cmd.Stdout = nil
 	exit, capture, err := startBrowserProcess(cmd)
 	if err != nil {
+		cleanupLink()
 		return nil, err
 	}
 	pgid := cmd.Process.Pid
@@ -274,6 +346,7 @@ func launchAt(ctx context.Context, binary string, extraArgs []string, dir string
 	if err := waitForEndpoint(ctx, endpoint, exit); err != nil {
 		killProcessGroupNow(pgid, exit)
 		capture.finish()
+		cleanupLink()
 		if errors.Is(err, errStartupExit) {
 			if diagnostic := capture.sanitized(); diagnostic != "" {
 				return nil, fmt.Errorf("%w: %s", errStartupExit, diagnostic)
@@ -286,6 +359,7 @@ func launchAt(ctx context.Context, binary string, extraArgs []string, dir string
 		Dir:        dir,
 		URL:        endpoint,
 		Persistent: persistent,
+		linkPath:   linkPath,
 		pgid:       pgid,
 		exit:       exit,
 		capture:    capture,
@@ -353,8 +427,18 @@ func SessionBaseDir(profileRoot string) string {
 // cache/browser/profile-<id>.
 func sessionDir(profileRoot string) (string, error) {
 	base := SessionBaseDir(profileRoot)
-	if err := os.MkdirAll(base, 0700); err != nil {
+	unixLayout := layout.ActiveForProfileRoot(profileRoot)
+	dirMode := os.FileMode(0700)
+	if unixLayout {
+		dirMode = 0755
+	}
+	if err := os.MkdirAll(base, dirMode); err != nil {
 		return "", fmt.Errorf("create browser profile base: %w", err)
+	}
+	if unixLayout {
+		if err := ownership.FixPathChainForAbsolute(base); err != nil {
+			return "", fmt.Errorf("create browser profile base: %w", err)
+		}
 	}
 	for range 5 {
 		var id [16]byte
@@ -362,7 +446,13 @@ func sessionDir(profileRoot string) (string, error) {
 			return "", fmt.Errorf("create browser profile id: %w", err)
 		}
 		dir := filepath.Join(base, "profile-"+hex.EncodeToString(id[:]))
-		if err := os.Mkdir(dir, 0700); err == nil {
+		if err := os.Mkdir(dir, dirMode); err == nil {
+			if unixLayout {
+				if err := ownership.FixPathForAbsolute(dir); err != nil {
+					_ = os.RemoveAll(dir)
+					return "", fmt.Errorf("create browser profile dir: %w", err)
+				}
+			}
 			return dir, nil
 		} else if !errors.Is(err, os.ErrExist) {
 			return "", fmt.Errorf("create browser profile dir: %w", err)
@@ -406,6 +496,23 @@ func SweepStaleProfiles(profileRoot string) int {
 		}
 	}
 	return reaped
+}
+
+// browserProcessEnv returns the browser environment with HOME and TMPDIR
+// pointed at the process-writable browser user-data directory. The browser
+// runs under its dedicated role UID (or the profile UID for ephemeral
+// sessions), so it cannot rely on the service user's HOME.
+func browserProcessEnv(dir string) []string {
+	base := ScrubBrowserEnv()
+	out := make([]string, 0, len(base)+2)
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "TMPDIR=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, "HOME="+dir, "TMPDIR="+dir)
+	return out
 }
 
 // ScrubBrowserEnv keeps a minimal environment: sane PATH/HOME/TMPDIR plus

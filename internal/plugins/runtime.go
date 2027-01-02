@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/governance"
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/registry"
 )
@@ -38,6 +39,10 @@ func PluginDataDir(profileRoot, plugin string) string {
 func RepairProfile(profileRoot string) {
 	dir := ProfilePluginsDir(profileRoot)
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	if layout.ActiveForProfileRoot(profileRoot) {
+		_ = RegenerateShims(profileRoot)
 		return
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {

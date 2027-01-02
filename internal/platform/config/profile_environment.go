@@ -373,3 +373,20 @@ func profileDocument(global, override *yaml.Node) (*yaml.Node, error) {
 	}
 	return mergeYAML(base, override), nil
 }
+
+// withoutTopLevel returns a shallow copy of a mapping node with one top-level
+// key removed. Used to keep the legacy global top-level api.key bound to the
+// default profile instead of inheriting it into every named profile.
+func withoutTopLevel(doc *yaml.Node, key string) *yaml.Node {
+	if doc == nil || doc.Kind != yaml.MappingNode {
+		return doc
+	}
+	out := &yaml.Node{Kind: yaml.MappingNode, Tag: doc.Tag}
+	for i := 0; i+1 < len(doc.Content); i += 2 {
+		if doc.Content[i].Value == key {
+			continue
+		}
+		out.Content = append(out.Content, doc.Content[i], doc.Content[i+1])
+	}
+	return out
+}

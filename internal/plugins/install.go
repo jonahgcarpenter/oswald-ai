@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // Install bounds. Clones never prompt for credentials: GIT_TERMINAL_PROMPT=0
@@ -308,7 +310,14 @@ func InstallFromURL(ctx context.Context, profileRoot, raw string, opts InstallOp
 		return InstallResult{}, errHomeDown
 	}
 	available := ProfilePluginsDir(profileRoot)
-	if err := os.MkdirAll(available, 0700); err != nil {
+	availableMode := os.FileMode(0700)
+	if layout.ActiveForProfileRoot(profileRoot) {
+		availableMode = 0755
+	}
+	if err := os.MkdirAll(available, availableMode); err != nil {
+		return InstallResult{}, fmt.Errorf("prepare plugin directory: %w", err)
+	}
+	if err := ownership.FixPathForAbsolute(available); err != nil {
 		return InstallResult{}, fmt.Errorf("prepare plugin directory: %w", err)
 	}
 	staging, err := os.MkdirTemp("", "oswald-plugin-*")
@@ -372,6 +381,9 @@ func InstallFromURL(ctx context.Context, profileRoot, raw string, opts InstallOp
 				} else if repaired {
 					result.DepsInstalled = true
 				}
+				if err := fixPluginTree(profileRoot, manifest.Name); err != nil {
+					return InstallResult{}, err
+				}
 				if err := RegenerateShims(profileRoot); err != nil && log != nil {
 					log.Server("plugin.install").Warn("plugin.shim.regen_failed", "plugin shim regeneration failed", config.F("plugin", manifest.Name), config.ErrorField(err))
 				}
@@ -415,6 +427,10 @@ func InstallFromURL(ctx context.Context, profileRoot, raw string, opts InstallOp
 		_ = os.RemoveAll(dest)
 		return InstallResult{}, err
 	}
+	if err := fixPluginTree(profileRoot, manifest.Name); err != nil {
+		_ = os.RemoveAll(dest)
+		return InstallResult{}, err
+	}
 	if log != nil {
 		log.Server("plugin.install").Debug("plugin.install.completed", "installed plugin", config.F("plugin", manifest.Name), config.F("pinned", meta.Pinned))
 	}
@@ -452,6 +468,9 @@ func repairSidecar(ctx context.Context, profileRoot string, manifest *Manifest, 
 	dest := PluginCodeDir(profileRoot, manifest.Name)
 	bin := EffectiveNodeBin(*manifest, InstallMetadata{NodePackage: spec.Package}, "")
 	if err := installSidecarInto(ctx, profileRoot, manifest.Name, bin, spec, dest, log); err != nil {
+		return false, err
+	}
+	if err := fixPluginTree(profileRoot, manifest.Name); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -503,10 +522,15 @@ func WriteInstallMetadata(dest string, meta InstallMetadata) error {
 	if len(data) > maxInstallMetadata {
 		return errMetaLimit
 	}
-	if err := os.WriteFile(filepath.Join(dest, ".install-metadata.json"), append(data, '\n'), 0600); err != nil {
+	path := filepath.Join(dest, ".install-metadata.json")
+	mode := os.FileMode(0600)
+	if layout.ActiveForPath(path) {
+		mode = 0644
+	}
+	if err := os.WriteFile(path, append(data, '\n'), mode); err != nil {
 		return fmt.Errorf("write plugin metadata: %w", err)
 	}
-	return nil
+	return ownership.FixPathForAbsolute(path)
 }
 
 // ReadInstallMetadata loads provenance for one installed key. Unmanaged
@@ -534,7 +558,14 @@ func ReadInstallMetadata(profileRoot, key string) (InstallMetadata, error) {
 // nothing is merged.
 func backupInstall(profileRoot, name string) (string, error) {
 	backupRoot := filepath.Join(profileRoot, "plugins-backup")
-	if err := os.MkdirAll(backupRoot, 0700); err != nil {
+	backupMode := os.FileMode(0700)
+	if layout.ActiveForProfileRoot(profileRoot) {
+		backupMode = 0755
+	}
+	if err := os.MkdirAll(backupRoot, backupMode); err != nil {
+		return "", fmt.Errorf("prepare plugin backup: %w", err)
+	}
+	if err := ownership.FixPathChainForAbsolute(backupRoot); err != nil {
 		return "", fmt.Errorf("prepare plugin backup: %w", err)
 	}
 	dest := filepath.Join(backupRoot, name+"-"+time.Now().UTC().Format("20060102T150405Z"))
@@ -800,6 +831,9 @@ func UpdateFromURL(ctx context.Context, profileRoot, key, ref string, log *confi
 	if err := WriteInstallMetadata(fresh, meta); err != nil {
 		return InstallResult{}, err
 	}
+	if err := ownership.FixPathTreeForAbsolute(fresh); err != nil {
+		return InstallResult{}, err
+	}
 	if err := os.RemoveAll(dest); err != nil {
 		return InstallResult{}, fmt.Errorf("plugin update failed: %w", err)
 	}
@@ -844,5 +878,23 @@ func RemoveInstall(profileRoot, key string, full bool) error {
 		return err
 	}
 	_ = RegenerateShims(profileRoot)
+	return nil
+}
+
+// fixPluginTree applies profile ownership/modes to a published plugin code
+// and data tree after root-run installs or sidecar updates.
+func fixPluginTree(profileRoot, key string) error {
+	if !layout.ActiveForProfileRoot(profileRoot) {
+		return nil
+	}
+	if err := ownership.FixPathTreeForAbsolute(PluginCodeDir(profileRoot, key)); err != nil {
+		return err
+	}
+	data := PluginDataDir(profileRoot, key)
+	if info, err := os.Lstat(data); err == nil && info.IsDir() {
+		if err := ownership.FixPathTreeForAbsolute(data); err != nil {
+			return err
+		}
+	}
 	return nil
 }

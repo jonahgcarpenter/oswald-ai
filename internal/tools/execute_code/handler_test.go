@@ -120,18 +120,21 @@ func TestExecuteCodeHomeAndUserInstallEnv(t *testing.T) {
 	}
 }
 
-func TestExecuteCodeDeniesManagedCache(t *testing.T) {
+func TestExecuteCodeAllowsAgentCache(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(root, "cache"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	ws := workspace.NewWorkspace(root, "alice")
 	exec := NewExecuteCodeHandler(ws)
-	_, err := exec(testContext("req-ccode"), map[string]interface{}{
-		"code": `open('cache/foo', 'w')`,
+	res, err := exec(testContext("req-ccode"), map[string]interface{}{
+		"code": `open('cache/foo', 'w').write('x')`,
 	})
-	if err == nil || !strings.Contains(err.Error(), "cache/scratch") {
-		t.Fatalf("code allowed managed cache write: %v", err)
+	if err != nil || !strings.Contains(res.Content, "exit_code: 0") {
+		t.Fatalf("code denied agent cache write: res=%+v err=%v", res, err)
 	}
 }
 

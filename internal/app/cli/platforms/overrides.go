@@ -265,12 +265,11 @@ func overridesEdit(t *overrideTarget, args []string, stdout, stderr io.Writer) i
 		return exitError
 	}
 	active := cfg
-	if t.profile != "default" {
-		active = cfg.Profiles[t.profile]
-		if active == nil {
-			fmt.Fprintln(stderr, "oswald: unknown profile")
-			return exitError
-		}
+	if selected := cfg.Profiles[t.profile]; selected != nil {
+		active = selected
+	} else if t.profile != "default" {
+		fmt.Fprintln(stderr, "oswald: unknown profile")
+		return exitError
 	}
 	var current config.ChannelOverride
 	if active.ChannelOverrides != nil {

@@ -9,6 +9,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/api"
 	cliconfig "github.com/jonahgcarpenter/oswald-ai/internal/app/cli/config"
@@ -27,6 +29,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/setup"
 	cliskills "github.com/jonahgcarpenter/oswald-ai/internal/app/cli/skills"
 	"github.com/jonahgcarpenter/oswald-ai/internal/app/cli/tools"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/cliipc"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 )
 
@@ -59,6 +62,19 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(rest) == 0 {
 		usage(stderr)
 		return exitUsage
+	}
+	if home := os.Getenv(config.OswaldHomeEnv); home != "" {
+		absRoot, absErr := filepath.Abs(root)
+		if absErr == nil {
+			if global, profile, ok := config.InferScopeFromHome(home); ok && filepath.Clean(global) == filepath.Clean(absRoot) && profile != "" && rest[0] != "help" {
+				if handled, code, forwardErr := cliipc.Forward(ctx, absRoot, profile, rest, stdin, stdout, stderr); handled {
+					if forwardErr != nil {
+						fmt.Fprintf(stderr, "%v\n", forwardErr)
+					}
+					return code
+				}
+			}
+		}
 	}
 	switch rest[0] {
 	case "setup":
@@ -114,6 +130,7 @@ commands:
   restart                restart the running oswald-server (same pod)
   profile create <name>  create a private operator profile
   profile delete <name>  delete an operator profile and its data
+  profile migrate-perms  plan (or --apply) Unix profile ownership layout
   mcp auth <server>      authorize a profile MCP server with OAuth
   mcp list|add|edit|remove|test
                          manage profile MCP servers

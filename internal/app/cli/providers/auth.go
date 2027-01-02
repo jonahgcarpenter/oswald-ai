@@ -148,12 +148,11 @@ func lookupProvider(t *target, name string, stderr io.Writer) (*config.Config, c
 		return nil, config.ProviderEndpoint{}, false
 	}
 	active := cfg
-	if t.profile != "default" {
-		active = cfg.Profiles[t.profile]
-		if active == nil {
-			fmt.Fprintln(stderr, "oswald: unknown profile")
-			return nil, config.ProviderEndpoint{}, false
-		}
+	if selected := cfg.Profiles[t.profile]; selected != nil {
+		active = selected
+	} else if t.profile != "default" {
+		fmt.Fprintln(stderr, "oswald: unknown profile")
+		return nil, config.ProviderEndpoint{}, false
 	}
 	endpoint, ok := active.ProviderEndpoints[strings.TrimSpace(name)]
 	if !ok {

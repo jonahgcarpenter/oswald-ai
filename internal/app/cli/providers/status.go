@@ -28,12 +28,11 @@ func statusCmd(t *target, args []string, stdout, stderr io.Writer) int {
 		return exitError
 	}
 	active := cfg
-	if t.profile != "default" {
-		active = cfg.Profiles[t.profile]
-		if active == nil {
-			fmt.Fprintln(stderr, "oswald: unknown profile")
-			return exitError
-		}
+	if selected := cfg.Profiles[t.profile]; selected != nil {
+		active = selected
+	} else if t.profile != "default" {
+		fmt.Fprintln(stderr, "oswald: unknown profile")
+		return exitError
 	}
 	names := make([]string, 0, len(active.ProviderEndpoints))
 	for name := range active.ProviderEndpoints {

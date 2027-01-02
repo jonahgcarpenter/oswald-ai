@@ -26,19 +26,21 @@ container; within one install every profile's files are readable, with writes ga
 
 - **protected** (no access at all): `.env*`, `credentials.*`, `*credentials.json`, `*.pem`,
   `*.key`, `mcp/` at any depth, Oswald browser profile slots (`browser/user-data`,
-  `browser/profile.lock`, `browser/staging-*`, `browser/previous-*` at any profile depth), plus
-  `/proc`, `/sys`, `/dev` outside the tree. Reads and writes both fail closed. Cross-profile `state.db*` is protected too (reads redirect to
+  `browser/profile.lock`, `browser/staging-*`, `browser/previous-*`, and `vault/` at any profile
+  depth), plus `/proc`, `/sys`, `/dev` outside the tree. Reads and writes both fail closed. Cross-profile `state.db*` is protected too (reads redirect to
   `session_search`); same-profile `state.db*` reads are allowed.
-- **system-managed** (read-only, writes denied): `config.yaml`, non-scratch `cache/` (including
-  `cache/browser/` spills and session dirs), `memories/` (direct reads allowed; writes go through
-  the `memory` tool), the top-level `skills/` tree (direct reads allowed, including cross-profile;
-  writes go through the `skill_manage` tool — nested namesake directories stay agent-owned),
-  and everything under `profiles/` for the default profile (cross-profile reads
-  allowed except protected names). Outside-the-workspace reads resolve too (container user as
+- **system-managed** (read-only, writes denied): `memories/` (direct reads allowed; writes go through
+  the `memory` tool), `cron/` and the top-level `skills/` tree (direct reads allowed, including
+  cross-profile; writes go through the `cronjob_manage`/`skill_manage` tools — nested namesake
+  directories stay agent-owned), and everything under `profiles/` for the default profile
+  (cross-profile reads allowed except protected names). Outside-the-workspace reads resolve too (container user as
   backstop); outside writes deny. Denials name the group (`protected…` / `system-managed…`
   with `memory`-tool, `skill_manage`-tool, and `cache/scratch/` redirects where apt); `DenyError` stays generic in logs.
-- **agent-managed** (read/write): `SOUL.md` same-profile, `cache/scratch/`, and everything else.
-  `write_file`/`patch` enforce this via `ResolveWrite()`; reads roam.
+- **agent-managed** (read/write): `SOUL.md` same-profile, the entire `cache/` tree (including
+  scratch, media, documents, browser spills, processes, and delegation), and everything else.
+  `write_file`/`patch` enforce this via `ResolveWrite()`; reads roam. `ownership/` owns the
+Unix uid/gid registry, the per-group ownership/mode plan, and the explicit profile ownership
+migration planner (`oswald profile migrate-perms [--apply]`).
 
 `search_files` stays workspace-rooted (outside paths rejected); the walk skips protected paths and
 `.git`/`node_modules`/`__pycache__` plus files over 1 MiB. Working directories (`workdir`,
@@ -169,3 +171,36 @@ redirect targets, the read-before-write gate, write-sink scan classification (pr
 shell vs Python), profile-scope env retargeting (assign, unset, clear, and safe reads),
 reviewer verdicts and escalation, approval replay through every
 re-check, process lifecycle/retention, and cron validation.
+
+
+## Unix ownership boundary (`ownership/`)
+
+Under layout marker `.oswald/control/layout-version` >= 1, the global root is `0711` and
+`profiles/` is `0755`; every profile lives at `profiles/<name>` with its own UID/GID plus
+dedicated browser and MCP role UIDs in `.oswald/control/profile-uids.json`. The ownership
+planner maps the existing three file groups to root/profile modes (Protected `0700/0600`
+including `.env*`, `config.yaml*`, `providers/` OAuth tokens, `mcp/`, `browser/`, and `vault/`;
+System `0755/0644`; Agent profile-owned `0755/0644`; `state.db*` `0640 root:profileGID`;
+profile and `plugins/` roots sticky+setgid). Model-controlled processes drop to the profile
+UID via `SetProcessCredential`; terminal, execute_code, background processes, cron scripts,
+MCP stdio, and Chromium each use their profile/role credential. Control-created agent paths
+are chowned through `FixPathForAbsolute`, and startup `Repair*` routines skip tightening when
+the layout marker is active. `oswald profile migrate-perms [--apply]` plans/applies legacy
+default relocation and the ownership matrix; dry-run is the default and `--apply` requires
+root. `cliipc/` serves per-profile Unix sockets so a profile-UID CLI forwards protected/system
+mutations to root control with `SO_PEERCRED` identity checks.
+
+Deployment and migration: take an operator-volume snapshot before the one-way migration.
+Run `oswald --root <root> profile migrate-perms` first (dry-run), then `--apply` as root (or
+via an init step before the server starts). The apply moves legacy root profile artifacts into
+`profiles/default`, writes `control/profile-uids.json`, applies the ownership/mode matrix, and
+writes `control/layout-version` last; a conflicting `profiles/default` entry fails closed. The
+control container must run as root with only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`,
+`SETGID`, `SETUID`, and `FSETID` (KILL is required to signal profile-UID children such as
+terminal timeouts, background kills, MCP sessions, and Chromium groups; FSETID preserves the
+setgid bit on sticky profile roots while sticky alone still blocks profile deletion of
+protected files). Active-layout writers create paths with the
+provisional matrix modes and re-home them through `FixPath*`; startup `Repair*` routines skip
+legacy chmod tightening. Runtime reads of active SYS/agent paths allow their intended group/
+other read bits while still rejecting group/other write, and `state.db*` stays `0640` root:
+profile group. Rollback is restorable only from the volume snapshot; the marker is one-way.

@@ -22,6 +22,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 )
 
 const (
@@ -375,6 +377,9 @@ func writeFile(path string, value TokenSet) error {
 // RepairProfile tightens permissions on existing provider material without
 // creating anything. Missing paths stay missing; symlinks fail closed.
 func RepairProfile(profileRoot string) {
+	if layout.ActiveForProfileRoot(profileRoot) {
+		return
+	}
 	root, err := filepath.Abs(profileRoot)
 	if err != nil {
 		return

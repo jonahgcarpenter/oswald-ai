@@ -195,13 +195,12 @@ func clearPluginEntryForProfile(globalRoot, profileRoot, key string) error {
 		profile = found
 	}
 	var profileCfg *config.Config
-	if profile == "default" {
+	if selected := cfg.Profiles[profile]; selected != nil {
+		profileCfg = selected
+	} else if profile == "default" {
 		profileCfg = cfg
 	} else {
-		profileCfg = cfg.Profiles[profile]
-		if profileCfg == nil {
-			return fmt.Errorf("unknown profile %q: %w", profile, errUnknownProfile)
-		}
+		return fmt.Errorf("unknown profile %q: %w", profile, errUnknownProfile)
 	}
 	if _, ok := profileCfg.PluginEntries[key]; ok {
 		if err := config.UnsetConfigValue(globalRoot, profile, []string{"plugins", "entries", key}); err != nil {

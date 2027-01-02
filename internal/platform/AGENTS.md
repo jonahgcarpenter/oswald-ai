@@ -181,3 +181,22 @@ Cover interpolation success/failure codes, fresh/reopen/drift/rollback/concurren
 routing and admission, cron claim/dedupe/catch-up, approval windows, lease renewal, prune TTLs —
 and log emission counts, levels, scalar types, and correlation. The logging AST guard checks shape,
 not values; the tests are the gate, source review is the proof.
+
+
+## Unix layout and CLI mediation
+
+`layout/` is the dependency-free marker reader (`control/layout-version`) shared by config,
+startup, ownership, and CLI. When active, config loading treats `profiles/default` as an
+ordinary profile (no default-at-root special case) and relaxes legacy private-directory mode
+checks. `cliipc/` owns per-profile Unix sockets under `.oswald/run/`, verifies the caller by
+`SO_PEERCRED`, and re-executes the unchanged `oswald` CLI as root with the caller's
+`OSWALD_HOME`; profile scope remains enforced by the CLI config resolution. `home.go` refuses
+profile-scoped global config mutation and fences `--profile` for profile homes; a default
+profile home (`profiles/default`) infers the global root from its path shape because the
+marker itself is root-readable only. In the active layout `ConfigPathForProfile`/`EnvPathForProfile`
+target `profiles/default` for the default profile, while global-only commands (`platforms`,
+`gateway`, `runtime`) use `GlobalConfigPath`/`SetGlobalConfigValue` on the root file. Profile
+overrides inherit global providers/model/tools/api/plugins/delegation/retention sections, but a
+legacy root `api.key` stays bound to the default profile and is not inherited by named
+profiles. Config writes atomically replace root-owned `0600` files (`config.yaml*`, `.env`) and
+staging validation copies the layout marker into the temporary validation root.

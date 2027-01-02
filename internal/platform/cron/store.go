@@ -10,11 +10,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/process"
 )
 
@@ -496,9 +499,13 @@ func (s *Store) appendLedger(e Execution) {
 	if err != nil {
 		return
 	}
-	_ = os.MkdirAll(dir, 0700)
+	dirMode, fileMode := os.FileMode(0700), os.FileMode(0600)
+	if layout.ActiveForProfileRoot(s.root) {
+		dirMode, fileMode = 0755, 0644
+	}
+	_ = os.MkdirAll(dir, dirMode)
 	path := filepath.Join(dir, "executions.jsonl")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, fileMode)
 	if err != nil {
 		return
 	}
@@ -519,7 +526,11 @@ func (s *Store) pruneLedger(path string) {
 	if len(lines) <= 1000 {
 		return
 	}
-	_ = os.WriteFile(path, []byte(strings.Join(lines[len(lines)-1000:], "\n")+"\n"), 0600)
+	fileMode := os.FileMode(0600)
+	if layout.ActiveForPath(path) {
+		fileMode = 0644
+	}
+	_ = os.WriteFile(path, []byte(strings.Join(lines[len(lines)-1000:], "\n")+"\n"), fileMode)
 }
 
 // Executions returns ledger rows for one job, newest last.
@@ -742,6 +753,10 @@ func runScriptFile(ctx context.Context, r *Runner, script string, boundSecs int)
 		}
 	}
 	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredential(profileRoot, cmd.SysProcAttr); err != nil {
+		return "", errScriptExists
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &boundedWriter{buf: &buf, limit: 64 << 10}
 	cmd.Stderr = &boundedWriter{buf: &buf, limit: 64 << 10}
@@ -792,6 +807,9 @@ func repairCronFile(path, profile, artifact string) {
 // first use; symlinks and foreign-owned paths are left for the fail-closed
 // checks.
 func RepairProfile(profileRoot, profile string) {
+	if layout.ActiveForProfileRoot(profileRoot) {
+		return
+	}
 	if strings.TrimSpace(profileRoot) == "" || strings.TrimSpace(profile) == "" {
 		return
 	}
@@ -822,20 +840,37 @@ func ensureScratchDir(root, scratch, profile string) {
 		current = filepath.Join(current, part)
 		info, err := os.Lstat(current)
 		if errors.Is(err, os.ErrNotExist) {
-			if err := os.Mkdir(current, 0700); err != nil {
+			mode := os.FileMode(0700)
+			if layout.ActiveForProfileRoot(root) {
+				mode = 0755
+			}
+			if err := os.Mkdir(current, mode); err != nil {
 				return
+			}
+			if layout.ActiveForProfileRoot(root) {
+				_ = ownership.FixPathForAbsolute(current)
 			}
 			continue
 		}
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return
 		}
-		if current == scratch && info.Mode().Perm()&0077 != 0 {
-			before := info.Mode()
-			if err := os.Chmod(current, 0700); err != nil {
-				return
+		if current == scratch {
+			unsafe := info.Mode().Perm()&0077 != 0
+			if layout.ActiveForProfileRoot(root) {
+				unsafe = info.Mode().Perm()&0022 != 0
 			}
-			logCronRepair(profile, "cron_scratch", before)
+			if unsafe {
+				before := info.Mode()
+				mode := os.FileMode(0700)
+				if layout.ActiveForProfileRoot(root) {
+					mode = 0755
+				}
+				if err := os.Chmod(current, mode); err != nil {
+					return
+				}
+				logCronRepair(profile, "cron_scratch", before)
+			}
 		}
 	}
 }

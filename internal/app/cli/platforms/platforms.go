@@ -161,7 +161,7 @@ func show(root, name string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "oswald: %v\n", err)
 		return exitError
 	}
-	path, err := config.ConfigPathForProfile(abs, "default")
+	path, err := config.GlobalConfigPath(abs)
 	if err != nil {
 		fmt.Fprintf(stderr, "oswald: %v\n", err)
 		return exitError
