@@ -15,6 +15,9 @@ import (
 const (
 	// Version is the current Unix ownership layout version.
 	Version = 1
+	// ServiceGID owns the unprivileged orchestrator identity and its group-
+	// readable/writable protected and system state.
+	ServiceGID = 19999
 	// ControlDirName is the root-owned control metadata directory.
 	ControlDirName = "control"
 	// MarkerFileName records the applied layout version.
@@ -77,10 +80,10 @@ func WriteMarker(globalRoot string, version int) error {
 		return fmt.Errorf("layout: invalid version %d", version)
 	}
 	dir := filepath.Join(globalRoot, ControlDirName)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0710); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
+	if err := os.Chmod(dir, os.ModeSetgid|0710); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".layout-version-*.tmp")
@@ -89,7 +92,7 @@ func WriteMarker(globalRoot string, version int) error {
 	}
 	name := tmp.Name()
 	defer os.Remove(name)
-	if err := tmp.Chmod(0600); err != nil {
+	if err := tmp.Chmod(0640); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -117,6 +120,25 @@ func ActiveForPath(path string) bool {
 		}
 		if filepath.Base(parent) == "profiles" {
 			return Active(filepath.Dir(parent))
+		}
+		cur = parent
+	}
+}
+
+// ActiveForTree reports whether path or any ancestor is an active global root.
+func ActiveForTree(path string) bool {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return false
+	}
+	cur := filepath.Clean(abs)
+	for {
+		if Active(cur) {
+			return true
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return false
 		}
 		cur = parent
 	}

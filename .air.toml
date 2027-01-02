@@ -6,8 +6,8 @@ tmp_dir = "tmp"
 [build]
   delay = 500
 
-  cmd = "go build -tags sqlite_fts5 -o ./tmp/oswald-server ./cmd/oswald-server && go build -tags sqlite_fts5 -o ./tmp/oswald-worker ./cmd/oswald-worker && go build -tags sqlite_fts5 -o ./tmp/oswald ./cmd/oswald"
-  bin = "./tmp/oswald-server"
+  cmd = "go build -tags sqlite_fts5 -o ./tmp/oswald-server ./cmd/oswald-server && go build -tags sqlite_fts5 -o ./tmp/oswald-worker ./cmd/oswald-worker && go build -tags sqlite_fts5 -o ./tmp/oswald ./cmd/oswald && go build -tags sqlite_fts5 -o ./tmp/oswald-host ./cmd/oswald-host"
+  bin = "./tmp/oswald-host"
 
   exclude_dir = ["tmp"]
 

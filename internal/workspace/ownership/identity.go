@@ -57,7 +57,7 @@ func CredentialForProfileRoot(profileRoot string) (*syscall.Credential, error) {
 // CredentialForRole returns the credential for a profile role (profile,
 // browser, or mcp). Non-root/legacy execution returns nil.
 func CredentialForRole(profileRoot string, role Role) (*syscall.Credential, error) {
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && os.Geteuid() != ServiceUID {
 		return nil, nil
 	}
 	global, profile, ok := GlobalAndProfile(profileRoot)
@@ -133,7 +133,7 @@ func SetProcessCredentialRole(profileRoot string, role Role, attr *syscall.SysPr
 // It is used after control writes a file into an agent-managed location so
 // the owning profile, rather than root, owns what it may later edit.
 func FixPath(profileRoot, path string) error {
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && os.Geteuid() != ServiceUID {
 		return nil
 	}
 	cred, err := CredentialForProfileRoot(profileRoot)
@@ -181,7 +181,7 @@ func FixPath(profileRoot, path string) error {
 	} else {
 		if isStateDBBase(filepath.Base(path)) && entry.Group == policy.GroupSystem {
 			entry.Mode = modeStateDBFile
-			entry.UID = defaultControlOwner
+			entry.UID = ServiceUID
 			entry.GID = id.GID
 		} else {
 			entry.Mode = fileMode(entry.Group, executable)
@@ -215,7 +215,7 @@ func findProfileRoot(abs string) (string, bool) {
 // ownership matrix. Paths outside active profiles/ or non-root execution are
 // no-ops.
 func FixPathForAbsolute(path string) error {
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && os.Geteuid() != ServiceUID {
 		return nil
 	}
 	abs, err := filepath.Abs(path)
@@ -233,7 +233,7 @@ func FixPathForAbsolute(path string) error {
 // component from the active profile root down to path. Control processes run
 // as root and may create parent directories; this re-homes each component.
 func FixPathChainForAbsolute(path string) error {
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && os.Geteuid() != ServiceUID {
 		return nil
 	}
 	abs, err := filepath.Abs(path)
@@ -273,7 +273,7 @@ func FixPathChainForAbsolute(path string) error {
 // FixPathTreeForAbsolute applies the ownership matrix recursively to path.
 // Symlinks are retargeted by ownership only and never followed.
 func FixPathTreeForAbsolute(path string) error {
-	if os.Geteuid() != 0 {
+	if os.Geteuid() != 0 && os.Geteuid() != ServiceUID {
 		return nil
 	}
 	abs, err := filepath.Abs(path)
@@ -297,4 +297,66 @@ func FixPathTreeForAbsolute(path string) error {
 		}
 		return FixPath(root, current)
 	})
+}
+
+// ServiceCredential returns the orchestrator credential with supplementary
+// groups for every profile home. Service-managed paths are group-owned by the
+// service identity; profile-owned directories grant group write to their own
+// profile GID so the trusted orchestrator can maintain caches and state.
+func ServiceCredential(globalRoot string) (*syscall.Credential, error) {
+	reg, err := LoadRegistry(globalRoot)
+	if err != nil {
+		return nil, err
+	}
+	groups := []uint32{uint32(ServiceGID)}
+	seen := map[uint32]bool{uint32(ServiceGID): true}
+	for _, id := range reg.Profiles {
+		if id.GID >= UIDBase && id.GID <= UIDMax && !seen[uint32(id.GID)] {
+			seen[uint32(id.GID)] = true
+			groups = append(groups, uint32(id.GID))
+		}
+	}
+	return &syscall.Credential{Uid: ServiceUID, Gid: ServiceGID, Groups: groups}, nil
+}
+
+// CredentialForGlobalRole returns a credential for a role that is not bound to
+// one profile. The scanner role parses untrusted media without profile access.
+func CredentialForGlobalRole(globalRoot string, role Role) (*syscall.Credential, error) {
+	if os.Geteuid() != 0 && os.Geteuid() != ServiceUID {
+		return nil, nil
+	}
+	if !layout.Active(globalRoot) {
+		return nil, nil
+	}
+	if role != RoleMedia {
+		return nil, fmt.Errorf("ownership: role %q is profile-scoped", role)
+	}
+	return &syscall.Credential{Uid: MediaUID, Gid: MediaGID, Groups: []uint32{MediaGID, ServiceGID}}, nil
+}
+
+// SetGlobalRoleCredential installs a global helper credential on a child.
+func SetGlobalRoleCredential(globalRoot string, role Role, attr *syscall.SysProcAttr) error {
+	cred, err := CredentialForGlobalRole(globalRoot, role)
+	if err != nil || cred == nil {
+		return err
+	}
+	if attr == nil {
+		return fmt.Errorf("ownership: SysProcAttr is required")
+	}
+	attr.Credential = cred
+	return nil
+}
+
+// ChownProfilePath transfers one staging path to the owning profile. The
+// trusted service identity uses it before running package lifecycle tools so
+// third-party install commands never run with the orchestrator identity.
+func ChownProfilePath(profileRoot, path string) error {
+	if os.Geteuid() != 0 && os.Geteuid() != ServiceUID {
+		return nil
+	}
+	cred, err := CredentialForRole(profileRoot, RoleProfile)
+	if err != nil || cred == nil {
+		return err
+	}
+	return os.Lchown(path, int(cred.Uid), int(cred.Gid))
 }

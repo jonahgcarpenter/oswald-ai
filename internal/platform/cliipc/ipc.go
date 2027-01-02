@@ -56,17 +56,18 @@ type response struct {
 
 // Server owns per-profile sockets for one running control process.
 type Server struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	cliPath   string
-	mu        sync.Mutex
-	listeners []net.Listener
-	wg        sync.WaitGroup
+	ctx         context.Context
+	cancel      context.CancelFunc
+	cliPath     string
+	serviceCred *syscall.Credential
+	mu          sync.Mutex
+	listeners   []net.Listener
+	wg          sync.WaitGroup
 }
 
 // Start opens per-profile sockets when running as root. Non-root callers get
 // a no-op stop function so local tests and legacy installs are unaffected.
-func Start(ctx context.Context, entries []Entry, cliPath string) (func(), error) {
+func Start(ctx context.Context, entries []Entry, cliPath string, serviceCred *syscall.Credential) (func(), error) {
 	if os.Geteuid() != 0 {
 		return func() {}, nil
 	}
@@ -87,7 +88,7 @@ func Start(ctx context.Context, entries []Entry, cliPath string) (func(), error)
 		return nil, fmt.Errorf("cliipc: oswald CLI binary is unavailable")
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Server{ctx: ctx, cancel: cancel, cliPath: cliPath}
+	s := &Server{ctx: ctx, cancel: cancel, cliPath: cliPath, serviceCred: serviceCred}
 	runDir := ""
 	for _, entry := range entries {
 		if entry.Profile == "" || entry.ProfileRoot == "" {
@@ -261,6 +262,7 @@ func (s *Server) runCLI(req request, entry Entry) response {
 		"LANG=C.UTF-8",
 		"TMPDIR=" + tmpDir,
 		"OSWALD_HOME=" + entry.ProfileRoot,
+		"OSWALD_CONTROL_MEDIATED=1",
 		"GIT_TERMINAL_PROMPT=0",
 	}
 	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
@@ -269,6 +271,9 @@ func (s *Server) runCLI(req request, entry Entry) response {
 		}
 	}
 	cmd.Env = env
+	if len(req.Args) == 0 || req.Args[0] != "profile" {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: s.serviceCred}
+	}
 	cmd.Stdin = strings.NewReader(req.Stdin)
 	var stdout, stderr limitedBuffer
 	stdout.limit = maxResponseBytes
@@ -309,7 +314,7 @@ func peerCredential(conn *net.UnixConn) (*syscall.Ucred, error) {
 // Forward sends one CLI invocation to the control process for this profile.
 // handled=false means no socket exists and the CLI may execute locally.
 func Forward(ctx context.Context, globalRoot, profile string, args []string, stdin io.Reader, stdout, stderr io.Writer) (handled bool, code int, err error) {
-	if os.Geteuid() == 0 {
+	if os.Geteuid() == 0 || os.Getenv("OSWALD_CONTROL_MEDIATED") == "1" {
 		return false, 0, nil
 	}
 	path := SocketPath(globalRoot, profile)

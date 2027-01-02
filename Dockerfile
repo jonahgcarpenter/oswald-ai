@@ -16,6 +16,7 @@ COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 
 RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -o oswald ./cmd/oswald
+RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -o oswald-host ./cmd/oswald-host
 RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -o oswald-server ./cmd/oswald-server
 RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -o oswald-worker ./cmd/oswald-worker
 
@@ -75,6 +76,7 @@ RUN install -d -m 0700 -o oswald -g oswald-group /home/oswald/.oswald
 
 # Binaries live in /opt/oswald, owned by root and read-only to the service user.
 COPY --from=builder /app/oswald /opt/oswald/oswald
+COPY --from=builder /app/oswald-host /opt/oswald/oswald-host
 COPY --from=builder /app/oswald-server /opt/oswald/oswald-server
 COPY --from=builder /app/oswald-worker /opt/oswald/oswald-worker
 
@@ -91,4 +93,4 @@ EXPOSE 8000
 # tini is PID 1 so orphaned Chromium descendants are reaped; it forwards
 # SIGTERM to oswald-server for the normal drain and Kubernetes pod lifecycle.
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["oswald-server"]
+CMD ["oswald-host"]

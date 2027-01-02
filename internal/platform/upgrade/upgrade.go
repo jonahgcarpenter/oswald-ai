@@ -19,7 +19,7 @@ import (
 )
 
 // CurrentVersion is the installation layout version this binary expects.
-const CurrentVersion = 1
+const CurrentVersion = 2
 
 // LockFileName is the exclusive migration lock under the root-owned control
 // directory. It is never an operator-facing interface.
@@ -39,7 +39,10 @@ type migration struct {
 }
 
 func migrations() []migration {
-	return []migration{{version: 1, name: "unix-profile-ownership", apply: applyOwnershipLayout}}
+	return []migration{
+		{version: 1, name: "unix-profile-ownership", apply: applyOwnershipLayout},
+		{version: 2, name: "service-user-ownership", apply: applyOwnershipLayout},
+	}
 }
 
 // Ensure brings a fresh or existing installation to CurrentVersion. It
@@ -91,7 +94,11 @@ func Ensure(ctx context.Context, globalRoot string) error {
 			return fmt.Errorf("%w: record version %d", errMigrationFailed, step.version)
 		}
 	}
-	return Verify(abs)
+	if err := Verify(abs); err != nil {
+		_ = os.Remove(layout.MarkerPath(abs))
+		return err
+	}
+	return nil
 }
 
 func pendingMigrations(current int) []migration {

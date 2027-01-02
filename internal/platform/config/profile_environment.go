@@ -12,6 +12,8 @@ import (
 	"syscall"
 
 	"github.com/joho/godotenv"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
 	"gopkg.in/yaml.v3"
 )
 
@@ -20,6 +22,9 @@ type profileEnvironment map[string]string
 func repairPrivateFile(path, source, profile string) {
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	if layout.ActiveForPath(path) {
 		return
 	}
 	if info.Mode().Perm()&0077 == 0 {
@@ -45,7 +50,7 @@ func readPrivateConfig(path string, optional bool) ([]byte, error) {
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 256*1024 {
 		return nil, configErr("config_file_unsafe", "")
 	}
-	if info.Mode().Perm()&0077 != 0 {
+	if !privateConfigPermissions(path, info) {
 		return nil, configErr("config_file_unsafe", "")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, 256*1024+1))
@@ -389,4 +394,26 @@ func withoutTopLevel(doc *yaml.Node, key string) *yaml.Node {
 		out.Content = append(out.Content, doc.Content[i], doc.Content[i+1])
 	}
 	return out
+}
+
+// privateConfigPermissions accepts owner-only files everywhere and, in an
+// active ownership layout, files sharing only their group with the service
+// identity. The service needs those group bits to read and atomically replace
+// protected config; profiles remain outside that group.
+func privateConfigPermissions(path string, info os.FileInfo) bool {
+	mode := info.Mode().Perm()
+	if mode&0007 != 0 {
+		return false
+	}
+	if mode&0070 == 0 {
+		return true
+	}
+	if !layout.ActiveForPath(path) && !layout.Active(filepath.Dir(path)) {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
+	return int(stat.Gid) == layout.ServiceGID && mode&0070 <= 0060
 }

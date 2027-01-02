@@ -32,8 +32,8 @@ func TestRegistryAllocatesStableUniqueIDsAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("registry mode = %o, want 600", info.Mode().Perm())
+	if info.Mode().Perm() != 0640 {
+		t.Fatalf("registry mode = %o, want 640", info.Mode().Perm())
 	}
 	loaded, err := LoadRegistry(root)
 	if err != nil {
@@ -111,23 +111,23 @@ func TestPlanProfileMapsThreeGroupsAndStateDBException(t *testing.T) {
 	}
 	assert(".", true, modeProfileRoot, 0, id.GID)
 	assert("plugins", true, modeMixedContainer, 0, id.GID)
-	assert("mcp", true, modeProtectedDir, 20009, 20009)
-	assert("browser", true, modeProtectedDir, 20008, 20008)
-	assert("vault", true, modeProtectedDir, 0, 0)
-	assert(".env", false, modeProtectedFile, 0, 0)
-	assert("config.yaml", false, modeProtectedFile, 0, 0)
-	assert("config.yaml.last-known-good", false, modeProtectedFile, 0, 0)
-	assert("providers", true, modeProtectedDir, 0, 0)
-	assert("providers/acct/auth.json", false, modeProtectedFile, 0, 0)
-	assert("mcp/gmail/token.json", false, modeProtectedFile, 20009, 20009)
-	assert("state.db", false, modeStateDBFile, 0, id.GID)
-	assert("state.db-wal", false, modeStateDBFile, 0, id.GID)
-	assert("skills/ops", true, modeSystemDir, 0, 0)
-	assert("skills/ops/SKILL.md", false, modeSystemFile, 0, 0)
-	assert("cron", true, modeSystemDir, 0, 0)
-	assert("cron/jobs.json", false, modeSystemFile, 0, 0)
-	assert("plugins/.bin", true, modeSystemDir, 0, 0)
-	assert("plugins/.bin/launcher", false, modeSystemExec, 0, 0)
+	assert("mcp", true, modeProtectedDir, 20009, ServiceGID)
+	assert("browser", true, modeProtectedDir, 20008, ServiceGID)
+	assert("vault", true, modeProtectedDir, 0, ServiceGID)
+	assert(".env", false, modeProtectedFile, 0, ServiceGID)
+	assert("config.yaml", false, modeProtectedFile, 0, ServiceGID)
+	assert("config.yaml.last-known-good", false, modeProtectedFile, 0, ServiceGID)
+	assert("providers", true, modeProtectedDir, 0, ServiceGID)
+	assert("providers/acct/auth.json", false, modeProtectedFile, 0, ServiceGID)
+	assert("mcp/gmail/token.json", false, modeProtectedFile, 20009, ServiceGID)
+	assert("state.db", false, modeStateDBFile, ServiceUID, id.GID)
+	assert("state.db-wal", false, modeStateDBFile, ServiceUID, id.GID)
+	assert("skills/ops", true, modeSystemDir, 0, ServiceGID)
+	assert("skills/ops/SKILL.md", false, modeSystemFile, 0, ServiceGID)
+	assert("cron", true, modeSystemDir, 0, ServiceGID)
+	assert("cron/jobs.json", false, modeSystemFile, 0, ServiceGID)
+	assert("plugins/.bin", true, modeSystemDir, 0, ServiceGID)
+	assert("plugins/.bin/launcher", false, modeSystemExec, 0, ServiceGID)
 	assert("cache/media", true, modeAgentDir, id.UID, id.GID)
 	assert("cache/media/pic.png", false, modeAgentFile, id.UID, id.GID)
 	assert("plugins/demo", true, modeAgentDir, id.UID, id.GID)
@@ -169,7 +169,7 @@ func TestPlanGlobalSelectsOnlyGlobalConfigAsProtected(t *testing.T) {
 	}
 	for _, rel := range []string{".env", ".env.local", "config.yaml", "config.yaml.last-known-good"} {
 		entry, ok := byRel[rel]
-		if !ok || entry.Mode != modeGlobalConfig || entry.UID != 0 || entry.GID != 0 {
+		if !ok || entry.Mode != modeGlobalConfig || entry.UID != 0 || entry.GID != ServiceGID {
 			t.Fatalf("global config %s = %+v ok=%v", rel, entry, ok)
 		}
 	}

@@ -28,9 +28,15 @@ import (
 // runtime log level, gateway admission policy, and live model routing — apply
 // without a restart.
 func Serve(ctx context.Context, root string, stdout io.Writer) error {
-	if err := upgrade.Ensure(ctx, root); err != nil {
-		logFailure(config.NewLogger(config.LevelInfo).Server("app"), "app.migrations.failed", "installation migration failed", err)
-		return err
+	var migrationErr error
+	if os.Geteuid() == 0 {
+		migrationErr = upgrade.Ensure(ctx, root)
+	} else {
+		migrationErr = upgrade.VerifyService(root)
+	}
+	if migrationErr != nil {
+		logFailure(config.NewLogger(config.LevelInfo).Server("app"), "app.migrations.failed", "installation migration failed", migrationErr)
+		return migrationErr
 	}
 	cfg, err := config.LoadProfiles(root)
 	if file, ok := stdout.(*os.File); ok {

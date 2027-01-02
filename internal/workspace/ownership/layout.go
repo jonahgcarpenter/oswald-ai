@@ -12,25 +12,29 @@ import (
 )
 
 const (
-	modeGlobalRoot      = 0711
+	modeGlobalRoot      = 0771
 	modeProfilesDir     = 0755
-	modeControlDir      = 0700
+	modeControlDir      = os.ModeSetgid | 0710
 	modeRunDir          = 0755
-	modeProtectedDir    = 0700
-	modeProtectedFile   = 0600
-	modeProtectedExec   = 0700
-	modeSystemDir       = 0755
-	modeSystemFile      = 0644
+	modeProtectedDir    = 0770
+	modeProtectedFile   = 0660
+	modeProtectedExec   = 0770
+	modeSystemDir       = 0775
+	modeSystemFile      = 0664
 	modeSystemExec      = 0755
-	modeAgentDir        = 0755
-	modeAgentFile       = 0644
-	modeAgentExec       = 0755
+	modeAgentDir        = os.ModeSetgid | 0775
+	modeAgentFile       = 0664
+	modeAgentExec       = 0775
 	modeStateDBFile     = 0640
 	modeProfileRoot     = os.ModeSetgid | os.ModeSticky | 0775
 	modeMixedContainer  = os.ModeSetgid | os.ModeSticky | 0775
-	modeGlobalConfig    = 0600
+	modeGlobalConfig    = 0660
 	defaultControlOwner = 0
-	defaultControlGroup = 0
+	// ServiceUID/GID is the unprivileged orchestrator identity. It is outside
+	// the profile allocation range and owns service-managed state.
+	ServiceUID          = 19999
+	ServiceGID          = 19999
+	defaultControlGroup = ServiceGID
 )
 
 // Entry is one planned ownership/mode change.
@@ -228,7 +232,7 @@ func PlanProfile(globalRoot, profile string, identity Identity) (*Report, error)
 		executable := info.Mode().Perm()&0111 != 0
 		if isStateDBBase(filepath.Base(path)) && entry.Group == policy.GroupSystem {
 			entry.Mode = modeStateDBFile
-			entry.UID = defaultControlOwner
+			entry.UID = ServiceUID
 			entry.GID = identity.GID
 			entry.Special = "state-db"
 		} else {
@@ -289,11 +293,11 @@ func ownerForPath(root, path string, group policy.Group, identity Identity) (int
 		switch first {
 		case "browser":
 			if identity.Browser != nil {
-				return identity.Browser.UID, identity.Browser.GID
+				return identity.Browser.UID, ServiceGID
 			}
 		case "mcp":
 			if identity.MCP != nil {
-				return identity.MCP.UID, identity.MCP.GID
+				return identity.MCP.UID, ServiceGID
 			}
 		}
 	}
@@ -304,7 +308,7 @@ func ownerForGroup(group policy.Group, identity Identity) (int, int) {
 	if group == policy.GroupAgent {
 		return identity.UID, identity.GID
 	}
-	return defaultControlOwner, defaultControlGroup
+	return defaultControlOwner, ServiceGID
 }
 
 func dirMode(group policy.Group) os.FileMode {

@@ -204,6 +204,32 @@ func (c *Client) Execute(ctx context.Context, tool string, args map[string]inter
 	return decodeResult(wire), nil
 }
 
+// RunScript executes one validated cron script inside this profile worker.
+func (c *Client) RunScript(ctx context.Context, script string, bound int) (string, error) {
+	if c == nil {
+		return "", errors.New("profile worker unavailable")
+	}
+	c.mu.Lock()
+	err := c.ensureLocked()
+	peer := c.peer
+	c.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	raw, err := peer.call(0, ctx, methodRunScript, ScriptRequest{Script: script, Bound: bound})
+	if err != nil {
+		return "", err
+	}
+	var resp ScriptResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return "", err
+	}
+	if resp.ExitCode != 0 {
+		return resp.Output, fmt.Errorf("cron script exited with status %d", resp.ExitCode)
+	}
+	return resp.Output, nil
+}
+
 func (c *Client) handle(ctx context.Context, method string, _, _ uint64, params json.RawMessage) (json.RawMessage, error) {
 	switch method {
 	case methodAuthorizeDangerous:

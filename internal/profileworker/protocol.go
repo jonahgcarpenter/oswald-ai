@@ -24,6 +24,18 @@ import (
 
 const protocolVersion = 1
 
+// ScriptRequest runs one cron script inside the profile worker.
+type ScriptRequest struct {
+	Script string `json:"script"`
+	Bound  int    `json:"bound"`
+}
+
+// ScriptResponse carries bounded combined output and its exit code.
+type ScriptResponse struct {
+	Output   string `json:"output"`
+	ExitCode int    `json:"exit_code"`
+}
+
 // InitRequest is sent once by the orchestrator before tool calls. It contains
 // policy names only, never secret values.
 type InitRequest struct {

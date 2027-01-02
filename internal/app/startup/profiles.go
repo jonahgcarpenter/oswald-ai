@@ -17,7 +17,6 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/broker"
 	managerdelegate "github.com/jonahgcarpenter/oswald-ai/internal/delegate"
 	"github.com/jonahgcarpenter/oswald-ai/internal/mcp"
-	"github.com/jonahgcarpenter/oswald-ai/internal/platform/cliipc"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/cron"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
@@ -39,6 +38,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/tools/registry"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/gateway"
 	gatewayruntime "github.com/jonahgcarpenter/oswald-ai/internal/transport/gateway/runtime"
+	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/docache"
 	"github.com/jonahgcarpenter/oswald-ai/internal/transport/media/imagecache"
 	"github.com/jonahgcarpenter/oswald-ai/internal/vault"
@@ -317,6 +317,30 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 	if layout.Active(cfg.ProfileRoot) {
 		defaultSoul = filepath.Join(cfg.ProfileRoot, "profiles", "default", "SOUL.md")
 	}
+	var workerHub *profileworker.Hub
+	if layout.Active(cfg.ProfileRoot) {
+		if cred, credErr := ownership.CredentialForGlobalRole(cfg.ProfileRoot, ownership.RoleMedia); credErr == nil {
+			media.SetProbeCredential(cred)
+		}
+		if os.Geteuid() != ownership.ServiceUID {
+			return &Error{Event: "app.profile_worker.init_failed", Message: "orchestrator must run as the service identity"}
+		}
+		socketPath := os.Getenv(profileworker.WorkerSocketEnv)
+		if socketPath == "" {
+			return &Error{Event: "app.profile_worker.init_failed", Message: "profile worker socket is not configured"}
+		}
+		envPassthrough := make(map[string][]string, len(names))
+		for _, name := range names {
+			profile, _ := directory.Config(name)
+			envPassthrough[name] = profile.TerminalEnvPassthrough
+		}
+		hub, err := profileworker.StartHub(ctx, cfg.ProfileRoot, socketPath, envPassthrough)
+		if err != nil {
+			return &Error{Event: "app.profile_worker.init_failed", Message: "failed to start profile worker hub", Cause: err}
+		}
+		workerHub = hub
+		shutdownClosers = append(shutdownClosers, hub.Close)
+	}
 	// Open every profile's state before constructing any per-profile tool
 	// registry so cross-profile session_search receives the complete peer map
 	// regardless of profile-name ordering.
@@ -362,21 +386,13 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 			return &Error{Event: "app.tools.init_failed", Message: "failed to initialize profile tools", Cause: err}
 		}
 		shutdownClosers = append(shutdownClosers, registry.Close)
-		if layout.ActiveForProfileRoot(profile.ProfileRoot) {
-			profileWorker, werr := profileworker.StartProcess(ctx, profileworker.StartConfig{
-				Profile: name, ProfileRoot: profile.ProfileRoot,
-				EnvPassthrough: profile.TerminalEnvPassthrough,
-			})
-			if werr != nil {
-				return &Error{Event: "app.profile_worker.init_failed", Message: "failed to start profile worker", Cause: werr}
-			}
-			shutdownClosers = append(shutdownClosers, profileWorker.Close)
+		if workerHub != nil {
 			for _, toolName := range profileworker.OSToolNames() {
 				policy, ok := registry.Policy(toolName)
 				if !ok {
 					continue
 				}
-				if err := registry.RegisterHandler(toolName, policy, profileWorker.Handler(toolName)); err != nil {
+				if err := registry.RegisterHandler(toolName, policy, workerHub.Handler(name, toolName)); err != nil {
 					return &Error{Event: "app.profile_worker.init_failed", Message: "failed to bind profile worker tool", Cause: err}
 				}
 			}
@@ -434,6 +450,11 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		cleanup.Start()
 		pruneWorkers = append(pruneWorkers, cleanup)
 		cronRunner := &cron.Runner{Root: profile.ProfileRoot, Profile: name, ScriptsDir: filepath.Join(profile.ProfileRoot, "scripts")}
+		if workerHub != nil {
+			cronRunner.Execute = func(ctx context.Context, script string, bound int) (string, error) {
+				return workerHub.RunScript(ctx, name, script, bound)
+			}
+		}
 		if ws := workspace.NewWorkspace(profile.ProfileRoot, name); ws.Root() != "" {
 			cronRunner.Resolve = func(raw string) (string, error) {
 				abs, _, err := ws.Resolve(raw)
@@ -448,26 +469,6 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 		ticker.Start()
 		cronTickers = append(cronTickers, ticker)
 		log.Debug("app.profile.initialized", "initialized profile runtime", config.F("profile", name))
-	}
-	if layout.Active(cfg.ProfileRoot) && os.Geteuid() == 0 {
-		reg, err := ownership.LoadRegistry(cfg.ProfileRoot)
-		if err != nil {
-			return &Error{Event: "app.cli_ipc.init_failed", Message: "failed to load profile ownership registry", Cause: err}
-		}
-		entries := make([]cliipc.Entry, 0, len(names))
-		for _, name := range names {
-			profile, _ := directory.Config(name)
-			id, ok := reg.ProfileIDs(name)
-			if !ok {
-				return &Error{Event: "app.cli_ipc.init_failed", Message: "profile ownership identity is missing"}
-			}
-			entries = append(entries, cliipc.Entry{Profile: name, ProfileRoot: profile.ProfileRoot, UID: uint32(id.UID), GID: uint32(id.GID)})
-		}
-		stopIPC, err := cliipc.Start(ctx, entries, "")
-		if err != nil {
-			return &Error{Event: "app.cli_ipc.init_failed", Message: "failed to start profile control sockets", Cause: err}
-		}
-		shutdownClosers = append(shutdownClosers, stopIPC)
 	}
 	requestBroker = broker.NewBroker(processor, brokerWorkerCount, rootLog.Server("broker"))
 	requestBroker.Start()

@@ -264,7 +264,7 @@ func WriteRegularFile(abs, content string) error {
 	}
 	mode := os.FileMode(0600)
 	if layout.ActiveForPath(abs) {
-		mode = 0644
+		mode = 0664
 	}
 	if err := os.Chmod(abs, mode); err != nil {
 		return err
@@ -419,7 +419,7 @@ func MkdirPrivateAll(dir string) error {
 		if errors.Is(err, os.ErrNotExist) {
 			mode := os.FileMode(0700)
 			if layout.ActiveForPath(path) {
-				mode = 0755
+				mode = 0775
 			}
 			if err := os.Mkdir(path, mode); err != nil && !errors.Is(err, os.ErrExist) {
 				return err

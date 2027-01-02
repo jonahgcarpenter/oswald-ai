@@ -7,7 +7,9 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
@@ -41,6 +43,7 @@ const (
 	methodInit               = "init"
 	methodExecute            = "execute"
 	methodAuthorizeDangerous = "authorize_dangerous"
+	methodRunScript          = "run_script"
 )
 
 type toolHandler func(context.Context, map[string]interface{}) (governance.Result, error)
@@ -116,10 +119,73 @@ func (w *worker) handle(ctx context.Context, method string, requestID, _ uint64,
 			return nil, err
 		}
 		return json.Marshal(encodeResult(result))
+	case methodRunScript:
+		var req ScriptRequest
+		if err := decodeParams(params, &req); err != nil {
+			return nil, err
+		}
+		return json.Marshal(w.runScript(ctx, req))
 	default:
 		return nil, config.NewCodedError("profile_worker_unknown_method", "profile worker method is unsupported")
 	}
 }
+
+func (w *worker) runScript(ctx context.Context, req ScriptRequest) ScriptResponse {
+	abs, err := filepath.Abs(req.Script)
+	if err != nil {
+		return ScriptResponse{ExitCode: 1}
+	}
+	rel, err := filepath.Rel(filepath.Join(w.root, "scripts"), abs)
+	if err != nil || rel == ".." || len(rel) >= 3 && rel[:3] == "../" || filepath.IsAbs(rel) {
+		return ScriptResponse{ExitCode: 1}
+	}
+	bound := req.Bound
+	if bound <= 0 {
+		bound = 30
+	}
+	runCtx, cancel := context.WithTimeout(ctx, time.Duration(bound)*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, "/bin/sh", abs)
+	cmd.Dir = w.root
+	env := []string{
+		"PATH=" + process.SandboxPath(w.root), "HOME=" + w.root, "LANG=C.UTF-8",
+		"OSWALD_HOME=" + w.root, "TMPDIR=" + filepath.Join(w.root, "cache", "scratch"),
+		"npm_config_prefix=" + filepath.Join(w.root, ".local"),
+	}
+	cmd.Env = append(process.SandboxEnvForProfile(env, w.root), process.GitHubTokenEnv()...)
+	var buf limitedBuffer
+	buf.limit = 64 << 10
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err = cmd.Run()
+	code := 0
+	if err != nil {
+		code = 1
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			code = exitErr.ExitCode()
+		}
+	}
+	return ScriptResponse{Output: strings.TrimRight(buf.String(), "\n"), ExitCode: code}
+}
+
+type limitedBuffer struct {
+	buf   strings.Builder
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	original := len(p)
+	if b.buf.Len() < b.limit {
+		remaining := b.limit - b.buf.Len()
+		if len(p) > remaining {
+			p = p[:remaining]
+		}
+		b.buf.Write(p)
+	}
+	return original, nil
+}
+
+func (b *limitedBuffer) String() string { return b.buf.String() }
 
 func (w *worker) initialize() error {
 	ws := workspace.NewWorkspace(w.root, w.profile)

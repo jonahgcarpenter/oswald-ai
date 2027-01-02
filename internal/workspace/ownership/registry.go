@@ -25,6 +25,11 @@ const (
 	// CurrentLayoutVersion is the Unix ownership/permission layout version.
 	CurrentLayoutVersion = 1
 
+	// MediaUID/GID parses untrusted inbound media outside every profile and
+	// outside the orchestrator identity.
+	MediaUID = 19998
+	MediaGID = 19998
+
 	// UIDBase is the first allocatable profile UID/GID.
 	UIDBase = 20000
 	// UIDMax is the highest allocatable profile UID/GID.
@@ -57,6 +62,7 @@ const (
 	RoleProfile Role = "profile"
 	RoleBrowser Role = "browser"
 	RoleMCP     Role = "mcp"
+	RoleMedia   Role = "media"
 )
 
 // Registry is the persisted profile-to-UID/GID map.
@@ -128,10 +134,11 @@ func SaveRegistry(globalRoot string, reg *Registry) error {
 		reg.Profiles = map[string]Identity{}
 	}
 	dir := ControlDir(globalRoot)
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, modeControlDir); err != nil {
 		return fmt.Errorf("ownership: create control dir: %w", err)
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
+	_ = os.Chown(dir, defaultControlOwner, ServiceGID)
+	if err := os.Chmod(dir, modeControlDir); err != nil {
 		return fmt.Errorf("ownership: chmod control dir: %w", err)
 	}
 	data, err := json.MarshalIndent(reg, "", "  ")
@@ -145,7 +152,7 @@ func SaveRegistry(globalRoot string, reg *Registry) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0600); err != nil {
+	if err := tmp.Chmod(0640); err != nil {
 		tmp.Close()
 		return fmt.Errorf("ownership: chmod temp registry: %w", err)
 	}
