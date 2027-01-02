@@ -130,7 +130,6 @@ commands:
   restart                restart the running oswald-server (same pod)
   profile create <name>  create a private operator profile
   profile delete <name>  delete an operator profile and its data
-  profile migrate-perms  plan (or --apply) Unix profile ownership layout
   mcp auth <server>      authorize a profile MCP server with OAuth
   mcp list|add|edit|remove|test
                          manage profile MCP servers

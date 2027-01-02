@@ -372,34 +372,10 @@ func TestHelpPages(t *testing.T) {
 			t.Fatalf("profile %v = %d %q, want exit 0 with group usage", args, code, out)
 		}
 	}
-	for _, leaf := range []string{"create", "rename", "delete", "migrate-perms"} {
+	for _, leaf := range []string{"create", "rename", "delete"} {
 		code, out, _ := dispatch(leaf, "--help")
 		if code != exitOK || !strings.Contains(out, "usage: oswald profile "+leaf) {
 			t.Fatalf("profile %s --help = %d %q, want exit 0 with leaf usage", leaf, code, out)
 		}
-	}
-}
-func TestMigratePermsDryRunDoesNotMutate(t *testing.T) {
-	root := profileRoot(t)
-	dir := filepath.Join(root, "profiles", "bob")
-	if err := os.MkdirAll(filepath.Join(dir, "cache", "scratch"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "state.db"), []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	var stdout, stderr bytes.Buffer
-	if code := Run(context.Background(), root, []string{"migrate-perms"}, strings.NewReader(""), &stdout, &stderr); code != exitOK {
-		t.Fatalf("dry-run = %d stderr=%s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "dry-run: 2 profile(s) planned") {
-		t.Fatalf("dry-run output = %q", stdout.String())
-	}
-	if _, err := os.Stat(filepath.Join(root, "control", "profile-uids.json")); !os.IsNotExist(err) {
-		t.Fatal("dry-run wrote registry")
-	}
-	info, err := os.Stat(filepath.Join(dir, "state.db"))
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("dry-run changed mode: info=%v err=%v", info, err)
 	}
 }
