@@ -40,7 +40,7 @@ container; within one install every profile's files are readable, with writes ga
   scratch, media, documents, browser spills, processes, and delegation), and everything else.
   `write_file`/`patch` enforce this via `ResolveWrite()`; reads roam. `ownership/` owns the
 Unix uid/gid registry, the per-group ownership/mode plan, and the explicit profile ownership
-migration planner (`oswald profile migrate-perms [--apply]`).
+migration planner used by `internal/platform/upgrade` (no operator migration command).
 
 `search_files` stays workspace-rooted (outside paths rejected); the walk skips protected paths and
 `.git`/`node_modules`/`__pycache__` plus files over 1 MiB. Working directories (`workdir`,
@@ -183,19 +183,24 @@ including `.env*`, `config.yaml*`, `providers/` OAuth tokens, `mcp/`, `browser/`
 System `0755/0644`; Agent profile-owned `0755/0644`; `state.db*` `0640 root:profileGID`;
 profile and `plugins/` roots sticky+setgid). Model-controlled processes drop to the profile
 UID via `SetProcessCredential`; terminal, execute_code, background processes, cron scripts,
-MCP stdio, and Chromium each use their profile/role credential. Control-created agent paths
-are chowned through `FixPathForAbsolute`, and startup `Repair*` routines skip tightening when
-the layout marker is active. `oswald profile migrate-perms [--apply]` plans/applies legacy
-default relocation and the ownership matrix; dry-run is the default and `--apply` requires
-root. `cliipc/` serves per-profile Unix sockets so a profile-UID CLI forwards protected/system
+MCP stdio, and Chromium each use their profile/role credential. Under the active layout the
+orchestrator delegates the model-facing file/process tools to the persistent profile worker
+(`internal/profileworker`); the worker executes as the profile UID and asks the orchestrator only
+for dangerous-command review decisions. Control-created agent paths are chowned through
+`FixPathForAbsolute`, and startup `Repair*` routines skip tightening when the layout marker is
+active. `cliipc/` serves per-profile Unix sockets so a profile-UID CLI forwards protected/system
 mutations to root control with `SO_PEERCRED` identity checks.
 
-Deployment and migration: take an operator-volume snapshot before the one-way migration.
-Run `oswald --root <root> profile migrate-perms` first (dry-run), then `--apply` as root (or
-via an init step before the server starts). The apply moves legacy root profile artifacts into
-`profiles/default`, writes `control/profile-uids.json`, applies the ownership/mode matrix, and
-writes `control/layout-version` last; a conflicting `profiles/default` entry fails closed. The
-control container must run as root with only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`,
+Installation migration is automatic and lives in `internal/platform/upgrade`; the operator command
+has been removed. `startup.Serve` runs `upgrade.Ensure` before loading configuration, opens no
+profile state or listeners, and fails closed if the process cannot enforce the active layout or
+verification fails. The v1 migration moves legacy root profile artifacts into `profiles/default`,
+writes `control/profile-uids.json`, applies the ownership/mode matrix, and writes
+`control/layout-version` last; a conflicting `profiles/default` entry fails closed. Migrations are
+ordered, locked, and retry safely after interruption. v3 never accepts an active boundary without
+root control.
+
+The control container must run as root with only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `KILL`,
 `SETGID`, `SETUID`, and `FSETID` (KILL is required to signal profile-UID children such as
 terminal timeouts, background kills, MCP sessions, and Chromium groups; FSETID preserves the
 setgid bit on sticky profile roots while sticky alone still blocks profile deletion of
@@ -203,4 +208,5 @@ protected files). Active-layout writers create paths with the
 provisional matrix modes and re-home them through `FixPath*`; startup `Repair*` routines skip
 legacy chmod tightening. Runtime reads of active SYS/agent paths allow their intended group/
 other read bits while still rejecting group/other write, and `state.db*` stays `0640` root:
-profile group. Rollback is restorable only from the volume snapshot; the marker is one-way.
+profile group. The marker is one-way: stop v2 before v3 migrates a shared volume, and never start
+an older binary against the converted tree.

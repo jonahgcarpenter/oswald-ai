@@ -183,6 +183,15 @@ and log emission counts, levels, scalar types, and correlation. The logging AST 
 not values; the tests are the gate, source review is the proof.
 
 
+## Automatic installation upgrades (`upgrade/`)
+
+`upgrade/` owns ordered filesystem/identity migrations and runs before startup loads config. It
+locks `control/.migrations.lock`, applies each pending version, writes `control/layout-version` only
+after a successful step, and verifies the boundary before serving. v1 is the Unix ownership layout
+(legacy default relocation, identity allocation, mode matrix). `Verify` requires root, the exact
+control/root/profile modes, and complete profile identities. Failures stop startup; there is no
+operator migration command. Fresh and existing roots use the same ordered path.
+
 ## Unix layout and CLI mediation
 
 `layout/` is the dependency-free marker reader (`control/layout-version`) shared by config,

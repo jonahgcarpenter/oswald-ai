@@ -36,6 +36,15 @@ Two invariants shape almost every design decision and are the lens for reviewing
   profile's database. Cross-profile group recall is a read-only, live-group-scoped in-memory union
   assembled from peer stores for that exact Discord channel or iMessage group. DMs never cross
   profiles, and a profile's own state remains searchable across all of its sessions.
+- **Profile effects run as the profile user.** Under the active Unix layout, all filesystem and
+  process tools execute in a persistent `oswald-worker` process carrying the profile UID; the
+  orchestrator keeps model calls, policy, approvals, and managed stores. Workers can read ordinary
+  cross-profile files under the same-trust model, cannot read protected files, and cannot write
+  outside their own tree. Interactive review decisions flow back to the orchestrator over the
+  private local protocol; commands execute only in the worker.
+- **Installation layout migrates automatically.** `internal/platform/upgrade` applies ordered,
+  locked, restart-safe migrations before startup opens stores or listeners. There is no operator
+  migrate command; an active layout or pending upgrade that cannot be verified fails closed.
 
 ## Contribution rubric
 
@@ -96,7 +105,8 @@ Counts shift; the filesystem is canonical. Load-bearing entry points:
 ```
 oswald-ai/
 ├── cmd/oswald/            # operator CLI binary; delegates to internal/app/cli, owns process exit
-├── cmd/oswald-server/     # service binary; delegates to internal/app/startup, owns process exit
+├── cmd/oswald-server/     # orchestrator service binary; delegates to internal/app/startup, owns process exit
+├── cmd/oswald-worker/     # profile-UID tool executor, internal child of the orchestrator
 ├── internal/app/          # startup (composition root) + cli (dispatch) + commands (/help, /new, /stop, /approve, /deny, /compact, /export, /queue, /model)
 ├── internal/agent/        # iterative foreground loop: context, streaming, tools/history, images, retries
 ├── internal/broker/       # FIFO conversation lanes, profile fences, bounded admission
@@ -108,8 +118,9 @@ oswald-ai/
 ├── internal/transport/    # gateway (discord, imessage, openai + routing/runtime) + media (normalize/cache)
 ├── internal/providers/    # llm (contract + api/chatgpt/claude/anthropic/gemini) + web (brave/searxng) + image_generate + browser (cdp/launcher/safety)
 ├── internal/mcp/          # profile-configured bridge (tool_search/describe/call), OAuth, projection
+├── internal/profileworker/ # local orchestrator↔profile-worker protocol and tool executor client
 └── internal/platform/     # config + database (state.db) + profiles/identity/approvals + cron +
-                           # requestctx/lease/prune (narrow shared contracts)
+                           # upgrade/automatic layout migration + requestctx/lease/prune (narrow shared contracts)
 ```
 
 **User state:** `.oswald/` (default/global root: `config.yaml`, private `.env`, `SOUL.md`, `memories/`,
