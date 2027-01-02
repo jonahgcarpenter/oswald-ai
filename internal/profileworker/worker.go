@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/config"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/identity"
@@ -48,7 +49,7 @@ type worker struct {
 	root    string
 	profile string
 	tools   map[string]toolHandler
-	peer    *rpcPeer
+	peer    atomic.Pointer[rpcPeer]
 }
 
 // Serve runs the profile worker protocol on the inherited local stream. It is
@@ -70,7 +71,7 @@ func Serve(ctx context.Context, profileRoot, profile string, in io.Reader, out i
 func ServeStream(ctx context.Context, profileRoot, profile string, stream io.ReadWriteCloser) error {
 	worker := &worker{root: profileRoot, profile: profile}
 	peer := newRPCPeer(stream, worker.handle)
-	worker.peer = peer
+	worker.peer.Store(peer)
 	select {
 	case <-ctx.Done():
 		peer.close()
@@ -109,7 +110,7 @@ func (w *worker) handle(ctx context.Context, method string, requestID, _ uint64,
 		}
 		callCtx := requestctx.WithPrincipal(ctx, req.Context.Principal)
 		callCtx = requestctx.WithMetadata(callCtx, req.Context.Metadata)
-		callCtx = workspace.WithDangerousAuthorizer(callCtx, &remoteAuthorizer{ctx: ctx, peer: w.peer, parent: requestID})
+		callCtx = workspace.WithDangerousAuthorizer(callCtx, &remoteAuthorizer{ctx: ctx, peer: w.peer.Load(), parent: requestID})
 		result, err := handler(callCtx, req.Args)
 		if err != nil {
 			return nil, err
