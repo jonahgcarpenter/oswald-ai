@@ -262,7 +262,11 @@ func WriteRegularFile(abs, content string) error {
 	if err := os.Rename(name, abs); err != nil {
 		return err
 	}
-	if err := os.Chmod(abs, 0600); err != nil {
+	mode := os.FileMode(0600)
+	if layout.ActiveForPath(abs) {
+		mode = 0644
+	}
+	if err := os.Chmod(abs, mode); err != nil {
 		return err
 	}
 	if err := ownership.FixPathChainForAbsolute(abs); err != nil {

@@ -17,6 +17,7 @@ COPY internal/ ./internal/
 
 RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -o oswald ./cmd/oswald
 RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -o oswald-server ./cmd/oswald-server
+RUN CGO_ENABLED=1 go build -tags sqlite_fts5 -o oswald-worker ./cmd/oswald-worker
 
 FROM debian:bookworm-slim
 
@@ -75,11 +76,14 @@ RUN install -d -m 0700 -o oswald -g oswald-group /home/oswald/.oswald
 # Binaries live in /opt/oswald, owned by root and read-only to the service user.
 COPY --from=builder /app/oswald /opt/oswald/oswald
 COPY --from=builder /app/oswald-server /opt/oswald/oswald-server
+COPY --from=builder /app/oswald-worker /opt/oswald/oswald-worker
 
 ENV PATH="/opt/oswald:${PATH}"
 ENV HOME=/home/oswald TMPDIR=/tmp
 
-USER oswald
+# The control process runs as root only to switch profile workers to their
+# allocated UIDs and apply ownership transitions. Drop every other capability:
+# CHOWN, DAC_OVERRIDE, FOWNER, KILL, SETGID, SETUID, FSETID.
 WORKDIR /home/oswald
 
 EXPOSE 8000

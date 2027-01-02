@@ -25,6 +25,7 @@ import (
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/profiles"
 	"github.com/jonahgcarpenter/oswald-ai/internal/platform/prune"
 	"github.com/jonahgcarpenter/oswald-ai/internal/plugins"
+	"github.com/jonahgcarpenter/oswald-ai/internal/profileworker"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm"
 	"github.com/jonahgcarpenter/oswald-ai/internal/providers/llm/chatgpt"
 	"github.com/jonahgcarpenter/oswald-ai/internal/session/compaction"
@@ -361,6 +362,25 @@ func runProfilesWith(ctx context.Context, cfg *config.Config, rootLog *config.Lo
 			return &Error{Event: "app.tools.init_failed", Message: "failed to initialize profile tools", Cause: err}
 		}
 		shutdownClosers = append(shutdownClosers, registry.Close)
+		if layout.ActiveForProfileRoot(profile.ProfileRoot) {
+			profileWorker, werr := profileworker.StartProcess(ctx, profileworker.StartConfig{
+				Profile: name, ProfileRoot: profile.ProfileRoot,
+				EnvPassthrough: profile.TerminalEnvPassthrough,
+			})
+			if werr != nil {
+				return &Error{Event: "app.profile_worker.init_failed", Message: "failed to start profile worker", Cause: werr}
+			}
+			shutdownClosers = append(shutdownClosers, profileWorker.Close)
+			for _, toolName := range profileworker.OSToolNames() {
+				policy, ok := registry.Policy(toolName)
+				if !ok {
+					continue
+				}
+				if err := registry.RegisterHandler(toolName, policy, profileWorker.Handler(toolName)); err != nil {
+					return &Error{Event: "app.profile_worker.init_failed", Message: "failed to bind profile worker tool", Cause: err}
+				}
+			}
+		}
 		pluginManager := plugins.NewManager(profile.ProfileRoot, name, rootLog)
 		pluginManager.LoadFromProfile(profile.ProfileRoot)
 		if err := pluginManager.RegisterIntoRegistry(registry, func(plugin string) bool {

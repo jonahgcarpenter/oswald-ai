@@ -188,6 +188,22 @@ func (s StubReviewer) Review(context.Context, string) Verdict {
 // background reviewer. Approval executes immediately, denial blocks, and
 // escalation parks a pending ask for /approve or /deny (option A).
 func reviewDangerous(ctx context.Context, ws *Workspace, pm *process.Manager, principal identity.Principal, command, workdir, scratch string, timeout int, background, persist bool, heartbeat int, notifyNote, reason string) (governance.Result, error) {
+	if authorizer := DangerousAuthorizerFromContext(ctx); authorizer != nil {
+		auth, err := authorizer.AuthorizeDangerous(ctx, principal, AuthorizationRequest{
+			Command: command, Workdir: workdir, Reason: reason, Timeout: timeout,
+			Background: background, Persist: persist, Heartbeat: heartbeat, NotifyNote: notifyNote,
+		})
+		if err != nil {
+			return governance.Result{}, err
+		}
+		if !auth.Allowed {
+			if auth.Denial != nil {
+				return *auth.Denial, nil
+			}
+			return governance.Result{}, errReviewDenied
+		}
+		return executeTerminalCommand(ctx, pm, requestID(ctx), command, workdir, scratch, ws.Root(), timeout, background, persist, heartbeat, notifyNote)
+	}
 	reviewer := ReviewerFromContext(ctx)
 	if reviewer == nil {
 		return governance.Result{}, errReviewUnavailable
