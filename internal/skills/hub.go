@@ -9,7 +9,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/jonahgcarpenter/oswald-ai/internal/platform/layout"
+	"github.com/jonahgcarpenter/oswald-ai/internal/workspace/ownership"
 )
 
 // Hub install bounds. Skill bundles install per profile; shared code stays
@@ -291,16 +295,20 @@ func InstallSkill(ctx context.Context, profileRoot, raw, ref, subdir, group stri
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("stage skill install: %w", err)
 	}
+	if err := prepareSkillStage(profileRoot, staging); err != nil {
+		_ = os.RemoveAll(staging)
+		return InstallResult{}, fmt.Errorf("stage skill install: %w", err)
+	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	checkout := staging
 	var revision string
 	switch source.Kind {
 	case "git":
 		cloneDir := filepath.Join(staging, "repo")
-		if err := hubGitClone(ctx, source.URL, cloneDir); err != nil {
+		if err := hubGitClone(ctx, profileRoot, source.URL, cloneDir); err != nil {
 			return InstallResult{}, err
 		}
-		revision, err = hubGitCheckoutPin(ctx, cloneDir, ref)
+		revision, err = hubGitCheckoutPin(ctx, profileRoot, cloneDir, ref)
 		if err != nil {
 			return InstallResult{}, err
 		}
@@ -491,7 +499,7 @@ func updateSkillInstall(ctx context.Context, profileRoot, dest, group, name stri
 	target := ref
 	var err error
 	if target == "" {
-		target, err = hubGitLsRemote(ctx, meta.URL)
+		target, err = hubGitLsRemote(ctx, profileRoot, meta.URL)
 		if err != nil {
 			return InstallResult{}, err
 		}
@@ -513,12 +521,16 @@ func updateSkillInstall(ctx context.Context, profileRoot, dest, group, name stri
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("stage skill update: %w", err)
 	}
+	if err := prepareSkillStage(profileRoot, staging); err != nil {
+		_ = os.RemoveAll(staging)
+		return InstallResult{}, fmt.Errorf("stage skill update: %w", err)
+	}
 	defer func() { _ = os.RemoveAll(staging) }()
 	cloneDir := filepath.Join(staging, "repo")
-	if err := hubGitClone(ctx, meta.URL, cloneDir); err != nil {
+	if err := hubGitClone(ctx, profileRoot, meta.URL, cloneDir); err != nil {
 		return InstallResult{}, err
 	}
-	revision, err := hubGitCheckoutPin(ctx, cloneDir, ref)
+	revision, err := hubGitCheckoutPin(ctx, profileRoot, cloneDir, ref)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -769,7 +781,7 @@ func hubGitEnv(tmp string) []string {
 	}
 }
 
-func hubGitRun(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
+func hubGitRun(ctx context.Context, profileRoot, dir string, timeout time.Duration, args ...string) (string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	tmp, err := os.MkdirTemp("", "oswald-skill-*")
@@ -777,11 +789,18 @@ func hubGitRun(ctx context.Context, dir string, timeout time.Duration, args ...s
 		return "", fmt.Errorf("stage skill fetch: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	if err := prepareSkillStage(profileRoot, tmp); err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(runCtx, "git", args...)
 	if dir != "" {
 		cmd.Dir = dir
 	}
 	cmd.Env = hubGitEnv(tmp)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredential(profileRoot, cmd.SysProcAttr); err != nil {
+		return "", err
+	}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		_ = output
@@ -793,23 +812,23 @@ func hubGitRun(ctx context.Context, dir string, timeout time.Duration, args ...s
 	return strings.TrimSpace(string(output)), nil
 }
 
-func hubGitClone(ctx context.Context, url, dest string) error {
-	if _, err := hubGitRun(ctx, "", hubCloneTimeout, "clone", "--depth", "1", url, dest); err != nil {
+func hubGitClone(ctx context.Context, profileRoot, url, dest string) error {
+	if _, err := hubGitRun(ctx, profileRoot, "", hubCloneTimeout, "clone", "--depth", "1", url, dest); err != nil {
 		return err
 	}
 	return nil
 }
 
-func hubGitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
+func hubGitCheckoutPin(ctx context.Context, profileRoot, dir, ref string) (string, error) {
 	if ref != "" {
-		if _, err := hubGitRun(ctx, dir, hubRevTimeout, "fetch", "origin", ref); err != nil {
+		if _, err := hubGitRun(ctx, profileRoot, dir, hubRevTimeout, "fetch", "origin", ref); err != nil {
 			return "", errRefUnavailable
 		}
-		if _, err := hubGitRun(ctx, dir, hubRevTimeout, "checkout", "--detach", ref); err != nil {
+		if _, err := hubGitRun(ctx, profileRoot, dir, hubRevTimeout, "checkout", "--detach", ref); err != nil {
 			return "", errRefUnavailable
 		}
 	}
-	head, err := hubGitRun(ctx, dir, hubRevTimeout, "rev-parse", "HEAD")
+	head, err := hubGitRun(ctx, profileRoot, dir, hubRevTimeout, "rev-parse", "HEAD")
 	if err != nil || !hubSHARE.MatchString(head) {
 		return "", errFetchFailed
 	}
@@ -821,7 +840,7 @@ func hubGitCheckoutPin(ctx context.Context, dir, ref string) (string, error) {
 
 // hubGitLsRemote resolves the remote HEAD SHA without cloning. It needs the
 // network for remote URLs but works offline for local paths.
-func hubGitLsRemote(ctx context.Context, url string) (string, error) {
+func hubGitLsRemote(ctx context.Context, profileRoot, url string) (string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, hubRevTimeout)
 	defer cancel()
 	tmp, err := os.MkdirTemp("", "oswald-skill-*")
@@ -829,8 +848,15 @@ func hubGitLsRemote(ctx context.Context, url string) (string, error) {
 		return "", fmt.Errorf("stage skill fetch: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
+	if err := prepareSkillStage(profileRoot, tmp); err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(runCtx, "git", "ls-remote", url, "HEAD")
 	cmd.Env = hubGitEnv(tmp)
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	if err := ownership.SetProcessCredential(profileRoot, cmd.SysProcAttr); err != nil {
+		return "", err
+	}
 	output, err := cmd.Output()
 	if err != nil {
 		return "", errFetchFailed
@@ -840,4 +866,14 @@ func hubGitLsRemote(ctx context.Context, url string) (string, error) {
 		return "", errFetchFailed
 	}
 	return fields[0], nil
+}
+
+func prepareSkillStage(profileRoot, dir string) error {
+	if layout.ActiveForProfileRoot(profileRoot) {
+		if err := ownership.ChownProfilePath(profileRoot, dir); err != nil {
+			return err
+		}
+		return os.Chmod(dir, 0750)
+	}
+	return nil
 }
